@@ -1,0 +1,50 @@
+name: Build PlatyPi Bootable SD Card OS Image (Pi 5 & Pi 4)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-rpi-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PlatyPi
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & build PlatyPi release bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Raspberry Pi OS image tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl xz-utils parted e2fsprogs unzip
+
+      - name: Build bootable PlatyPi-OS-RPi4-RPi5-arm64.img.xz
+        run: |
+          mkdir -p /tmp/platypi-sd-kit
+          unzip -q releases/PlatyPi-Pi4-Pi5-SD-Kit.zip -d /tmp/platypi-sd-kit
+          sudo bash /tmp/platypi-sd-kit/build-platypi-rpi-image.sh
+
+      - name: Upload Bootable Pi 5 / Pi 4 SD Card Image & Synchronized OS Releases
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlatyPi-OS-RPi4-RPi5-arm64-SD-Image
+          path: |
+            /tmp/platypi-sd-kit/out/PlatyPi-OS-RPi4-RPi5-arm64.img.xz
+            /tmp/platypi-sd-kit/out/SHA256SUMS.txt
+            releases/*

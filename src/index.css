@@ -1,0 +1,525 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --cp-bg: #090c10;
+  --cp-surface: #11161d;
+  --cp-surface-alt: #0b0f14;
+  --cp-surface-elevated: #17202b;
+  --cp-border: #24303d;
+  --cp-accent: #e65c2e;
+  --cp-accent-hover: #d14d20;
+  --cp-accent-fg: #ffffff;
+  --cp-secondary: #14b8a6;
+  --cp-text: #edf2f7;
+  --cp-muted: #9fb0c3;
+  --cp-glow-a: rgba(230, 92, 46, 0.13);
+  --cp-glow-b: rgba(20, 184, 166, 0.1);
+  --cp-grid-color: rgba(148, 163, 184, 0.038);
+  --cp-radius: 0.75rem;
+}
+
+[data-cp-theme='outback-chrome'] {
+  --cp-bg: #090c10;
+  --cp-surface: #11161d;
+  --cp-surface-alt: #0b0f14;
+  --cp-surface-elevated: #17202b;
+  --cp-border: #24303d;
+  --cp-accent: #e65c2e;
+  --cp-accent-hover: #d14d20;
+  --cp-accent-fg: #ffffff;
+  --cp-secondary: #14b8a6;
+  --cp-text: #edf2f7;
+  --cp-muted: #9fb0c3;
+  --cp-glow-a: rgba(230, 92, 46, 0.13);
+  --cp-glow-b: rgba(20, 184, 166, 0.1);
+  --cp-grid-color: rgba(148, 163, 184, 0.038);
+}
+
+[data-cp-theme='night-city'] {
+  --cp-bg: #06070d;
+  --cp-surface: #0e111b;
+  --cp-surface-alt: #090b13;
+  --cp-surface-elevated: #161b2e;
+  --cp-border: #2a2645;
+  --cp-accent: #e11d48;
+  --cp-accent-hover: #be123c;
+  --cp-accent-fg: #ffffff;
+  --cp-secondary: #05d9e8;
+  --cp-text: #f1f5f9;
+  --cp-muted: #98a8ca;
+  --cp-glow-a: rgba(255, 42, 109, 0.17);
+  --cp-glow-b: rgba(5, 217, 232, 0.12);
+  --cp-grid-color: rgba(5, 217, 232, 0.048);
+}
+
+[data-cp-theme='edgerunner-acid'] {
+  --cp-bg: #050a07;
+  --cp-surface: #0c1510;
+  --cp-surface-alt: #08100b;
+  --cp-surface-elevated: #132119;
+  --cp-border: #1f3827;
+  --cp-accent: #a3e635;
+  --cp-accent-hover: #84cc16;
+  --cp-accent-fg: #050a07;
+  --cp-secondary: #22d3ee;
+  --cp-text: #ecfdf5;
+  --cp-muted: #94bfa3;
+  --cp-glow-a: rgba(163, 230, 53, 0.13);
+  --cp-glow-b: rgba(34, 211, 238, 0.1);
+  --cp-grid-color: rgba(163, 230, 53, 0.045);
+}
+
+[data-cp-theme='corpo-violet'] {
+  --cp-bg: #0a0612;
+  --cp-surface: #140e24;
+  --cp-surface-alt: #0e0919;
+  --cp-surface-elevated: #1d1534;
+  --cp-border: #332457;
+  --cp-accent: #db2777;
+  --cp-accent-hover: #be185d;
+  --cp-accent-fg: #ffffff;
+  --cp-secondary: #38bdf8;
+  --cp-text: #f5f3ff;
+  --cp-muted: #b6a6d8;
+  --cp-glow-a: rgba(219, 39, 119, 0.16);
+  --cp-glow-b: rgba(56, 189, 248, 0.11);
+  --cp-grid-color: rgba(168, 85, 247, 0.052);
+}
+
+[data-cp-theme='ghost-chrome'] {
+  --cp-bg: #070b12;
+  --cp-surface: #0f1724;
+  --cp-surface-alt: #0a101a;
+  --cp-surface-elevated: #172336;
+  --cp-border: #243752;
+  --cp-accent: #0284c7;
+  --cp-accent-hover: #0369a1;
+  --cp-accent-fg: #ffffff;
+  --cp-secondary: #f59e0b;
+  --cp-text: #f0f9ff;
+  --cp-muted: #98b1cd;
+  --cp-glow-a: rgba(14, 165, 233, 0.16);
+  --cp-glow-b: rgba(245, 158, 11, 0.1);
+  --cp-grid-color: rgba(56, 189, 248, 0.046);
+}
+
+[data-cp-layout='tactical-hud'] {
+  --cp-radius: 0.25rem;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--cp-bg);
+    color: var(--cp-text);
+    letter-spacing: 0.008em;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cyberpunk Canvas Backdrop synced to active theme palette */
+.cockpit-canvas {
+  background-color: var(--cp-bg);
+  color: var(--cp-text);
+  background-image:
+    radial-gradient(ellipse 75% 45% at 15% 0%, var(--cp-glow-a), transparent 62%),
+    radial-gradient(ellipse 65% 40% at 88% 8%, var(--cp-glow-b), transparent 58%),
+    linear-gradient(var(--cp-grid-color) 1px, transparent 1px),
+    linear-gradient(90deg, var(--cp-grid-color) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+[data-cp-layout='tactical-hud'] .cockpit-canvas {
+  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+}
+
+/* Harmonize nested module surfaces with non-default dark cyberpunk themes cleanly (no !important inversion hacks) */
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main [class*='bg-[#11161D]'] {
+  background-color: var(--cp-surface);
+}
+
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main [class*='bg-[#0B0F14]'] {
+  background-color: var(--cp-surface-alt);
+}
+
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main [class*='border-[#24303D]'],
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main [class*='border-[#222D3A]'] {
+  border-color: var(--cp-border);
+}
+
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main .bg-\[\#E65C2E\] {
+  background-color: var(--cp-accent);
+  color: var(--cp-accent-fg);
+}
+
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main .text-\[\#E65C2E\] {
+  color: var(--cp-accent);
+}
+
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main .text-\[\#14B8A6\],
+[data-cp-theme]:not([data-cp-theme='outback-chrome']) main .text-\[\#5EEAD4\] {
+  color: var(--cp-secondary);
+}
+
+[data-cp-layout='tactical-hud'] main .rounded-xl,
+[data-cp-layout='tactical-hud'] main .rounded-lg {
+  border-radius: var(--cp-radius);
+}
+
+.studio-stage-3d {
+  perspective: 1100px;
+}
+
+.studio-figure-card {
+  transform-style: preserve-3d;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Species-distinct Tamagotchi / Pokemon idle animations (compositor-only) */
+@keyframes gotchiIdlePlaty {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  35% {
+    transform: translateY(-7px) rotate(-1.2deg) scale(1.018);
+  }
+  70% {
+    transform: translateY(-2px) rotate(1deg) scale(1.008);
+  }
+}
+
+@keyframes gotchiIdleKoala {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1.8deg) scale(1.02);
+  }
+}
+
+@keyframes gotchiIdleGator {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.024, 0.99);
+  }
+}
+
+@keyframes gotchiIdleDingo {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  40% {
+    transform: translateY(-6px) rotate(-1.4deg) scale(1.02);
+  }
+  75% {
+    transform: translateY(-3px) rotate(1.1deg) scale(1.01);
+  }
+}
+
+@keyframes gotchiIdleEchidna {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.026, 0.985);
+  }
+}
+
+@keyframes gotchiIdleWombat {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) rotate(-0.8deg) scale(1.02, 0.992);
+  }
+}
+
+/* Action reactions */
+@keyframes gotchiFeedBounce {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  25% {
+    transform: translateY(-15px) scale(1.055, 0.96);
+  }
+  55% {
+    transform: translateY(2px) scale(0.97, 1.04);
+  }
+  80% {
+    transform: translateY(-9px) scale(1.03);
+  }
+}
+
+@keyframes gotchiPlayHop {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translateY(-17px) rotate(-4deg) scale(1.06);
+  }
+  50% {
+    transform: translateY(0) rotate(3deg) scale(0.98);
+  }
+  75% {
+    transform: translateY(-12px) rotate(-2deg) scale(1.04);
+  }
+}
+
+@keyframes gotchiRestBreathe {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(0.95);
+  }
+  50% {
+    transform: scale(0.972) translateY(4px);
+    filter: brightness(0.84);
+  }
+}
+
+@keyframes gotchiSkillStrike {
+  0% {
+    transform: scale(1) translateY(0);
+    filter: brightness(1);
+  }
+  30% {
+    transform: scale(1.08) translateY(-11px);
+    filter: brightness(1.22);
+  }
+  65% {
+    transform: scale(1.03) translateY(-4px);
+    filter: brightness(1.1);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes gotchiEvolveBurst {
+  0% {
+    transform: scale(0.94);
+    filter: brightness(1);
+  }
+  45% {
+    transform: scale(1.1);
+    filter: brightness(1.9) contrast(1.18);
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+.animate-gotchi-idle-platygotchi {
+  animation: gotchiIdlePlaty 3.2s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-koalagotchi {
+  animation: gotchiIdleKoala 4s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-gatorgotchi {
+  animation: gotchiIdleGator 3.6s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-dingogotchi {
+  animation: gotchiIdleDingo 3.1s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-echidnagotchi {
+  animation: gotchiIdleEchidna 3.4s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-wombatgotchi {
+  animation: gotchiIdleWombat 4.2s ease-in-out infinite;
+}
+
+.animate-gotchi-feed {
+  animation: gotchiFeedBounce 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-gotchi-play {
+  animation: gotchiPlayHop 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-gotchi-rest {
+  animation: gotchiRestBreathe 1.4s ease-in-out;
+}
+
+.animate-gotchi-skill {
+  animation: gotchiSkillStrike 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-gotchi-evolve {
+  animation: gotchiEvolveBurst 1.05s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Raspberry Pi Touch Display 2 (7" DSI) & Android APK Touch Mode Ergonomics */
+[data-touch-mode='on'] {
+  -webkit-tap-highlight-color: rgba(20, 184, 166, 0.22);
+}
+
+[data-touch-mode='on'] button:not([data-touch-exempt='true']),
+[data-touch-mode='on'] [role='tab'],
+[data-touch-mode='on'] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+[data-touch-mode='on'] select,
+[data-touch-mode='on'] textarea {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+[data-touch-mode='on'] button:not([data-touch-exempt='true']):active {
+  transform: scale(0.98);
+}
+
+[data-touch-mode='on'] .touch-dock-clearance {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+}
+
+[data-touch-mode='on'] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+[data-touch-mode='on'] ::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+/* 5-inch Raspberry Pi Touch Display 2 (294 PPI high-DPI panel) ergonomic adaptations */
+[data-touch-mode='on'][data-touch-size='5in'] button:not([data-touch-exempt='true']),
+[data-touch-mode='on'][data-touch-size='5in'] [role='tab'],
+[data-touch-mode='on'][data-touch-size='5in'] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+[data-touch-mode='on'][data-touch-size='5in'] select,
+[data-touch-mode='on'][data-touch-size='5in'] textarea {
+  min-height: 46px;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] header > div {
+  height: 3.35rem;
+  gap: 0.75rem;
+}
+
+/* On 5" Pi Touch 2, the bottom Touch Control Dock handles navigation so the top bar stays clean and never clips Save to USB */
+[data-touch-mode='on'][data-touch-size='5in'] header nav[aria-label='Primary workspace navigation'] {
+  display: none;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] main {
+  padding-top: 0.625rem;
+  padding-bottom: 1rem;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .cockpit-section > :not(:first-child) {
+  margin-block-start: 0.65rem;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .cockpit-section > .cockpit-hero-bar {
+  padding-bottom: 0.625rem;
+  gap: 0.5rem;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .cockpit-tagline {
+  display: none;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] [data-testid='gotchi-selector-tablist'] {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] [data-testid='gotchi-selector-tablist'] > button {
+  flex: 1 0 auto;
+  padding-left: 0.45rem;
+  padding-right: 0.45rem;
+  font-size: 11px;
+  min-height: 44px;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .studio-stage-3d {
+  aspect-ratio: auto;
+  height: 182px;
+  max-height: 40vh;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .studio-stage-3d img {
+  object-fit: contain;
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] .touch-dock-clearance {
+  padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
+
+[data-touch-mode='on'][data-touch-size='5in'] ::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* PlatyPi OS 1.1 Accessibility: Manual Reduced-Motion Mode */
+[data-reduced-motion='on'] *,
+[data-reduced-motion='on'] *::before,
+[data-reduced-motion='on'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* PlatyPi OS 1.1 Accessibility: Readable High-Contrast Mode */
+[data-contrast='high'] {
+  --cp-bg: #000000;
+  --cp-surface: #0a0d12;
+  --cp-surface-alt: #05070a;
+  --cp-surface-elevated: #121821;
+  --cp-border: #64748b;
+  --cp-text: #ffffff;
+  --cp-muted: #dbeafe;
+  --cp-grid-color: rgba(255, 255, 255, 0.06);
+}
+
+[data-contrast='high'] button:focus-visible,
+[data-contrast='high'] a:focus-visible,
+[data-contrast='high'] input:focus-visible,
+[data-contrast='high'] select:focus-visible {
+  outline: 3px solid #34d399;
+  outline-offset: 2px;
+}
+

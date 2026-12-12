@@ -1,0 +1,180 @@
+{
+  "appName": "PlatyPi",
+  "edition": "PlatyPi OS 1.1: Reliable Offline Edition",
+  "channel": "stable",
+  "packageId": "app.platypi.companion",
+  "versionName": "1.1.0-r29950143",
+  "versionCode": 29950143,
+  "sourceFingerprint": "e264fcacc6f848adb85b328a12a69921fddc1033bdc175ad94c99602ee23048d",
+  "builtAt": "2026-12-11T17:03:23.054Z",
+  "apkMode": "offline-local",
+  "apkEntryUrl": "file:///android_asset/www/index.html?touch=1",
+  "apkSha256": "c5d8bc2348814413b616d3a04641f8eea77a946d29854f065238fed3f7be0e41",
+  "apkBytes": 13568566,
+  "signingFingerprint": "ab650bbcdf97d5607908a85d310d4745ad69d00370ee57208a00eb78b7b0a2d2",
+  "signatureAlgorithm": "RSA-SHA256",
+  "supportedHardware": [
+    "Raspberry Pi 5 (4 GB / 8 GB / 16 GB) + 5\" & 7\" Pi Touch Display 2",
+    "Raspberry Pi 4 Model B (4 GB / 8 GB)",
+    "Windows 10 / 11 (x64) — Portable USB & Permanent Install",
+    "Apple macOS (Apple Silicon M1–M4 & Intel x64)",
+    "Kali Linux / Parrot OS / Ubuntu / Debian (x64 & arm64)",
+    "Android 10+ Standalone Offline APK (100% Local WebView Bundle)",
+    "External USB Wi-Fi (MT7612U / RTL8812AU / AR9271), BLE 5.x, HackRF One, RTL-SDR, Heltec T114 v2"
+  ],
+  "modelCompatibility": [
+    {
+      "id": "llama32-3b",
+      "label": "Llama 3.2 3B Instruct (Q4_K_M)",
+      "filename": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "minRamGb": 4,
+      "sizeGb": 2.02,
+      "profiles": [
+        "field",
+        "full-offline"
+      ]
+    },
+    {
+      "id": "gemma4-e4b",
+      "label": "Gemma 4 E4B (Edge 4B Q4_K_M)",
+      "filename": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "minRamGb": 6,
+      "sizeGb": 2.85,
+      "profiles": [
+        "field",
+        "developer",
+        "full-offline"
+      ]
+    },
+    {
+      "id": "whisper-base-en",
+      "label": "Whisper.cpp Base.en (Audio STT)",
+      "filename": "ggml-base.en.bin",
+      "minRamGb": 2,
+      "sizeGb": 0.15,
+      "profiles": [
+        "field",
+        "developer",
+        "full-offline"
+      ]
+    },
+    {
+      "id": "qwen25-coder-7b",
+      "label": "Qwen 2.5 Coder 7B (Q4_K_M)",
+      "filename": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+      "minRamGb": 8,
+      "sizeGb": 4.68,
+      "profiles": [
+        "developer",
+        "full-offline"
+      ]
+    },
+    {
+      "id": "qwen25-14b",
+      "label": "Qwen 2.5 14B Instruct (Big Brain Q4_K_M)",
+      "filename": "qwen2.5-14b-instruct-q4_k_m.gguf",
+      "minRamGb": 16,
+      "sizeGb": 8.99,
+      "profiles": [
+        "full-offline"
+      ]
+    },
+    {
+      "id": "deepseek-r1-8b",
+      "label": "DeepSeek-R1 Distill Llama 8B (Q4_K_M)",
+      "filename": "DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
+      "minRamGb": 10,
+      "sizeGb": 4.92,
+      "profiles": [
+        "full-offline"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "filename": "PlatyPi.apk",
+      "os": "android",
+      "kind": "apk",
+      "bytes": 13568566,
+      "sha256": "c5d8bc2348814413b616d3a04641f8eea77a946d29854f065238fed3f7be0e41"
+    },
+    {
+      "filename": "PlatyPi.exe",
+      "os": "windows",
+      "kind": "installer",
+      "bytes": 15790887,
+      "sha256": "fd209ade70251d821a35231e5a204c51920e24ffaef5dd608eac62212f4c1560"
+    },
+    {
+      "filename": "PlatyPi-macOS.command",
+      "os": "macos",
+      "kind": "installer",
+      "bytes": 21148658,
+      "sha256": "0f001013145a17cf9cb61fdbfad3fb37ab269e27bb45a713a11526bfd1142921"
+    },
+    {
+      "filename": "PlatyPi-Kali.run",
+      "os": "kali",
+      "kind": "installer",
+      "bytes": 21149555,
+      "sha256": "8d2653cf08feb6307c3108535effdfd37304c3e2e472c069d4f4a582430662e1"
+    },
+    {
+      "filename": "PlatyPi-Parrot.run",
+      "os": "parrot",
+      "kind": "installer",
+      "bytes": 21149554,
+      "sha256": "cdb7c6edebc8253866de98e16442e026867f043bba61abdb1c2d2aa2a73d3dfd"
+    },
+    {
+      "filename": "PlatyPi-PiOS.run",
+      "os": "pios",
+      "kind": "installer",
+      "bytes": 21149560,
+      "sha256": "d9bb990742914a693673ebfa4b5fe86acdc6324865158e35c817b2af5ac579bc"
+    },
+    {
+      "filename": "PlatyPi-Termux.sh",
+      "os": "android-termux",
+      "kind": "launcher",
+      "bytes": 21153964,
+      "sha256": "43c35ed473462f44e73bdfc77e9f3949dbd1cb5f6cecd7a063abe9574c65ecb2"
+    },
+    {
+      "filename": "Launch-PlatyPi.sh",
+      "os": "auto-unix",
+      "kind": "launcher",
+      "bytes": 2466,
+      "sha256": "fe0ab4b1fd3efca2b005aaf61a4c03eadb0f7ffb5a241d98a4483f4b88c1d19e"
+    },
+    {
+      "filename": "Launch-PlatyPi.bat",
+      "os": "auto-windows",
+      "kind": "launcher",
+      "bytes": 661,
+      "sha256": "9c9657c6daa59d2850bf924e8ba3ab661fc88603b9e3d2294d57518cbc9ac65c"
+    },
+    {
+      "filename": "PlatyPi-Pi4-Pi5-SD-Kit.zip",
+      "os": "rpi4-rpi5-sd",
+      "kind": "pi-sd-kit",
+      "bytes": 29226533,
+      "sha256": "b808517f6e2f0cbf9d1028312a996ffbcf8e98c6c3638d7bdc8271ec66bd6f29"
+    },
+    {
+      "filename": "platypi-rpi-imager.json",
+      "os": "rpi-imager",
+      "kind": "manifest",
+      "bytes": 1006,
+      "sha256": "ddd5b958e3eabc46bb8445c05a91dbf1a0f8d4db587fc10bf956b298fa69645e"
+    },
+    {
+      "filename": "PlatyPi-USB.zip",
+      "os": "all-usb",
+      "kind": "usb-bundle",
+      "bytes": 29352890,
+      "sha256": "00c65cd3fffb4c0171ab614f00df649850ff7c24c54ff54baf0abe92cc38e54e"
+    }
+  ],
+  "manifestSignature": "YpzKl157SIlv6fXM7gtHnThMmsjzipgwADRZ+uAyoAOoL2OgykW5EwBN/LedwfOAYSO1g0fzs3FOQ5x5zU910ek8y4EuPx2Y7OMhESsDwXx3M8myZSFIXL+6unnpyqcVF/mTm1xIqMbiwn3g/vX6ywsSXLyfHnxXGMvrdtP8dnxFdeU+BZhrm7UUVOILhCrcllyeU6nAPOBJKJAYx9Xqhjs3yzHR0fZmLlsG7uXjPCmDTRpSwYXCgdaCCxsjTMOpJAfTlrTtKyM0B3eS4fK7cYZ8Sz+RQ72ban1THAXddz9Ld2e5Jf0t/EnRkvG3DRlepM6UzVg1B0oU980grWN8Sg=="
+}

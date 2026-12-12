@@ -1,0 +1,69 @@
+{
+  "phase": "rolled_back",
+  "channel": "stable",
+  "activeRelease": {
+    "slotId": "slot-a",
+    "versionName": "1.1.0-r29950143",
+    "versionCode": 29950143,
+    "sourceFingerprint": "e264fcacc6f848adb85b328a12a69921fddc1033bdc175ad94c99602ee23048d",
+    "manifestSha256": "93cf00aaf66db73aa9ff3634289a6598405765a6529a1a97253772f3de7f860f",
+    "capturedAt": "2026-12-11T17:04:06.753Z",
+    "artifactCount": 12
+  },
+  "stagedRelease": null,
+  "previousRelease": {
+    "slotId": "slot-b",
+    "versionName": "1.1.0-r29950143",
+    "versionCode": 29950143,
+    "sourceFingerprint": "e264fcacc6f848adb85b328a12a69921fddc1033bdc175ad94c99602ee23048d",
+    "manifestSha256": "93cf00aaf66db73aa9ff3634289a6598405765a6529a1a97253772f3de7f860f",
+    "capturedAt": "2026-12-11T17:04:39.192Z",
+    "artifactCount": 12
+  },
+  "lastTransitionAt": "2026-12-11T17:04:39.910Z",
+  "lastMessage": "Rolled back cleanly to verified snapshot 1.1.0-r29950143 from 1.1.0-r29950143.",
+  "history": [
+    {
+      "timestamp": "2026-12-11T17:04:39.910Z",
+      "action": "rollback",
+      "versionName": "1.1.0-r29950143",
+      "note": "Rolled back cleanly to verified snapshot 1.1.0-r29950143 from 1.1.0-r29950143."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:39.395Z",
+      "action": "commit",
+      "versionName": "1.1.0-r29950143",
+      "note": "Atomically switched active release to 1.1.0-r29950143 (rollback saved: 1.1.0-r29950143)."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:39.192Z",
+      "action": "validate",
+      "versionName": "1.1.0-r29950143",
+      "note": "Staged & verified 1.1.0-r29950143 into slot-b (RSA signature + 16 checks passed). Ready to switch atomically."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:13.363Z",
+      "action": "rollback",
+      "versionName": "1.1.0-r29950143",
+      "note": "Rolled back cleanly to verified snapshot 1.1.0-r29950143 from 1.1.0-r29950143."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:12.763Z",
+      "action": "commit",
+      "versionName": "1.1.0-r29950143",
+      "note": "Atomically switched active release to 1.1.0-r29950143 (rollback saved: 1.1.0-r29950143)."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:12.170Z",
+      "action": "validate",
+      "versionName": "1.1.0-r29950143",
+      "note": "Staged & verified 1.1.0-r29950143 into slot-b (RSA signature + 16 checks passed). Ready to switch atomically."
+    },
+    {
+      "timestamp": "2026-12-11T17:04:06.753Z",
+      "action": "validate",
+      "versionName": "1.1.0-r29950143",
+      "note": "Initialized active verified release slot."
+    }
+  ]
+}

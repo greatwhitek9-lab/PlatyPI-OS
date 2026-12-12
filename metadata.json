@@ -1,0 +1,6 @@
+{
+  "name": "PlatyPi",
+  "description": "A portable, browser-based defensive security learning desktop featuring three interactive E-Ink digital companions for protocol inspection, BLE GATT exploration, personal privacy hygiene, and Gemini-assisted defensive script building.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
