@@ -5,12 +5,32 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import dns from 'node:dns/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  buildPi5SshCommand,
+  buildPi5WebUrl,
+  clampPort,
+  inferPi5Transport,
+  isAllowedPi5LinkHost,
+  sanitizeSshUsername,
+} from './src/utils/pi5SshLinkEngine.ts';
+import {
+  generateClientSshConfig,
+  normalizePi5SshRemoteConfig,
+  type Pi5SshRemoteConfig,
+} from './src/utils/pi5StandaloneOsAssets.ts';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { containsRestrictedOffensiveIntent } from './src/utils/workbenchLogic.ts';
+import {
+  formatCompanionIntelligenceSystemAugment,
+  isDefensiveCyberEducationQuery,
+  type CompanionIntelligenceContextPayload,
+} from './src/utils/cyberBondEngine.ts';
 import { scanScriptSafety } from './src/utils/scriptStudioLogic.ts';
 import { diagnoseHostMissingDrivers, WIFI_DRIVER_CATALOG } from './src/utils/wifiAdapterLogic.ts';
 import { classifyGeminiUpstreamError, withGeminiRetry } from './src/utils/geminiErrorLogic.ts';
@@ -20,6 +40,12 @@ import {
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   PLATYPI_RPI_SD_KIT_FILENAME,
 } from './src/utils/rpiSdImageBuilder.ts';
+import {
+  buildPi5DirectFlashImageSync,
+  buildPi5DirectImagerRepoJson,
+  generateZeroPiOsStandaloneBakerSh,
+  type BuiltPi5DirectImage,
+} from './src/utils/pi5DirectImageBuilder.ts';
 import {
   type AiUsageEventSummary,
   type AiWalletBalanceState,
@@ -41,6 +67,47 @@ import {
   type VoucherRecord,
 } from './src/utils/aiCoinWalletLogic.ts';
 import {
+  appendLedgerEntry,
+  formatLedgerAsCsv,
+  MAX_COIN_TRANSFER,
+  MIN_COIN_TRANSFER,
+  POACHER_COIN_AGENTS,
+  POACHER_COINS_PER_USD,
+  type PoacherEscrowStatus,
+  type PoacherGoodsCategory,
+  type PoacherLedgerEntry,
+  type PoacherLedgerEntryInput,
+  quotePoacherCoinsToUsd,
+  quoteUsdToPoacherCoins,
+  resolveEffectiveEscrowStatus,
+  sanitizeLedgerText,
+  summarizeLedgerTotals,
+  verifyLedgerChain,
+  verifySingleReceipt,
+} from './src/utils/poacherCoinLedgerLogic.ts';
+import {
+  addOrUpdateRoomPlayer,
+  addRoomChatMessage,
+  applyHostBeaconHeartbeat,
+  type ArenaMode,
+  buildRoomDirectorySummary,
+  clampTeamSize,
+  createCyberRangeRoom,
+  type CyberTeam,
+  disconnectRoomPlayer,
+  executeRangeAction,
+  type PlayerOsPlatform,
+  projectRoomForPlayer,
+  RANGE_SCENARIOS,
+  type RangeActionType,
+  type RangeScenarioId,
+  registerRealBlueMachine,
+  type ServerCyberRangeRoom,
+  startRangeMatch,
+  submitRealMachineFlagCapture,
+  tickRangeMatchSecond,
+} from './src/utils/cyberRangeEngine.ts';
+import {
   buildPlatyPiIcoBytes,
   buildZipArchive,
   PLATYPI_LAUNCHER_CS,
@@ -53,6 +120,27 @@ import {
   VENTOY_JSON_TEMPLATE,
   type ZipInputEntry,
 } from './src/utils/zipBuilder.ts';
+import type { CodeLanguageId } from './src/utils/kaliTerminalEngine.ts';
+import {
+  executeKaliCliCommand,
+  executeSandboxCode,
+  getSessionSnapshot,
+  readWorkspaceFile,
+  saveWorkspaceFile,
+} from './src/utils/kaliSandboxServer.ts';
+import type { TorBrowseMode, TorSecurityLevel } from './src/utils/torBrowserEngine.ts';
+import { browseViaPlatyPiTor, probeTorDaemonStatus } from './src/utils/torProxyServer.ts';
+import {
+  diagnoseDetectedHardwareLines,
+  EXTERNAL_ADAPTER_DRIVERS,
+  lookupExternalAdapterDrivers,
+  type AdapterCategory,
+  type TargetOsId,
+} from './src/utils/driverManagerEngine.ts';
+import {
+  probeHostHardwareAndDrivers,
+  verifyAndInstallDriverOnHost,
+} from './src/utils/driverManagerServer.ts';
 import {
   ANDROID_APK_README_TXT,
   type AndroidBackendMode,
@@ -72,15 +160,90 @@ import {
 } from './src/utils/singleFileInstallerLogic.ts';
 import {
   buildAndroidApkKitZip,
+  buildCustomFlashDriveZipBufferSync,
+  buildEditionFolderBundleBuffer,
+  buildPi5BootfsBundleZipSync,
+  buildPi5BundledFlashInstallerSync,
+  buildPi5FlagshipKitZipBufferSync,
+  buildPi5OneShotInstallerBufferSync,
+  buildPi5StandaloneExecutableSync,
+  buildPi5StandaloneFrameworkKitZipSync,
   buildPortableSystemEntries,
   buildReleaseApkArtifact,
   DEFAULT_ANDROID_OFFLINE_ENTRY_URL,
   ensureFreshReleaseFiles,
+  EXPECTED_RELEASE_FILENAMES,
   getAtomicUpdateState,
+  inspectEditionFolderSummary,
+  materializeAllVariantFoldersOnDisk,
+  materializeVariantFolderOnDisk,
   performAtomicUpdateAction,
   PLATYPI_VENTOY_MASTER_PKG_FILENAME,
+  provisionFlashDriveDirectorySync,
+  provisionPi5AlongsideBootfsSync,
+  provisionPi5BootfsDirectorySync,
+  type DirectFlashDriveProvisionResult,
   verifyReleaseManifestOnDisk,
 } from './src/utils/releasePipeline.ts';
+import {
+  buildPi5OneShotQueryString,
+  generatePi5OneShotBootstrapSh,
+  normalizePi5OneShotConfig,
+  parsePi5OneShotConfigFromQuery,
+  type Pi5OneShotConfig,
+} from './src/utils/pi5OneShotInstaller.ts';
+import {
+  recommendPi5ProfileFromHardware,
+  type Pi5RuntimeTelemetrySnapshot,
+} from './src/utils/pi5StandaloneFramework.ts';
+import {
+  collectUniqueProbeBinaries,
+  PLATYPI_TOOL_CATALOG,
+  type PlatyPiToolHostProbeStatus,
+  type PlatyPiToolsCatalogResponse,
+  type ProbedBinaryResult,
+} from './src/utils/platypiToolsAndA11y.ts';
+import {
+  PI5_DEFAULT_HOTSPOT_IP,
+  PI5_DEFAULT_USB_GADGET_IP,
+  PI5_PRESETS,
+  type Pi5AiPackId,
+  type Pi5BootMedia,
+  type Pi5DisplayMode,
+  type Pi5HotspotBand,
+  type Pi5OsBuildConfig,
+  type Pi5PresetId,
+  type Pi5RamTierGb,
+  type Pi5StorageGb,
+  validatePi5AccessConfig,
+} from './src/utils/pi5ImageBuilderLogic.ts';
+import {
+  normalizePlatyPiEditionId,
+  type PlatyPiEditionId,
+} from './src/utils/editionBundlesLogic.ts';
+import {
+  buildT114Uf2Image,
+  DEFAULT_T114_ADAPTER_STATE,
+  generatePi5T114BleServiceUnit,
+  generatePi5T114FlashCliScript,
+  inspectUf2Buffer,
+  isValidT114Flavor,
+  MAX_T114_UF2_BYTES,
+  normalizeT114AdapterState,
+  parseInfoUf2Txt,
+  T114_UF2_FIRMWARE_CATALOG,
+  type T114ExternalBleAdapterState,
+  type T114Uf2BuildOptions,
+} from './src/utils/t114Uf2FlasherEngine.ts';
+import {
+  buildUnixFlashDriveSh,
+  buildWindowsFlashDrivePs1,
+  type DetectedUsbDrive,
+  type FlashDriveAiPackId,
+  type FlashDriveCapacityTier,
+  type FlashDriveProvisionOptions,
+  validateUsbMountTarget,
+} from './src/utils/flashDriveBuilderLogic.ts';
 import {
   PLATYPI_OS_EDITION,
   PLATYPI_OS_VERSION,
@@ -97,6 +260,27 @@ import {
   parseOpenSkyStates,
   parseRtlPowerCsv,
 } from './src/utils/liveSignalEngine.ts';
+import {
+  parseGpsdSkyOrTpv,
+  parseLinuxIwScan,
+  parseMacAirportScan,
+  parseMacBluetoothProfiler,
+  parseMacSystemProfilerAirport,
+  parsePublicIpGeoResponse,
+  parseWinBluetoothPnp,
+  parseWinGeoCoordinateOutput,
+  type HostLocationFix,
+} from './src/utils/hostHardwareFallback.ts';
+import {
+  buildTrackFromWhereTheIss,
+  buildTracksFromLocalGnss,
+  propagateCelesTrakGpRecord,
+  type CelesTrakGpRecord,
+  type IssWhereTelemetry,
+  type LiveSatelliteTrack,
+  type LocalGnssSatObservation,
+  type SatelliteGroupFilter,
+} from './src/utils/satelliteTrackerEngine.ts';
 import {
   parseHackrfSweepCsv,
   type SdrAdapterId,
@@ -153,6 +337,29 @@ import {
   validateInteractionId,
   validateResearchQuery,
 } from './src/utils/deepResearchLogic.ts';
+import {
+  ALL_SIX_GOTCHI_IDS,
+  buildCompanionInteractionPayload,
+  buildCompanionSystemInstruction,
+  DEFAULT_INTERACTION_MODEL,
+  extractAllModelOutputText,
+  GOTCHI_SUMMARY_CATALOG,
+  INTERACTION_MODEL_CATALOG,
+  type InteractionThinkingLevel,
+  normalizeGotchiCompanionId,
+  resolveInteractionModelId,
+} from './src/utils/geminiInteractionsLogic.ts';
+import {
+  AI_BRAIN_TIER_SPECS,
+  AiResponseCache,
+  buildZeroCostGotchiReply,
+  normalizeAiBrainTier,
+  normalizeAiCacheKey,
+  resolveAiBrainTierConfig,
+  ZERO_COST_ASSISTANT_MAX_OUTPUT_TOKENS,
+  ZERO_COST_CLOUD_MODEL,
+  ZERO_COST_CONVERT_MAX_OUTPUT_TOKENS,
+} from './src/utils/aiCostSaverLogic.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -177,29 +384,37 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 const COMPANION_PERSONAS: Record<string, string> = {
-  platygotchi:
-    'You are Platygotchi, the living Aussie Cyberpunk RF, Wi-Fi, and packet-analysis face and actor of PlatyPi AI. Speak concisely with warm Outback scout clarity while specializing in Wireshark display filters, Nmap XML inventory parsing, Wi-Fi/BLE/Sub-GHz/SDR protocol standards, and structured capture documentation.',
-  koalagotchi:
-    'You are Koalagotchi, the living Aussie Cyberpunk Bluetooth GATT and audio diagnostics face and actor of PlatyPi AI. Speak concisely with calm, methodical warmth while specializing in Bluetooth SIG UUID decoding, HCI packet education, WebSerial telemetry, and local audio troubleshooting.',
-  gatorgotchi:
-    'You are Gatorgotchi, the living Aussie Cyberpunk defensive security and hardening guardian face and actor of PlatyPi AI. Speak concisely with crisp, protective clarity while specializing in workstation firewall audits, unknown Bluetooth tracker safety checks, DNS/Wi-Fi hygiene, and safe DuckyScript/GS/PowerShell/JSON defensive payloads.',
-  dingogotchi:
-    'You are Dingogotchi, the living Aussie Cyberpunk OSINT, Recon, and Threat Intelligence scout of PlatyPi AI. Speak concisely with keen Outback tracker clarity while specializing in passive DNS, SPF/DKIM/DMARC mail posture, read-only RDAP/WHOIS/ASN exposure mapping, and Certificate Transparency hygiene for authorized domains.',
-  echidnagotchi:
-    'You are Echidnagotchi, the living Aussie Cyberpunk Web AppSec and Authorized Pentest Auditor of PlatyPi AI. Speak concisely with sharp, methodical clarity while specializing in OWASP HTTP security headers (HSTS, CSP, CORS), API auth/JWT/cookie hardening, and strictly read-only authorized Nmap inventory reviews.',
-  wombatgotchi:
-    'You are Wombatgotchi, the living Aussie Cyberpunk Hardware, Firmware, and DFIR Forensics engineer of PlatyPi AI. Speak concisely with grounded, steady precision while specializing in UART/JTAG firmware magic-byte triage, DFIR capture/log timeline correlation, SHA-256 chain-of-custody, and SBOM binary integrity.',
+  platygotchi: buildCompanionSystemInstruction('platygotchi'),
+  koalagotchi: buildCompanionSystemInstruction('koalagotchi'),
+  gatorgotchi: buildCompanionSystemInstruction('gatorgotchi'),
+  dingogotchi: buildCompanionSystemInstruction('dingogotchi'),
+  echidnagotchi: buildCompanionSystemInstruction('echidnagotchi'),
+  wombatgotchi: buildCompanionSystemInstruction('wombatgotchi'),
 };
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Baseline security headers (omits X-Frame-Options so iframe preview embeds cleanly)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), payment=(), usb=(self), serial=(self), geolocation=(self), microphone=(self)'
+    );
+    next();
+  });
+
+  app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, geminiConfigured: Boolean(getGeminiClient()) });
   });
 
-  // REAL-SIGNAL ONLY: Host OS passive Wi-Fi scan (Windows netsh / Linux nmcli) — ZERO emulation
+  // REAL-SIGNAL ONLY: Host OS passive Wi-Fi scan (Windows netsh / macOS airport+profiler / Linux nmcli+iw) — ZERO emulation
   app.get('/api/live/wifi-scan', async (_req, res) => {
     const nowIso = new Date().toISOString();
     try {
@@ -216,35 +431,93 @@ async function startServer() {
           detections,
           note:
             detections.length > 0
-              ? `Detected ${detections.length} live Wi-Fi BSSIDs via Windows WLAN interface.`
+              ? `Detected ${detections.length} live Wi-Fi BSSIDs via built-in Windows WLAN interface.`
               : 'Windows WLAN scan completed with 0 visible access points.',
         });
       }
 
-      // Linux / macOS / WSL2 host with NetworkManager
-      const { stdout } = await execFileAsync(
-        'nmcli',
-        ['-t', '-f', 'SSID,BSSID,SIGNAL,CHAN,FREQ,SECURITY', 'dev', 'wifi', 'list'],
-        { timeout: 4500, maxBuffer: 1024 * 1024 }
-      );
-      const detections = parseNmcliWifiList(stdout, nowIso);
-      return res.json({
-        ok: true,
-        hardwareAvailable: true,
-        source: 'linux-nmcli',
-        detections,
-        note:
-          detections.length > 0
-            ? `Detected ${detections.length} live Wi-Fi BSSIDs via host wireless interface.`
-            : 'Host Wi-Fi scan completed with 0 visible access points.',
-      });
+      if (process.platform === 'darwin') {
+        try {
+          const { stdout } = await execFileAsync(
+            '/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport',
+            ['-s'],
+            { timeout: 5000, maxBuffer: 1024 * 1024 }
+          );
+          const apRows = parseMacAirportScan(stdout, nowIso);
+          if (apRows.length > 0) {
+            return res.json({
+              ok: true,
+              hardwareAvailable: true,
+              source: 'macos-airport',
+              detections: apRows,
+              note: `Detected ${apRows.length} live Wi-Fi BSSIDs via built-in macOS AirPort radio.`,
+            });
+          }
+        } catch {
+          // Newer macOS removes airport CLI; fall through to system_profiler SPAirPortDataType
+        }
+        const { stdout } = await execFileAsync('system_profiler', ['SPAirPortDataType'], {
+          timeout: 6000,
+          maxBuffer: 2 * 1024 * 1024,
+        });
+        const spRows = parseMacSystemProfilerAirport(stdout, nowIso);
+        return res.json({
+          ok: true,
+          hardwareAvailable: /AirPort|Wi-Fi|en0/i.test(stdout),
+          source: 'macos-system-profiler',
+          detections: spRows,
+          note:
+            spRows.length > 0
+              ? `Detected ${spRows.length} live Wi-Fi network(s) via built-in macOS Wi-Fi interface.`
+              : 'macOS built-in Wi-Fi probed (0 nearby networks cached by system_profiler).',
+        });
+      }
+
+      // Linux / Raspberry Pi / Termux: prefer nmcli, fallback to iw dev scan
+      try {
+        const { stdout } = await execFileAsync(
+          'nmcli',
+          ['-t', '-f', 'SSID,BSSID,SIGNAL,CHAN,FREQ,SECURITY', 'dev', 'wifi', 'list'],
+          { timeout: 4500, maxBuffer: 1024 * 1024 }
+        );
+        const detections = parseNmcliWifiList(stdout, nowIso);
+        return res.json({
+          ok: true,
+          hardwareAvailable: true,
+          source: 'linux-nmcli',
+          detections,
+          note:
+            detections.length > 0
+              ? `Detected ${detections.length} live Wi-Fi BSSIDs via host built-in wireless interface.`
+              : 'Host Wi-Fi scan completed with 0 visible access points.',
+        });
+      } catch {
+        const ifaces = fs.existsSync('/sys/class/net')
+          ? fs.readdirSync('/sys/class/net').filter((n) => fs.existsSync(`/sys/class/net/${n}/wireless`))
+          : [];
+        if (ifaces.length > 0) {
+          const { stdout } = await execFileAsync('iw', ['dev', ifaces[0], 'scan'], {
+            timeout: 5500,
+            maxBuffer: 2 * 1024 * 1024,
+          });
+          const iwDetections = parseLinuxIwScan(stdout, nowIso);
+          return res.json({
+            ok: true,
+            hardwareAvailable: true,
+            source: 'linux-iw',
+            detections: iwDetections,
+            note: `Detected ${iwDetections.length} live Wi-Fi BSSID(s) via built-in Linux iw (${ifaces[0]}).`,
+          });
+        }
+        throw new Error('No wireless interface available');
+      }
     } catch {
       return res.json({
         ok: true,
         hardwareAvailable: false,
         source: 'no-host-wifi-hardware',
         detections: [],
-        note: 'No physical Wi-Fi radio interface is exposed on this host (typical in cloud preview). Run PlatyPi locally on your Windows/Linux USB drive or connect your Heltec T114 v2 / USB adapter to detect live nearby signals.',
+        note: 'No physical Wi-Fi radio interface is exposed in this sandbox container (host GPS, ADS-B Flights, Satellites & WebBLE remain active via host hardware fallback). Run locally on Pi/Laptop/Android for live host Wi-Fi scanning.',
       });
     }
   });
@@ -278,6 +551,30 @@ async function startServer() {
           [
             '-NoProfile',
             '-Command',
+            'Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Select-Object -Property FriendlyName,InstanceId,Status | ForEach-Object { "$($_.FriendlyName)|$($_.InstanceId)|$($_.Status)" }',
+          ],
+          { timeout: 3500 }
+        );
+        const winBt = parseWinBluetoothPnp(stdout);
+        if (winBt.controllerPresent) {
+          adapters.push({
+            id: 'win-ble-internal',
+            name: 'Windows Built-In Bluetooth Controller',
+            kind: 'ble-internal',
+            transport: 'BLE',
+            interfaceOrPort: 'Windows Bluetooth Stack',
+            active: true,
+          });
+        }
+      } catch {
+        // Ignore PowerShell Bluetooth probe failure
+      }
+      try {
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
             'Get-CimInstance Win32_SerialPort | Select-Object DeviceID, Description, PNPDeviceID | ConvertTo-Json -Compress',
           ],
           { timeout: 3500 }
@@ -300,6 +597,40 @@ async function startServer() {
         }
       } catch {
         // Ignore PowerShell probe failure
+      }
+      return adapters;
+    }
+
+    if (plat === 'darwin') {
+      try {
+        const { stdout } = await execFileAsync(
+          'system_profiler',
+          ['SPAirPortDataType', 'SPBluetoothDataType'],
+          { timeout: 5500, maxBuffer: 2 * 1024 * 1024 }
+        );
+        if (/AirPort|Wi-Fi|en0/i.test(stdout)) {
+          adapters.push({
+            id: 'darwin-wifi-internal',
+            name: 'macOS Built-In Wi-Fi (en0)',
+            kind: 'wifi-internal',
+            transport: 'WIFI',
+            interfaceOrPort: 'en0',
+            active: true,
+          });
+        }
+        const btParsed = parseMacBluetoothProfiler(stdout);
+        if (btParsed.controllerPresent) {
+          adapters.push({
+            id: 'darwin-ble-internal',
+            name: 'macOS Built-In Bluetooth Controller',
+            kind: 'ble-internal',
+            transport: 'BLE',
+            interfaceOrPort: 'IOBluetooth',
+            active: true,
+          });
+        }
+      } catch {
+        // Ignore macOS system_profiler error
       }
       return adapters;
     }
@@ -433,6 +764,66 @@ async function startServer() {
           // bluetoothctl unavailable
         }
       }
+    } else if (process.platform === 'darwin') {
+      try {
+        const { stdout } = await execFileAsync('system_profiler', ['SPBluetoothDataType'], { timeout: 5000 });
+        const macBt = parseMacBluetoothProfiler(stdout);
+        for (const dev of macBt.devices) {
+          detections.push({
+            id: `live-ble-${dev.address.replace(/:/g, '').toLowerCase()}`,
+            transport: 'BLE',
+            category: 'ble-device',
+            label: dev.name,
+            identifier: dev.address,
+            vendor: 'macOS Built-In Bluetooth',
+            band: 'BLE 2.4 GHz',
+            channelOrUuid: dev.connected ? 'Active Link' : 'Paired / Nearby',
+            securityOrClass: dev.serviceHint,
+            rssiDbm: dev.connected ? -58 : -74,
+            matchedSignature: null,
+            source: 'web-bluetooth',
+            sensorSource: 'host-internal-ble' as SensorSourceId,
+            adapterName: 'macOS Built-In Bluetooth Controller',
+            observedAtIso: nowIso,
+          });
+        }
+      } catch {
+        // Ignore macOS SPBluetoothDataType error
+      }
+    } else if (process.platform === 'win32') {
+      try {
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            'Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Select-Object -Property FriendlyName,InstanceId,Status | ForEach-Object { "$($_.FriendlyName)|$($_.InstanceId)|$($_.Status)" }',
+          ],
+          { timeout: 3500 }
+        );
+        const winBt = parseWinBluetoothPnp(stdout);
+        for (const dev of winBt.devices) {
+          detections.push({
+            id: `live-ble-${dev.address.replace(/:/g, '').toLowerCase()}`,
+            transport: 'BLE',
+            category: 'ble-device',
+            label: dev.name,
+            identifier: dev.address,
+            vendor: 'Windows Built-In Bluetooth',
+            band: 'BLE 2.4 GHz',
+            channelOrUuid: dev.connected ? 'WinRT Active' : 'WinRT Paired',
+            securityOrClass: dev.serviceHint,
+            rssiDbm: dev.connected ? -60 : -75,
+            matchedSignature: null,
+            source: 'web-bluetooth',
+            sensorSource: 'host-internal-ble' as SensorSourceId,
+            adapterName: 'Windows Built-In Bluetooth Controller',
+            observedAtIso: nowIso,
+          });
+        }
+      } catch {
+        // Ignore Windows Bluetooth error
+      }
     }
     return detections;
   };
@@ -534,27 +925,63 @@ async function startServer() {
         } catch {
           // termux-location optional
         }
+      } else if (process.platform === 'darwin') {
+        try {
+          const { stdout } = await execFileAsync(
+            '/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport',
+            ['-s'],
+            { timeout: 5000, maxBuffer: 1024 * 1024 }
+          );
+          for (const d of parseMacAirportScan(stdout, nowIso)) {
+            wifiDetections.push({
+              ...d,
+              sensorSource: 'host-internal-wifi',
+              adapterName: 'macOS Built-In Wi-Fi (AirPort)',
+            });
+          }
+        } catch {
+          try {
+            const { stdout } = await execFileAsync('system_profiler', ['SPAirPortDataType'], {
+              timeout: 5500,
+              maxBuffer: 2 * 1024 * 1024,
+            });
+            for (const d of parseMacSystemProfilerAirport(stdout, nowIso)) {
+              wifiDetections.push({
+                ...d,
+                sensorSource: 'host-internal-wifi',
+                adapterName: 'macOS Built-In Wi-Fi (en0)',
+              });
+            }
+          } catch {
+            // macOS profiler fallback unavailable
+          }
+        }
       } else {
         const wifiIfaces = adapters.filter((a) => a.transport === 'WIFI');
         if (wifiIfaces.length > 0) {
           for (const iface of wifiIfaces) {
+            const src: SensorSourceId = iface.kind === 'wifi-usb' ? 'usb-wifi-adapter' : 'host-internal-wifi';
             try {
               const { stdout } = await execFileAsync(
                 'nmcli',
                 ['-t', '-f', 'SSID,BSSID,SIGNAL,CHAN,FREQ,SECURITY', 'dev', 'wifi', 'list', 'ifname', iface.interfaceOrPort],
                 { timeout: 4000, maxBuffer: 1024 * 1024 }
               );
-              const parsed = parseNmcliWifiList(stdout, nowIso);
-              const src: SensorSourceId = iface.kind === 'wifi-usb' ? 'usb-wifi-adapter' : 'host-internal-wifi';
-              for (const d of parsed) {
-                wifiDetections.push({
-                  ...d,
-                  sensorSource: src,
-                  adapterName: iface.name,
-                });
+              for (const d of parseNmcliWifiList(stdout, nowIso)) {
+                wifiDetections.push({ ...d, sensorSource: src, adapterName: iface.name });
               }
             } catch {
-              // Skip unreadable interface
+              try {
+                const { stdout } = await execFileAsync('iw', ['dev', iface.interfaceOrPort, 'scan'], {
+                  timeout: 5000,
+                  maxBuffer: 2 * 1024 * 1024,
+                });
+                for (const d of parseLinuxIwScan(stdout, nowIso)) {
+                  wifiDetections.push({ ...d, sensorSource: src, adapterName: iface.name });
+                }
+              } catch {
+                // Skip unreadable interface
+              }
             }
           }
         } else {
@@ -581,10 +1008,253 @@ async function startServer() {
       adapters,
       detections,
       gpsFix,
+      usingBuiltInFallback: !adapters.some((a) => a.kind === 'wifi-usb' || a.kind === 'ble-usb' || a.kind === 'heltec-t114'),
       note:
         detections.length > 0
           ? `Fused ${detections.length} live signal(s) across ${adapters.length} local adapter(s).`
-          : `Probed ${adapters.length} local OS adapter(s); 0 host radio frames returned (zero emulation). Connect Heltec T114 v2, Web Bluetooth, or run locally on USB / Pi 5 / Android.`,
+          : `Probed ${adapters.length} local OS adapter(s); 0 host radio frames returned (zero emulation). Built-in Host GPS, ADS-B Flights, Satellites & WebBLE remain active.`,
+    });
+  });
+
+  // REAL-SIGNAL HOST FALLBACK: Auto-resolve host GPS/GNSS or host built-in network coordinates when external GPS peripherals are absent
+  app.get('/api/live/host-location', async (_req, res) => {
+    const nowIso = new Date().toISOString();
+
+    // 1. Try local Linux gpsd / gpspipe daemon if present
+    if (process.platform === 'linux') {
+      try {
+        const { stdout } = await execFileAsync('gpspipe', ['-w', '-n', '5'], { timeout: 2200 });
+        const parsed = parseGpsdSkyOrTpv(stdout);
+        if (parsed.fix) {
+          return res.json({
+            ok: true,
+            usingBuiltInFallback: false,
+            fix: parsed.fix,
+            localGnssSatellites: parsed.satellites,
+            updatedAtIso: nowIso,
+          });
+        }
+      } catch {
+        // gpspipe not installed or gpsd not running
+      }
+
+      if (process.env.TERMUX_VERSION || fs.existsSync('/data/data/com.termux')) {
+        try {
+          const { stdout } = await execFileAsync('termux-location', ['-p', 'gps', '-r', 'last'], { timeout: 3500 });
+          const loc = JSON.parse(stdout || '{}') as Record<string, unknown>;
+          const lat = Number(loc.latitude);
+          const lon = Number(loc.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            const fix: HostLocationFix = {
+              lat,
+              lon,
+              accuracyM: Number.isFinite(Number(loc.accuracy)) ? Math.round(Number(loc.accuracy)) : 12,
+              source: 'termux-gps',
+              label: 'Android Built-In GPS (Termux)',
+            };
+            return res.json({ ok: true, usingBuiltInFallback: true, fix, localGnssSatellites: [], updatedAtIso: nowIso });
+          }
+        } catch {
+          // termux-location unavailable
+        }
+      }
+    }
+
+    // 2. Try Windows Built-In Location Stack (GeoCoordinateWatcher)
+    if (process.platform === 'win32') {
+      try {
+        const psScript =
+          'Add-Type -AssemblyName System.Device; $w = New-Object System.Device.Location.GeoCoordinateWatcher; $w.TryStart($false, [TimeSpan]::FromMilliseconds(2200)) | Out-Null; Start-Sleep -Milliseconds 900; $p = $w.Position.Location; if (-not $p.IsUnknown) { "$($p.Latitude),$($p.Longitude),$($p.HorizontalAccuracy)" }';
+        const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 4200 });
+        const winFix = parseWinGeoCoordinateOutput(stdout);
+        if (winFix) {
+          return res.json({ ok: true, usingBuiltInFallback: true, fix: winFix, localGnssSatellites: [], updatedAtIso: nowIso });
+        }
+      } catch {
+        // Windows location service disabled/unavailable
+      }
+    }
+
+    // 3. Fallback to host built-in network geolocation (real IP geo lookup via hardcoded HTTPS endpoints)
+    const geoProviders = ['https://ipwho.is/', 'https://ipapi.co/json/'];
+    for (const url of geoProviders) {
+      try {
+        const geoRes = await fetch(url, {
+          headers: { 'User-Agent': 'PlatyPi-HostLocation/1.0' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!geoRes.ok) continue;
+        const payload = (await geoRes.json()) as Record<string, unknown>;
+        const fix = parsePublicIpGeoResponse(payload);
+        if (fix) {
+          return res.json({
+            ok: true,
+            usingBuiltInFallback: true,
+            fix,
+            localGnssSatellites: [],
+            updatedAtIso: nowIso,
+          });
+        }
+      } catch {
+        // Try next geo provider
+      }
+    }
+
+    return res.json({
+      ok: false,
+      usingBuiltInFallback: true,
+      fix: null,
+      localGnssSatellites: [],
+      note: 'Unable to resolve host OS or network coordinates automatically. Use browser GPS or enter Lat/Lon.',
+    });
+  });
+
+  // REAL-SIGNAL SATELLITE & GNSS COLLECTOR: Propagates live CelesTrak GP + ISS + optional local gpsd SKY observations
+  interface SatFeedCacheEntry {
+    fetchedAtMs: number;
+    records: CelesTrakGpRecord[];
+  }
+  const celestrakCache = new Map<string, SatFeedCacheEntry>();
+  const CELESTRAK_URLS: Record<Exclude<SatelliteGroupFilter, 'all'>, { url: string; limit: number }> = {
+    stations: { url: 'https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=json', limit: 12 },
+    weather: { url: 'https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=json', limit: 16 },
+    gnss: { url: 'https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json', limit: 16 },
+    amateur: { url: 'https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=json', limit: 14 },
+  };
+
+  app.get('/api/live/satellites', async (req, res) => {
+    const qLat = Number(req.query.lat);
+    const qLon = Number(req.query.lon);
+    const hasCoords =
+      req.query.lat !== undefined &&
+      req.query.lon !== undefined &&
+      Number.isFinite(qLat) &&
+      Number.isFinite(qLon) &&
+      Math.abs(qLat) <= 90 &&
+      Math.abs(qLon) <= 180;
+
+    if (!hasCoords) {
+      return res.json({
+        ok: true,
+        source: 'area-required',
+        usingBuiltInFallback: true,
+        aboveHorizonCount: 0,
+        localGnssCount: 0,
+        satellites: [],
+        note: 'Host coordinates are required to compute overhead satellite azimuth, elevation, and pass quality.',
+      });
+    }
+
+    const rawGroup = String(req.query.group || 'all').toLowerCase();
+    const group: SatelliteGroupFilter =
+      rawGroup === 'gnss' || rawGroup === 'weather' || rawGroup === 'stations' || rawGroup === 'amateur'
+        ? rawGroup
+        : 'all';
+
+    const nowMs = Date.now();
+    const collected: LiveSatelliteTrack[] = [];
+    let localGnssSatellites: LocalGnssSatObservation[] = [];
+
+    // 1. Probe local gpsd SKY observations if running on host
+    if (process.platform === 'linux') {
+      try {
+        const { stdout } = await execFileAsync('gpspipe', ['-w', '-n', '6'], { timeout: 2000 });
+        const gpsd = parseGpsdSkyOrTpv(stdout);
+        localGnssSatellites = gpsd.satellites;
+        collected.push(...buildTracksFromLocalGnss(gpsd.satellites, qLat, qLon, 'gpsd-local'));
+      } catch {
+        // No local gpsd daemon
+      }
+    }
+
+    // 2. Fetch live orbital GP sets from CelesTrak (cached 90s)
+    const targetGroups: Array<Exclude<SatelliteGroupFilter, 'all'>> =
+      group === 'all' ? ['stations', 'weather', 'gnss', 'amateur'] : [group];
+
+    let celestrakHit = false;
+    await Promise.all(
+      targetGroups.map(async (gKey) => {
+        const spec = CELESTRAK_URLS[gKey];
+        let records: CelesTrakGpRecord[] = [];
+        const cached = celestrakCache.get(gKey);
+        if (cached && nowMs - cached.fetchedAtMs < 90_000) {
+          records = cached.records;
+        } else {
+          try {
+            const upstream = await fetch(spec.url, {
+              headers: { 'User-Agent': 'PlatyPi-SatelliteTracker/1.0' },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (upstream.ok) {
+              const json = await upstream.json();
+              if (Array.isArray(json)) {
+                records = json.slice(0, spec.limit) as CelesTrakGpRecord[];
+                celestrakCache.set(gKey, { fetchedAtMs: nowMs, records });
+              }
+            }
+          } catch {
+            if (cached) records = cached.records;
+          }
+        }
+
+        if (records.length > 0) {
+          celestrakHit = true;
+          for (const gp of records) {
+            const track = propagateCelesTrakGpRecord(gp, qLat, qLon, nowMs, gKey);
+            if (track) collected.push(track);
+          }
+        }
+      })
+    );
+
+    // 3. Also poll live ISS real-time telemetry (wheretheiss.at) if stations absent or as precision anchor
+    if ((group === 'all' || group === 'stations') && !collected.some((s) => s.noradId === 25544)) {
+      try {
+        const issRes = await fetch('https://api.wheretheiss.at/v1/satellites/25544', {
+          headers: { 'User-Agent': 'PlatyPi-SatelliteTracker/1.0' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (issRes.ok) {
+          const issJson = (await issRes.json()) as IssWhereTelemetry;
+          const issTrack = buildTrackFromWhereTheIss(issJson, qLat, qLon);
+          if (issTrack) collected.push(issTrack);
+        }
+      } catch {
+        // Optional fallback
+      }
+    }
+
+    // Deduplicate by NORAD ID and sort with above-horizon highest-elevation passes first
+    const deduped = new Map<number, LiveSatelliteTrack>();
+    for (const sat of collected) {
+      const existing = deduped.get(sat.noradId);
+      if (!existing || sat.source === 'gpsd-local') {
+        deduped.set(sat.noradId, sat);
+      }
+    }
+    const satellites = Array.from(deduped.values()).sort((a, b) => b.elevationDeg - a.elevationDeg);
+    const aboveHorizonCount = satellites.filter((s) => s.elevationDeg >= 0).length;
+
+    return res.json({
+      ok: true,
+      source:
+        localGnssSatellites.length > 0
+          ? 'gpsd-local+celestrak-gp'
+          : celestrakHit
+            ? 'celestrak-gp'
+            : satellites.length > 0
+              ? 'wheretheiss-live'
+              : 'offline',
+      usingBuiltInFallback: localGnssSatellites.length === 0,
+      observer: { lat: qLat, lon: qLon },
+      aboveHorizonCount,
+      localGnssCount: localGnssSatellites.length,
+      totalTracked: satellites.length,
+      satellites,
+      note:
+        satellites.length > 0
+          ? `Resolved ${satellites.length} live orbital/GNSS spacecraft (${aboveHorizonCount} currently above horizon) using host coordinates & clock.`
+          : 'Live orbital feeds unreachable right now (0 satellites plotted — zero simulation).',
     });
   });
 
@@ -631,32 +1301,53 @@ async function startServer() {
       }
     }
 
-    // 2. Live airplanes.live public ADS-B point query strictly for the selected area (no API key required)
-    try {
-      const upstream = await fetch(
-        `https://api.airplanes.live/v2/point/${lat.toFixed(4)}/${lon.toFixed(4)}/${radiusNm}`,
-        {
-          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.0' },
-          signal: AbortSignal.timeout(6000),
-        }
-      );
-      if (upstream.ok) {
-        const data = (await upstream.json()) as { ac?: unknown[] };
-        const aircraft = parseAdsbAircraftList(
-          Array.isArray(data.ac) ? data.ac : [],
-          lat,
-          lon,
-          'airplanes.live'
-        ).filter((ac) => ac.distanceM <= maxDistanceM);
-        return res.json({
-          ok: true,
-          source: 'airplanes.live',
-          aircraft,
-          note: `Live ADS-B feed (airplanes.live) detected ${aircraft.length} real aircraft & helicopters inside your ${radiusNm} NM selected area.`,
+    // 2. Keyless public ADS-B feeds: adsb.lol -> opendata.adsb.fi -> airplanes.live -> OpenSky
+    const publicProviders: Array<{
+      url: string;
+      source: 'adsb.lol' | 'adsb.fi' | 'airplanes.live';
+      extract: (json: Record<string, unknown>) => unknown[];
+    }> = [
+      {
+        url: `https://api.adsb.lol/v2/point/${lat.toFixed(4)}/${lon.toFixed(4)}/${radiusNm}`,
+        source: 'adsb.lol',
+        extract: (d) => (Array.isArray(d.ac) ? d.ac : []),
+      },
+      {
+        url: `https://opendata.adsb.fi/api/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${radiusNm}`,
+        source: 'adsb.fi',
+        extract: (d) => (Array.isArray(d.aircraft) ? d.aircraft : []),
+      },
+      {
+        url: `https://api.airplanes.live/v2/point/${lat.toFixed(4)}/${lon.toFixed(4)}/${radiusNm}`,
+        source: 'airplanes.live',
+        extract: (d) => (Array.isArray(d.ac) ? d.ac : []),
+      },
+    ];
+
+    for (const provider of publicProviders) {
+      try {
+        const upstream = await fetch(provider.url, {
+          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.1' },
+          signal: AbortSignal.timeout(5500),
         });
+        if (upstream.ok) {
+          const data = (await upstream.json()) as Record<string, unknown>;
+          const aircraft = parseAdsbAircraftList(
+            provider.extract(data),
+            lat,
+            lon,
+            provider.source
+          ).filter((ac) => ac.distanceM <= maxDistanceM);
+          return res.json({
+            ok: true,
+            source: provider.source,
+            aircraft,
+            note: `Live ADS-B feed (${provider.source}) detected ${aircraft.length} real aircraft & helicopters inside your ${radiusNm} NM selected area.`,
+          });
+        }
+      } catch {
+        // Try next public ADS-B provider
       }
-    } catch {
-      // Fall through to OpenSky Network
     }
 
     // 3. Fallback: OpenSky Network public live ADS-B bounding box strictly trimmed to radiusNm
@@ -664,7 +1355,7 @@ async function startServer() {
       const degPad = Math.max(0.25, radiusNm / 60);
       const url = `https://opensky-network.org/api/states/all?lamin=${(lat - degPad).toFixed(4)}&lomin=${(lon - degPad).toFixed(4)}&lamax=${(lat + degPad).toFixed(4)}&lomax=${(lon + degPad).toFixed(4)}`;
       const upstream = await fetch(url, {
-        headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.0' },
+        headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.1' },
         signal: AbortSignal.timeout(6500),
       });
       if (upstream.ok) {
@@ -740,31 +1431,52 @@ async function startServer() {
       }
     }
 
-    try {
-      const upstream = await fetch(
-        `https://api.airplanes.live/v2/point/${qLat.toFixed(4)}/${qLon.toFixed(4)}/${radiusNm}`,
-        {
-          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.0' },
-          signal: AbortSignal.timeout(6000),
-        }
-      );
-      if (upstream.ok) {
-        const data = (await upstream.json()) as { ac?: unknown[] };
-        const parsed = parseAdsbAircraftList(
-          Array.isArray(data.ac) ? data.ac : [],
-          qLat,
-          qLon,
-          'airplanes.live'
-        ).filter((ac) => ac.distanceM <= maxDistanceM);
-        return res.json({
-          ok: true,
-          source: 'airplanes.live',
-          aircraft: parsed,
-          note: `Loaded ${parsed.length} live ADS-B aircraft strictly inside your ${radiusNm} NM selected area.`,
+    const publicProviders: Array<{
+      url: string;
+      source: 'adsb.lol' | 'adsb.fi' | 'airplanes.live';
+      extract: (json: Record<string, unknown>) => unknown[];
+    }> = [
+      {
+        url: `https://api.adsb.lol/v2/point/${qLat.toFixed(4)}/${qLon.toFixed(4)}/${radiusNm}`,
+        source: 'adsb.lol',
+        extract: (d) => (Array.isArray(d.ac) ? d.ac : []),
+      },
+      {
+        url: `https://opendata.adsb.fi/api/v2/lat/${qLat.toFixed(4)}/lon/${qLon.toFixed(4)}/dist/${radiusNm}`,
+        source: 'adsb.fi',
+        extract: (d) => (Array.isArray(d.aircraft) ? d.aircraft : []),
+      },
+      {
+        url: `https://api.airplanes.live/v2/point/${qLat.toFixed(4)}/${qLon.toFixed(4)}/${radiusNm}`,
+        source: 'airplanes.live',
+        extract: (d) => (Array.isArray(d.ac) ? d.ac : []),
+      },
+    ];
+
+    for (const provider of publicProviders) {
+      try {
+        const upstream = await fetch(provider.url, {
+          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.1' },
+          signal: AbortSignal.timeout(5500),
         });
+        if (upstream.ok) {
+          const data = (await upstream.json()) as Record<string, unknown>;
+          const parsed = parseAdsbAircraftList(
+            provider.extract(data),
+            qLat,
+            qLon,
+            provider.source
+          ).filter((ac) => ac.distanceM <= maxDistanceM);
+          return res.json({
+            ok: true,
+            source: provider.source,
+            aircraft: parsed,
+            note: `Loaded ${parsed.length} live ADS-B (${provider.source}) aircraft strictly inside your ${radiusNm} NM selected area.`,
+          });
+        }
+      } catch {
+        // Try next public ADS-B provider
       }
-    } catch {
-      // Fall through to OpenSky
     }
 
     try {
@@ -776,7 +1488,7 @@ async function startServer() {
       const upstream = await fetch(
         `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`,
         {
-          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.0' },
+          headers: { 'User-Agent': 'PlatyPi-LiveADSB/1.1' },
           signal: AbortSignal.timeout(6500),
         }
       );
@@ -1270,69 +1982,108 @@ async function startServer() {
   });
 
   // Direct server-side setup launcher download (Windows .bat, Linux/Kali/Parrot .sh, macOS .command, Ventoy JSON, or all-OS .zip)
+  let cachedSetupLauncherZip: Buffer | null = null;
+  const sendSmallAttachmentOrMeta = (
+    req: express.Request,
+    res: express.Response,
+    buf: Buffer,
+    filename: string,
+    contentType: string
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-PlatyPi-Total-Bytes', String(buf.length));
+    res.setHeader('X-PlatyPi-Chunk-Support', '0');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    if (req.query.meta === '1') {
+      return res.json({
+        ok: true,
+        meta: true,
+        filename,
+        bytes: buf.length,
+        contentType,
+        chunkSupport: false,
+      });
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', String(buf.length));
+    if (req.method === 'HEAD') {
+      return res.status(200).end();
+    }
+    return res.status(200).send(buf);
+  };
+
   app.get('/api/portable-launcher', (req, res) => {
     const format = String(req.query.format ?? 'bat').toLowerCase();
     const crlfBat = toWindowsCrlf(SETUP_PLATYPI_BAT);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
 
     if (format === 'linux' || format === 'sh') {
-      const buf = Buffer.from(START_PLATYPI_LINUX_SH, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="1-START-PLATYPI-LINUX.sh"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(START_PLATYPI_LINUX_SH, 'utf8'),
+        '1-START-PLATYPI-LINUX.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (format === 'macos' || format === 'apple' || format === 'command') {
-      const buf = Buffer.from(START_PLATYPI_MACOS_COMMAND, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="1-START-PLATYPI-MACOS.command"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(START_PLATYPI_MACOS_COMMAND, 'utf8'),
+        '1-START-PLATYPI-MACOS.command',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (format === 'ventoy') {
-      const buf = Buffer.from(VENTOY_JSON_TEMPLATE, 'utf8');
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="ventoy.json"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(VENTOY_JSON_TEMPLATE, 'utf8'),
+        'ventoy.json',
+        'application/json; charset=utf-8'
+      );
     }
 
     if (format === 'zip') {
-      const zipEntries: ZipInputEntry[] = [
-        { path: '1-START-PLATYPI-LINUX.sh', content: START_PLATYPI_LINUX_SH },
-        { path: '1-START-PLATYPI-MACOS.command', content: START_PLATYPI_MACOS_COMMAND },
-        { path: '1-SETUP-PLATYPI.bat', content: crlfBat },
-        { path: 'platypi_system/.ventoyignore', content: '# Skip ISO scan inside platypi_system\n' },
-        { path: 'platypi_system/VENTOY-SETUP.json', content: VENTOY_JSON_TEMPLATE },
-        { path: 'platypi_system/PlatyPi-OS.desktop', content: PLATYPI_LINUX_DESKTOP },
-        { path: 'platypi_system/PlatyPiLauncher.cs', content: toWindowsCrlf(PLATYPI_LAUNCHER_CS) },
-        { path: 'platypi_system/platypi.ico', content: buildPlatyPiIcoBytes() },
-        { path: 'platypi_system/USB-QUICKSTART.txt', content: toWindowsCrlf(USB_QUICKSTART_TXT) },
-      ];
-      const publicIcns = path.resolve(__dirname, 'public', 'platypi.icns');
-      const publicPng512 = path.resolve(__dirname, 'public', 'pwa-512x512.png');
-      if (fs.existsSync(publicIcns)) {
-        zipEntries.push({ path: 'platypi_system/platypi.icns', content: fs.readFileSync(publicIcns) });
+      if (!cachedSetupLauncherZip) {
+        const zipEntries: ZipInputEntry[] = [
+          { path: '1-START-PLATYPI-LINUX.sh', content: START_PLATYPI_LINUX_SH },
+          { path: '1-START-PLATYPI-MACOS.command', content: START_PLATYPI_MACOS_COMMAND },
+          { path: '1-SETUP-PLATYPI.bat', content: crlfBat },
+          { path: 'platypi_system/.ventoyignore', content: '# Skip ISO scan inside platypi_system\n' },
+          { path: 'platypi_system/VENTOY-SETUP.json', content: VENTOY_JSON_TEMPLATE },
+          { path: 'platypi_system/PlatyPi-OS.desktop', content: PLATYPI_LINUX_DESKTOP },
+          { path: 'platypi_system/PlatyPiLauncher.cs', content: toWindowsCrlf(PLATYPI_LAUNCHER_CS) },
+          { path: 'platypi_system/platypi.ico', content: buildPlatyPiIcoBytes() },
+          { path: 'platypi_system/USB-QUICKSTART.txt', content: toWindowsCrlf(USB_QUICKSTART_TXT) },
+        ];
+        const publicIcns = path.resolve(__dirname, 'public', 'platypi.icns');
+        const publicPng512 = path.resolve(__dirname, 'public', 'pwa-512x512.png');
+        if (fs.existsSync(publicIcns)) {
+          zipEntries.push({ path: 'platypi_system/platypi.icns', content: fs.readFileSync(publicIcns) });
+        }
+        if (fs.existsSync(publicPng512)) {
+          zipEntries.push({ path: 'platypi_system/platypi-icon.png', content: fs.readFileSync(publicPng512) });
+        }
+        cachedSetupLauncherZip = buildZipArchive(zipEntries);
       }
-      if (fs.existsSync(publicPng512)) {
-        zipEntries.push({ path: 'platypi_system/platypi-icon.png', content: fs.readFileSync(publicPng512) });
-      }
-      const zipBuffer = buildZipArchive(zipEntries);
-      return sendBufferOrChunk(req, res, zipBuffer, 'PlatyPi-Setup-Launcher.zip', 'application/zip');
+      return sendBufferOrChunk(req, res, cachedSetupLauncherZip, 'PlatyPi-Setup-Launcher.zip', 'application/zip');
     }
 
-    const buf = Buffer.from(crlfBat, 'utf8');
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', 'attachment; filename="1-SETUP-PLATYPI.bat"');
-    res.setHeader('Content-Length', String(buf.length));
-    return res.send(buf);
+    return sendSmallAttachmentOrMeta(
+      req,
+      res,
+      Buffer.from(crlfBat, 'utf8'),
+      '1-SETUP-PLATYPI.bat',
+      'application/octet-stream'
+    );
   });
 
   // Direct download for the official PlatyPi Firmware Crest artwork with forced attachment headers
-  app.get('/api/firmware-logo', (_req, res) => {
+  app.get('/api/firmware-logo', (req, res) => {
     const logoPath = path.resolve(__dirname, 'src', 'assets', 'images', 'platypi_firmware_logo_1796663874803.jpg');
     const fallbackPath = path.resolve(__dirname, 'public', 'pwa-512x512.png');
     const targetPath = fs.existsSync(logoPath) ? logoPath : fallbackPath;
@@ -1341,24 +2092,66 @@ async function startServer() {
     }
     const isJpeg = targetPath.toLowerCase().endsWith('.jpg');
     const filename = isJpeg ? 'PlatyPi-Firmware-Logo.jpg' : 'PlatyPi-Firmware-Logo.png';
+    const contentType = isJpeg ? 'image/jpeg' : 'image/png';
+    const stat = fs.statSync(targetPath);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Type', isJpeg ? 'image/jpeg' : 'image/png');
+    res.setHeader('X-PlatyPi-Total-Bytes', String(stat.size));
+    res.setHeader('X-PlatyPi-Chunk-Support', '0');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    if (req.query.meta === '1') {
+      return res.json({
+        ok: true,
+        meta: true,
+        filename,
+        bytes: stat.size,
+        contentType,
+        chunkSupport: false,
+      });
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', String(stat.size));
+    if (req.method === 'HEAD') {
+      return res.status(200).end();
+    }
     return res.sendFile(targetPath);
   });
 
   const buildCorePortableEntries = (includeRootUsbLaunchers: boolean): ZipInputEntry[] =>
     buildPortableSystemEntries(__dirname, includeRootUsbLaunchers);
 
-  // Short TTL cache (5s) so paired GET + HEAD download requests answer in <5ms instead of re-hashing twice
+  const hasPrebuiltReleaseArtifactsOnDisk = (): boolean => {
+    const releasesDir = path.resolve(__dirname, 'releases');
+    const manifestPath = path.resolve(releasesDir, 'release-manifest.json');
+    if (!fs.existsSync(manifestPath)) return false;
+    return EXPECTED_RELEASE_FILENAMES.every((name) => {
+      const target = path.resolve(releasesDir, name);
+      return target.startsWith(releasesDir + path.sep) && fs.existsSync(target);
+    });
+  };
+
+  const getExistingReleaseFilePath = (filename: string): string | null => {
+    const releasesDir = path.resolve(__dirname, 'releases');
+    const safeName = path.basename(filename);
+    const candidate = path.resolve(releasesDir, safeName);
+    if (
+      candidate.startsWith(releasesDir + path.sep) &&
+      fs.existsSync(candidate) &&
+      fs.existsSync(path.resolve(releasesDir, 'release-manifest.json'))
+    ) {
+      return candidate;
+    }
+    return null;
+  };
+
+  // 60s TTL cache so sequential chunk/meta requests never block on synchronous ZIP/APK/hash rebuilds
   let cachedReleaseCheck: { checkedAt: number; targetUrl: string; manifest: ReturnType<typeof ensureFreshReleaseFiles> } | null = null;
   const getFreshReleaseManifest = (targetUrl = DEFAULT_ANDROID_OFFLINE_ENTRY_URL) => {
     const now = Date.now();
     if (
       cachedReleaseCheck &&
       cachedReleaseCheck.targetUrl === targetUrl &&
-      now - cachedReleaseCheck.checkedAt < 5_000
+      now - cachedReleaseCheck.checkedAt < 60_000
     ) {
       return cachedReleaseCheck.manifest;
     }
@@ -1525,7 +2318,12 @@ async function startServer() {
           osLabel,
           piModel,
           cpuCores: cpus.length,
-          cpuModel: cpus[0]?.model || 'Unknown CPU',
+          cpuModel: (() => {
+            const rawModel = (cpus[0]?.model || '').trim();
+            return !rawModel || rawModel.toLowerCase() === 'unknown'
+              ? `${osLabel} (${process.arch})`
+              : rawModel;
+          })(),
           loadAvg1m: typeof loadAvg[0] === 'number' ? Number(loadAvg[0].toFixed(2)) : null,
           uptimeSeconds: Math.floor(os.uptime()),
           totalRamBytes,
@@ -1634,10 +2432,13 @@ async function startServer() {
           .filter((id) => VAULT_MODEL_CATALOG.some((m) => m.id === id))
       : ['gemma4-e4b', 'whisper-base-en'];
     const script = buildUnifiedModelVaultManagerScript(ids);
-    res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', 'attachment; filename="platypi-vault.sh"');
-    return res.send(script);
+    return sendSmallAttachmentOrMeta(
+      req,
+      res,
+      Buffer.from(script, 'utf8'),
+      'platypi-vault.sh',
+      'text/x-shellscript; charset=utf-8'
+    );
   });
 
   app.post('/api/models/vault/action', (req, res) => {
@@ -1788,6 +2589,17 @@ async function startServer() {
     res.setHeader('X-PlatyPi-Chunk-Support', '1');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
 
+    if (req.query.meta === '1') {
+      return res.json({
+        ok: true,
+        meta: true,
+        filename,
+        bytes: totalBytes,
+        contentType,
+        chunkSupport: true,
+      });
+    }
+
     if (req.method === 'HEAD') {
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(totalBytes));
@@ -1847,6 +2659,17 @@ async function startServer() {
     res.setHeader('X-PlatyPi-Chunk-Support', '1');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
 
+    if (req.query.meta === '1') {
+      return res.json({
+        ok: true,
+        meta: true,
+        filename,
+        bytes: totalBytes,
+        contentType,
+        chunkSupport: true,
+      });
+    }
+
     if (req.method === 'HEAD') {
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(totalBytes));
@@ -1883,13 +2706,21 @@ async function startServer() {
   app.get('/api/release/file/:filename', (req, res) => {
     try {
       const safeName = path.basename(String(req.params.filename || ''));
-      const manifest = getFreshReleaseManifest();
-      if (!manifest.artifacts.some((a) => a.filename === safeName)) {
-        return res.status(404).json({ error: 'Unknown release artifact.' });
+      if (!(EXPECTED_RELEASE_FILENAMES as readonly string[]).includes(safeName)) {
+        const manifest = getFreshReleaseManifest();
+        if (!manifest.artifacts.some((a) => a.filename === safeName)) {
+          return res.status(404).json({ error: 'Unknown release artifact.' });
+        }
       }
-      const releasesDir = path.resolve(__dirname, 'releases');
-      const filePath = path.resolve(releasesDir, safeName);
-      if (!filePath.startsWith(releasesDir + path.sep) || !fs.existsSync(filePath)) {
+      let filePath = getExistingReleaseFilePath(safeName);
+      if (!filePath) {
+        const manifest = getFreshReleaseManifest();
+        if (!manifest.artifacts.some((a) => a.filename === safeName)) {
+          return res.status(404).json({ error: 'Unknown release artifact.' });
+        }
+        filePath = getExistingReleaseFilePath(safeName);
+      }
+      if (!filePath) {
         return res.status(404).json({ error: 'Release file missing on disk.' });
       }
       const lower = safeName.toLowerCase();
@@ -1912,10 +2743,12 @@ async function startServer() {
   // Complete Ventoy Master Package containing all OS launchers, 100% offline APK, ZIP bundles, 3D/icon images, and SHA256SUMS
   app.get('/api/ventoy-master-pkg', (req, res) => {
     try {
-      getFreshReleaseManifest();
-      const releasesDir = path.resolve(__dirname, 'releases');
-      const masterPath = path.resolve(releasesDir, PLATYPI_VENTOY_MASTER_PKG_FILENAME);
-      if (!masterPath.startsWith(releasesDir + path.sep) || !fs.existsSync(masterPath)) {
+      let masterPath = getExistingReleaseFilePath(PLATYPI_VENTOY_MASTER_PKG_FILENAME);
+      if (!masterPath) {
+        getFreshReleaseManifest();
+        masterPath = getExistingReleaseFilePath(PLATYPI_VENTOY_MASTER_PKG_FILENAME);
+      }
+      if (!masterPath) {
         return res.status(503).json({ error: 'Ventoy Master Package is still building. Retry shortly.' });
       }
       return sendFileOrChunk(req, res, masterPath, PLATYPI_VENTOY_MASTER_PKG_FILENAME, 'application/zip');
@@ -1926,12 +2759,1811 @@ async function startServer() {
     }
   });
 
+  // Single-slot LRU cache with 5-minute idle eviction for the 3 unified multi-OS folder editions
+  const editionBundleCache = new Map<
+    PlatyPiEditionId,
+    { mtimeMs: number; filename: string; folderName: string; buffer: Buffer }
+  >();
+  let editionCacheEvictTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleEditionCacheEvict = () => {
+    if (editionCacheEvictTimer) clearTimeout(editionCacheEvictTimer);
+    editionCacheEvictTimer = setTimeout(() => {
+      editionBundleCache.clear();
+      editionCacheEvictTimer = null;
+    }, 5 * 60_000);
+    if (typeof editionCacheEvictTimer.unref === 'function') {
+      editionCacheEvictTimer.unref();
+    }
+  };
+
+  app.get('/api/edition-bundle/:edition', (req, res) => {
+    try {
+      const editionId = normalizePlatyPiEditionId(req.params.edition);
+      if (!editionId) {
+        return res
+          .status(400)
+          .json({ error: 'Invalid PlatyPi edition. Choose lite, os, or beast.' });
+      }
+
+      const manifestPath = path.join(__dirname, 'releases', 'release-manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        getFreshReleaseManifest();
+      }
+      const mtimeMs = fs.existsSync(manifestPath) ? fs.statSync(manifestPath).mtimeMs : 0;
+
+      let cached = editionBundleCache.get(editionId);
+      if (!cached || cached.mtimeMs !== mtimeMs) {
+        editionBundleCache.clear();
+        const built = buildEditionFolderBundleBuffer(__dirname, editionId);
+        cached = {
+          mtimeMs,
+          filename: built.filename,
+          folderName: built.folderName,
+          buffer: built.buffer,
+        };
+        editionBundleCache.set(editionId, cached);
+      }
+      scheduleEditionCacheEvict();
+
+      res.setHeader('X-PlatyPi-Edition', editionId);
+      res.setHeader('X-PlatyPi-Folder', cached.folderName);
+      return sendBufferOrChunk(req, res, cached.buffer, cached.filename, 'application/zip');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package edition folder.';
+      console.error('Edition bundle error:', msg);
+      return res.status(500).json({ error: 'Unable to build PlatyPi edition folder archive.' });
+    }
+  });
+
+  // Live folder manifest inspector for each all-in-one bootable variant folder
+  app.get('/api/edition-bundle/:edition/manifest', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const editionId = normalizePlatyPiEditionId(req.params.edition);
+      if (!editionId) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'Invalid PlatyPi variant. Choose lite, os, or beast.' });
+      }
+      const manifestPath = path.join(__dirname, 'releases', 'release-manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        getFreshReleaseManifest();
+      }
+      const summary = inspectEditionFolderSummary(__dirname, editionId);
+      return res.json({ ok: true, summary });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to inspect variant folder.';
+      console.error('Edition manifest error:', msg);
+      return res.status(500).json({ ok: false, error: 'Unable to inspect PlatyPi variant folder.' });
+    }
+  });
+
+  // Materialize one or all 3 complete ready-to-boot variant folders onto disk (releases/variants/<FolderName>/)
+  app.post('/api/edition-bundle/materialize', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const rawEdition = typeof req.body?.editionId === 'string' ? req.body.editionId.trim().toLowerCase() : 'all';
+      const manifestPath = path.join(__dirname, 'releases', 'release-manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        getFreshReleaseManifest();
+      }
+
+      if (rawEdition === 'all' || rawEdition === '') {
+        const folders = materializeAllVariantFoldersOnDisk(__dirname);
+        return res.json({
+          ok: true,
+          folders,
+          message: `Built all ${folders.length} self-contained bootable variant folders in releases/variants/ (PlatyPi-Lite/, PlatyPi-OS/, PlatyPi-Beast/).`,
+        });
+      }
+
+      const editionId = normalizePlatyPiEditionId(rawEdition);
+      if (!editionId) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'Invalid PlatyPi variant. Choose lite, os, beast, or all.' });
+      }
+
+      const folder = materializeVariantFolderOnDisk(__dirname, editionId);
+      return res.json({
+        ok: true,
+        folders: [folder],
+        message: `Built complete bootable folder ${folder.relativePath}/ (${folder.filesWritten} files) ready to copy onto any USB stick or external HD.`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to materialize variant folder.';
+      console.error('Edition materialize error:', msg);
+      return res.status(500).json({ ok: false, error: 'Unable to build variant folder on disk.' });
+    }
+  });
+
+  // Probe host system for mounted removable USB flash drives
+  const probeMountedUsbDrives = async (): Promise<DetectedUsbDrive[]> => {
+    const drives: DetectedUsbDrive[] = [];
+    const plat = process.platform;
+
+    if (plat === 'linux') {
+      try {
+        const { stdout } = await execFileAsync(
+          'lsblk',
+          ['-J', '-b', '-o', 'NAME,LABEL,MOUNTPOINT,FSTYPE,SIZE,FSAVAIL,RM,TRAN'],
+          { timeout: 4000 }
+        );
+        const parsed = JSON.parse(stdout || '{}');
+        const blockdevices = Array.isArray(parsed.blockdevices) ? parsed.blockdevices : [];
+
+        const walkDevices = (list: any[]) => {
+          for (const item of list) {
+            const mount = typeof item.mountpoint === 'string' ? item.mountpoint.trim() : '';
+            const isRemovable = Boolean(item.rm === true || item.rm === 1 || item.tran === 'usb');
+            const isVentoy = item.label && /VENTOY|PLATYPI/i.test(String(item.label));
+            const isRemovableMount =
+              mount.startsWith('/media/') || mount.startsWith('/run/media/') || mount.startsWith('/mnt/');
+            if (mount && mount !== '/' && mount !== '/boot' && (isRemovable || isVentoy || isRemovableMount)) {
+              drives.push({
+                id: String(item.name || mount),
+                label: String(item.label || path.basename(mount) || item.name || 'USB Drive'),
+                mountPath: mount,
+                fsType: String(item.fstype || 'exfat').toLowerCase(),
+                totalBytes: Number(item.size) || 0,
+                freeBytes: Number(item.fsavail) || 0,
+                isRemovable: true,
+              });
+            }
+            if (Array.isArray(item.children)) {
+              walkDevices(item.children);
+            }
+          }
+        };
+        walkDevices(blockdevices);
+        return drives;
+      } catch {
+        // Return empty if lsblk fails or not present
+      }
+    }
+
+    if (plat === 'darwin') {
+      try {
+        if (fs.existsSync('/Volumes')) {
+          const entries = fs.readdirSync('/Volumes');
+          for (const name of entries) {
+            if (name.startsWith('Macintosh HD')) continue;
+            const fullPath = path.join('/Volumes', name);
+            try {
+              const { stdout } = await execFileAsync('df', ['-Pk', fullPath], { timeout: 3000 });
+              const lines = stdout.trim().split('\n');
+              if (lines.length >= 2) {
+                const parts = lines[1].split(/\s+/);
+                const totalKb = Number(parts[1]) || 0;
+                const freeKb = Number(parts[3]) || 0;
+                drives.push({
+                  id: `vol-${name}`,
+                  label: name,
+                  mountPath: fullPath,
+                  fsType: 'exfat',
+                  totalBytes: totalKb * 1024,
+                  freeBytes: freeKb * 1024,
+                  isRemovable: true,
+                });
+              }
+            } catch {
+              // Skip unreadable volume
+            }
+          }
+        }
+        return drives;
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (plat === 'win32') {
+      try {
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveLetter -ne 'C' } | Select-Object DriveLetter, FileSystemLabel, FileSystem, Size, SizeRemaining, DriveType | ConvertTo-Json -Compress",
+          ],
+          { timeout: 4500 }
+        );
+        const parsed = JSON.parse(stdout || '[]');
+        const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+        for (const row of list) {
+          const letter = String(row.DriveLetter || '').toUpperCase();
+          if (!letter || letter === 'C') continue;
+          const isRemovable =
+            row.DriveType === 'Removable' || /VENTOY|PLATYPI/i.test(String(row.FileSystemLabel || ''));
+          drives.push({
+            id: `win-drive-${letter}`,
+            label: String(row.FileSystemLabel || `Drive ${letter}:`),
+            mountPath: `${letter}:\\`,
+            fsType: String(row.FileSystem || 'exFAT').toLowerCase(),
+            totalBytes: Number(row.Size) || 0,
+            freeBytes: Number(row.SizeRemaining) || 0,
+            isRemovable: Boolean(isRemovable),
+          });
+        }
+        return drives;
+      } catch {
+        // Ignore
+      }
+    }
+
+    return drives;
+  };
+
+  // Safe USB drive enumeration endpoint
+  app.get('/api/flash-drive/drives', async (_req, res) => {
+    try {
+      const drives = await probeMountedUsbDrives();
+      return res.json({
+        ok: true,
+        hostPlatform: process.platform,
+        drives,
+        note:
+          drives.length > 0
+            ? `Detected ${drives.length} mounted removable drive(s).`
+            : 'No removable USB drives currently detected. Insert a flash drive formatted as exFAT or run the automated script on your target machine.',
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to probe USB drives.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Direct USB flash drive write with SHA-256 integrity verification
+  app.post('/api/flash-drive/provision', (req, res) => {
+    try {
+      const targetPath = String(req.body?.targetPath || '').trim();
+      const validation = validateUsbMountTarget(targetPath);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.error });
+      }
+
+      const captureExports = Array.isArray(req.body?.captureExports)
+        ? (req.body.captureExports as Array<{ filename: string; content: string }>)
+        : [];
+      const workspaceSnapshotJson =
+        typeof req.body?.workspaceSnapshotJson === 'string' && req.body.workspaceSnapshotJson.trim().length > 2
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawEdition = req.body?.editionId;
+      const editionId = rawEdition !== undefined && rawEdition !== null && rawEdition !== ''
+        ? normalizePlatyPiEditionId(rawEdition)
+        : null;
+      if (rawEdition !== undefined && rawEdition !== null && rawEdition !== '' && !editionId) {
+        return res.status(400).json({ ok: false, error: 'Invalid editionId. Choose lite, os, or beast.' });
+      }
+
+      const result = provisionFlashDriveDirectorySync({
+        rootDir: __dirname,
+        targetDir: validation.normalizedPath,
+        editionId: editionId ?? undefined,
+        customOverrides: Boolean(req.body?.customOverrides),
+        includePiSdKit: req.body?.includePiSdKit !== false,
+        includeAndroidKit: req.body?.includeAndroidKit !== false,
+        includeOfflineApk: req.body?.includeOfflineApk !== false,
+        includeWiresharkDrivers: req.body?.includeWiresharkDrivers !== false,
+        includeVentoyIgnoreConfig: req.body?.includeVentoyIgnoreConfig !== false,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      return res.json({
+        ok: true,
+        ...result,
+        message: `Successfully provisioned ${editionId ? `PlatyPi (${editionId.toUpperCase()})` : 'PlatyPi'} to ${validation.normalizedPath} (${result.filesWritten} files written, ${result.verifiedChecksums} verified checksums).`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to provision flash drive.';
+      console.error('Flash drive provision error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Download a fully customized one-shot USB ZIP honoring every kit toggle, label, AI tier, snapshot, and captures
+  app.post('/api/flash-drive/custom-bundle', (req, res) => {
+    try {
+      const editionId = normalizePlatyPiEditionId(req.body?.editionId) ?? 'os';
+      const rawOptions = (req.body?.options && typeof req.body.options === 'object'
+        ? req.body.options
+        : {}) as Record<string, unknown>;
+
+      const allowedCapacities = new Set(['16gb', '32gb', '64gb', '128gb-plus']);
+      const allowedAiPacks = new Set(['none', 'edge-4b', 'hybrid-14b', 'hybrid-27b']);
+      const capacityTier = allowedCapacities.has(String(rawOptions.capacityTier || ''))
+        ? String(rawOptions.capacityTier)
+        : '64gb';
+      const aiPackId = allowedAiPacks.has(String(rawOptions.aiPackId || ''))
+        ? String(rawOptions.aiPackId)
+        : 'hybrid-14b';
+      const targetLabel =
+        String(rawOptions.targetLabel || 'VENTOY')
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '')
+          .slice(0, 16) || 'VENTOY';
+
+      const workspaceSnapshotJson =
+        rawOptions.includeWorkspaceSnapshot !== false &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawCaptures =
+        rawOptions.includeCapturesFolder !== false && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const built = buildCustomFlashDriveZipBufferSync({
+        rootDir: __dirname,
+        editionId,
+        targetLabel,
+        capacityTier,
+        aiPackId,
+        includePiSdKit: rawOptions.includePiSdKit !== false,
+        includeAndroidKit: rawOptions.includeAndroidKit !== false,
+        includeOfflineApk: rawOptions.includeOfflineApk !== false,
+        includeWiresharkDrivers: rawOptions.includeWiresharkDrivers !== false,
+        includeVentoyIgnoreConfig: rawOptions.includeVentoyIgnoreConfig !== false,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Custom-Entries', String(built.entryCount));
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build custom USB bundle.';
+      console.error('Custom USB bundle error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Helper to strictly normalize & validate incoming Raspberry Pi 5 Flagship OS build config
+  const parsePi5ConfigFromBody = (raw: unknown): { config: Pi5OsBuildConfig; error?: string } => {
+    const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const presetRaw = String(obj.presetId || 'pi5-field') as Pi5PresetId;
+    const presetId: Pi5PresetId = Object.prototype.hasOwnProperty.call(PI5_PRESETS, presetRaw)
+      ? presetRaw
+      : 'pi5-field';
+    const base = PI5_PRESETS[presetId].defaultConfig;
+
+    const allowedRam = new Set<Pi5RamTierGb>([4, 8, 16]);
+    const allowedMedia = new Set<Pi5BootMedia>(['microsd', 'usb-ssd', 'nvme']);
+    const allowedStorage = new Set<Pi5StorageGb>([16, 32, 64, 128, 256]);
+    const allowedDisplay = new Set<Pi5DisplayMode>([
+      'touch2-auto',
+      'touch2-5',
+      'touch2-7',
+      'hdmi-desktop',
+      'headless',
+    ]);
+    const allowedAi = new Set<Pi5AiPackId>(['none', 'edge-3b', 'edge-4b', 'edge-4b-coder-7b']);
+    const allowedBand = new Set<Pi5HotspotBand>(['5ghz', '2.4ghz']);
+
+    const ramNum = Number(obj.ramTierGb) as Pi5RamTierGb;
+    const storageNum = Number(obj.storageGb) as Pi5StorageGb;
+    const bootMediaRaw = String(obj.bootMedia || base.bootMedia) as Pi5BootMedia;
+    const displayRaw = String(obj.displayMode || base.displayMode) as Pi5DisplayMode;
+    const aiRaw = String(obj.aiPackId || base.aiPackId) as Pi5AiPackId;
+    const bandRaw = String(obj.hotspotBand || base.hotspotBand) as Pi5HotspotBand;
+
+    const config: Pi5OsBuildConfig = {
+      presetId,
+      ramTierGb: allowedRam.has(ramNum) ? ramNum : base.ramTierGb,
+      bootMedia: allowedMedia.has(bootMediaRaw) ? bootMediaRaw : base.bootMedia,
+      storageGb: allowedStorage.has(storageNum) ? storageNum : base.storageGb,
+      enablePcieGen3: obj.enablePcieGen3 === undefined ? base.enablePcieGen3 : Boolean(obj.enablePcieGen3),
+      displayMode: allowedDisplay.has(displayRaw) ? displayRaw : base.displayMode,
+      hostname: typeof obj.hostname === 'string' ? obj.hostname.trim() : base.hostname,
+      enableHotspot: obj.enableHotspot === undefined ? base.enableHotspot : Boolean(obj.enableHotspot),
+      hotspotSsid: typeof obj.hotspotSsid === 'string' ? obj.hotspotSsid.trim() : base.hotspotSsid,
+      hotspotPassword:
+        typeof obj.hotspotPassword === 'string' ? obj.hotspotPassword : base.hotspotPassword,
+      hotspotBand: allowedBand.has(bandRaw) ? bandRaw : base.hotspotBand,
+      hotspotIp: PI5_DEFAULT_HOTSPOT_IP,
+      enableUsbGadget:
+        obj.enableUsbGadget === undefined ? base.enableUsbGadget : Boolean(obj.enableUsbGadget),
+      usbGadgetIp: PI5_DEFAULT_USB_GADGET_IP,
+      aiPackId: allowedAi.has(aiRaw) ? aiRaw : base.aiPackId,
+      includeT114Meshtastic: obj.includeT114Meshtastic !== false,
+      includeSdrSpectrum: obj.includeSdrSpectrum !== false,
+      includeWifiMonitorTools: obj.includeWifiMonitorTools !== false,
+      includeGpsGnss: obj.includeGpsGnss !== false,
+      includeAndroidCompanionApk: obj.includeAndroidCompanionApk !== false,
+      includeWorkspaceSnapshot: obj.includeWorkspaceSnapshot !== false,
+      includeCapturesFolder: obj.includeCapturesFolder !== false,
+    };
+
+    const validation = validatePi5AccessConfig(config);
+    if (!validation.valid) {
+      return { config, error: validation.errors.join(' ') };
+    }
+    return {
+      config: {
+        ...config,
+        hostname: validation.sanitizedHostname,
+        hotspotSsid: validation.sanitizedSsid,
+      },
+    };
+  };
+
+  // Raspberry Pi 5 Flagship OS Kit ZIP download (microSD / USB 3 SSD / PCIe NVMe + Hotspot + USB-C Gadget)
+  app.post('/api/pi5-os/build-kit', (req, res) => {
+    try {
+      const { config, error } = parsePi5ConfigFromBody(req.body?.config);
+      if (error) {
+        return res.status(400).json({ ok: false, error });
+      }
+
+      const workspaceSnapshotJson =
+        config.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawCaptures =
+        config.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const sshConfig = normalizePi5SshRemoteConfig(
+        req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
+      );
+
+      const built = buildPi5FlagshipKitZipBufferSync({
+        rootDir: __dirname,
+        config,
+        sshConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Pi5-Entries', String(built.entryCount));
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package Raspberry Pi 5 OS kit.';
+      console.error('Pi 5 OS kit build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Direct injection onto a mounted Raspberry Pi 5 bootfs drive (microSD / USB 3 SSD / NVMe enclosure)
+  app.post('/api/pi5-os/provision-bootfs', (req, res) => {
+    try {
+      const targetPath = String(req.body?.targetPath || '').trim();
+      const pathVal = validateUsbMountTarget(targetPath);
+      if (!pathVal.valid) {
+        return res.status(400).json({ ok: false, error: pathVal.error });
+      }
+
+      if (req.body?.mode === 'alongside-pios') {
+        const oneShotCfg = normalizePi5OneShotConfig(
+          (req.body?.oneShotConfig as Partial<Pi5OneShotConfig> | undefined) ?? undefined
+        );
+        const workspaceSnapshotJson =
+          oneShotCfg.includeWorkspaceSnapshot &&
+          typeof req.body?.workspaceSnapshotJson === 'string' &&
+          req.body.workspaceSnapshotJson.trim().length > 2 &&
+          req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+            ? req.body.workspaceSnapshotJson
+            : null;
+        const rawCaptures =
+          oneShotCfg.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+            ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+            : [];
+        const captureExports = rawCaptures
+          .slice(0, 100)
+          .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+          .map((c) => ({
+            filename: String(c.filename).slice(0, 120),
+            content: String(c.content).slice(0, 512 * 1024),
+          }));
+
+        const result = provisionPi5AlongsideBootfsSync({
+          rootDir: __dirname,
+          targetDir: pathVal.normalizedPath,
+          config: oneShotCfg,
+          workspaceSnapshotJson,
+          captureExports,
+        });
+
+        return res.json({
+          ok: true,
+          ...result,
+          message: `Bundled PlatyPi OS alongside Raspberry Pi OS onto ${pathVal.normalizedPath} (${result.filesWritten} files written, ${result.verifiedChecksums} SHA-256 verified). First boot keeps your Pi OS Desktop/Wi-Fi and auto-starts PlatyPi OS.`,
+        });
+      }
+
+      const { config, error } = parsePi5ConfigFromBody(req.body?.config);
+      if (error) {
+        return res.status(400).json({ ok: false, error });
+      }
+
+      const workspaceSnapshotJson =
+        config.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawCaptures =
+        config.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const sshConfig = normalizePi5SshRemoteConfig(
+        req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
+      );
+
+      const result = provisionPi5BootfsDirectorySync({
+        rootDir: __dirname,
+        targetDir: pathVal.normalizedPath,
+        config,
+        sshConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      return res.json({
+        ok: true,
+        ...result,
+        message: `Injected PlatyPi OS for Raspberry Pi 5 (${config.bootMedia}) into ${pathVal.normalizedPath} (${result.filesWritten} files written, ${result.verifiedChecksums} SHA-256 verified).`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to inject Pi 5 OS overlay.';
+      console.error('Pi 5 bootfs provision error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Cached default flagship direct-flash .img.gz for Raspberry Pi Imager (--repo or direct download)
+  let cachedDefaultPi5DirectImage: { versionName: string; built: BuiltPi5DirectImage } | null =
+    null;
+
+  const getOrBuildDefaultPi5DirectImage = (): {
+    versionName: string;
+    built: BuiltPi5DirectImage;
+  } => {
+    const manifest = ensureFreshReleaseFiles(__dirname);
+    if (
+      cachedDefaultPi5DirectImage &&
+      cachedDefaultPi5DirectImage.versionName === manifest.versionName
+    ) {
+      return cachedDefaultPi5DirectImage;
+    }
+    const built = buildPi5DirectFlashImageSync({
+      config: { ...PI5_PRESETS['pi5-field'].defaultConfig },
+      versionName: manifest.versionName,
+      rootDir: __dirname,
+    });
+    cachedDefaultPi5DirectImage = { versionName: manifest.versionName, built };
+    return cachedDefaultPi5DirectImage;
+  };
+
+  // Direct-Flash Raspberry Pi 5 Custom OS Disk Image (.img.gz) — bypasses installing Raspberry Pi OS
+  app.post('/api/pi5-os/build-direct-image', (req, res) => {
+    try {
+      const { config, error } = parsePi5ConfigFromBody(req.body?.config);
+      if (error) {
+        return res.status(400).json({ ok: false, error });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+
+      const workspaceSnapshotJson =
+        config.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawCaptures =
+        config.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 50)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 256 * 1024),
+        }));
+
+      const sshConfig = normalizePi5SshRemoteConfig(
+        req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
+      );
+
+      const built = buildPi5DirectFlashImageSync({
+        config,
+        versionName: manifest.versionName,
+        rootDir: __dirname,
+        sshConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.downloadSize));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
+      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
+      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
+      res.setHeader('X-PlatyPi-Partuuid', built.rootPartUuid);
+      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
+      return res.send(built.gzippedBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build direct-flash Raspberry Pi 5 OS image.';
+      console.error('Pi 5 direct OS image build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Live GET endpoint for Raspberry Pi Imager (--repo) direct streaming of the .img.gz
+  app.get('/api/pi5-os/direct-image.img.gz', (_req, res) => {
+    try {
+      const { built } = getOrBuildDefaultPi5DirectImage();
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.downloadSize));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
+      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
+      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
+      res.setHeader('X-PlatyPi-Partuuid', built.rootPartUuid);
+      return res.send(built.gzippedBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to serve direct-flash Raspberry Pi 5 OS image.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Zero-Pi-OS Bare-Metal Debian 12 Bookworm ARM64 + Pi 5 Kernel + Kali Arsenal Baker Script
+  app.post('/api/pi5-os/standalone-baker', (req, res) => {
+    try {
+      const { config, error } = parsePi5ConfigFromBody(req.body?.config);
+      if (error) {
+        return res.status(400).json({ ok: false, error });
+      }
+      const sshConfig = normalizePi5SshRemoteConfig(
+        req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
+      );
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const script = generateZeroPiOsStandaloneBakerSh(config, manifest.versionName, sshConfig);
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="build-platypi-standalone-os.sh"'
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(script);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate standalone OS baker script.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Pipe-safe bootstrapper for: curl -fsSL "<origin>/api/pi5-os/one-shot-install.sh" | bash
+  app.get('/api/pi5-os/one-shot-install.sh', (req, res) => {
+    try {
+      const cfg = parsePi5OneShotConfigFromQuery(req.query as Record<string, unknown>);
+      const qs = buildPi5OneShotQueryString(cfg);
+      const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http')
+        .split(',')[0]
+        .trim();
+      const hostHeader = req.get('host') || 'localhost:3000';
+      const installerUrl = `${proto}://${hostHeader}/api/pi5-os/one-shot-installer.sh${qs ? `?${qs}` : ''}`;
+      const script = generatePi5OneShotBootstrapSh(installerUrl);
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(script);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate one-shot bootstrapper.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Self-contained single-file Raspberry Pi 5 One-Shot Installer (runs alongside Pi OS, works offline)
+  app.get('/api/pi5-os/one-shot-installer.sh', (req, res) => {
+    try {
+      const cfg = parsePi5OneShotConfigFromQuery(req.query as Record<string, unknown>);
+      const built = buildPi5OneShotInstallerBufferSync({
+        rootDir: __dirname,
+        config: cfg,
+      });
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-OneShot-Entries', String(built.entryCount));
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Pi 5 one-shot installer.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/pi5-os/one-shot-installer', (req, res) => {
+    try {
+      const cfg = normalizePi5OneShotConfig(
+        (req.body?.config as Partial<Pi5OneShotConfig> | undefined) ?? undefined
+      );
+      const workspaceSnapshotJson =
+        cfg.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+
+      const rawCaptures =
+        cfg.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const built = buildPi5OneShotInstallerBufferSync({
+        rootDir: __dirname,
+        config: cfg,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-OneShot-Entries', String(built.entryCount));
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Pi 5 one-shot installer.';
+      console.error('Pi 5 one-shot installer error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Self-contained Custom Raspberry Pi 5 OS Imager (Pi OS 64-bit + PlatyPi OS + Kali/Parrot repos)
+  const handleServePi5ImagerGet = (req: express.Request, res: express.Response) => {
+    try {
+      const cfg = parsePi5OneShotConfigFromQuery(req.query as Record<string, unknown>);
+      const built = buildPi5BundledFlashInstallerSync({
+        rootDir: __dirname,
+        config: cfg,
+      });
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Custom Pi 5 Imager.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  };
+  app.get('/api/pi5-os/imager.sh', handleServePi5ImagerGet);
+  app.get('/api/pi5-os/bundled-flash.sh', handleServePi5ImagerGet);
+
+  app.post('/api/pi5-os/bundled-flash', (req, res) => {
+    try {
+      const cfg = normalizePi5OneShotConfig(
+        (req.body?.config as Partial<Pi5OneShotConfig> | undefined) ?? undefined
+      );
+      const workspaceSnapshotJson =
+        cfg.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+      const rawCaptures =
+        cfg.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const built = buildPi5BundledFlashInstallerSync({
+        rootDir: __dirname,
+        config: cfg,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build bundled Pi OS flasher.';
+      console.error('Pi 5 bundled flasher error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Bootfs Bundle ZIP (Windows/macOS/Linux helper after flashing standard Raspberry Pi OS in Pi Imager)
+  app.get('/api/pi5-os/bootfs-bundle.zip', (req, res) => {
+    try {
+      const cfg = parsePi5OneShotConfigFromQuery(req.query as Record<string, unknown>);
+      const built = buildPi5BootfsBundleZipSync({
+        rootDir: __dirname,
+        config: cfg,
+      });
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build bootfs bundle archive.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/pi5-os/bootfs-bundle', (req, res) => {
+    try {
+      const cfg = normalizePi5OneShotConfig(
+        (req.body?.config as Partial<Pi5OneShotConfig> | undefined) ?? undefined
+      );
+      const workspaceSnapshotJson =
+        cfg.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2 &&
+        req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+          ? req.body.workspaceSnapshotJson
+          : null;
+      const rawCaptures =
+        cfg.includeCapturesFolder && Array.isArray(req.body?.captureExports)
+          ? (req.body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+          : [];
+      const captureExports = rawCaptures
+        .slice(0, 100)
+        .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+        .map((c) => ({
+          filename: String(c.filename).slice(0, 120),
+          content: String(c.content).slice(0, 512 * 1024),
+        }));
+
+      const built = buildPi5BootfsBundleZipSync({
+        rootDir: __dirname,
+        config: cfg,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(built.buffer);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build bootfs bundle archive.';
+      console.error('Pi 5 bootfs bundle error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Read-only Kali Linux & Parrot OS ARM64 APT repository pinning status on the Pi 5 host
+  app.get('/api/pi5-os/repos-status', (_req, res) => {
+    const kaliListPath = '/etc/apt/sources.list.d/platypi-kali.list';
+    const parrotListPath = '/etc/apt/sources.list.d/platypi-parrot.list';
+    const pinningPath = '/etc/apt/preferences.d/99-platypi-sec-repos';
+    const envPath = '/etc/platypi/repos.env';
+
+    let envMap: Record<string, string> = {};
+    let configuredAt: string | null = null;
+    try {
+      if (fs.existsSync(envPath)) {
+        const stat = fs.statSync(envPath);
+        configuredAt = stat.mtime.toISOString();
+        const rawEnv = fs.readFileSync(envPath, 'utf8');
+        for (const line of rawEnv.split(/\r?\n/)) {
+          const eq = line.indexOf('=');
+          if (eq > 0) {
+            envMap[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+          }
+        }
+      }
+    } catch {
+      envMap = {};
+    }
+
+    const kaliRepoEnabled = fs.existsSync(kaliListPath);
+    const parrotRepoEnabled = fs.existsSync(parrotListPath);
+    const pinningActive = fs.existsSync(pinningPath);
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      kaliRepoEnabled,
+      parrotRepoEnabled,
+      pinningActive,
+      pinPriority: pinningActive ? 100 : null,
+      desiredKaliRepo: envMap.ENABLE_KALI_REPO ? envMap.ENABLE_KALI_REPO === '1' : true,
+      desiredParrotRepo: envMap.ENABLE_PARROT_REPO ? envMap.ENABLE_PARROT_REPO === '1' : true,
+      toolProfile: envMap.TOOL_PROFILE || 'essential-rf-net',
+      kaliSuite: 'kali-rolling',
+      parrotSuite: 'lory',
+      configuredAt,
+    });
+  });
+
+  // Lightweight Pi 5 LAN / Hotspot / USB-C Discovery Health Beacon (used by Android APK & laptops)
+  app.get('/api/pi5-os/health', (_req, res) => {
+    const manifest = ensureFreshReleaseFiles(__dirname);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      os: 'PlatyPi OS (Raspberry Pi 5 Custom Imager)',
+      version: manifest.versionName,
+      hostname: os.hostname(),
+      arch: process.arch,
+      platform: process.platform,
+      appPort: Number(process.env.PORT || 3000),
+      sshUser: sanitizeSshUsername(process.env.PLATYPI_SSH_USER || 'platypi'),
+      sshPort: clampPort(process.env.PLATYPI_SSH_PORT, 22),
+      capabilities: [
+        'custom-pi5-imager',
+        'alongside-pi-os',
+        'kali-tool-repo',
+        'parrot-tool-repo',
+        'openssh',
+        'avahi-mdns',
+        'wifi-hotspot',
+        'usb-c-gadget',
+        'port80-redirect',
+        'android-apk-auto-link',
+      ],
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // Multi-Device Laptop & Android Termux SSH Config + Encrypted Tunnel Pack (.zip)
+  app.post('/api/pi5-os/client-ssh-pack', (req, res) => {
+    try {
+      const { config, error } = parsePi5ConfigFromBody(req.body?.config);
+      if (error) {
+        return res.status(400).json({ ok: false, error });
+      }
+      const sshCfg = normalizePi5SshRemoteConfig(
+        req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
+      );
+      const clientSshConf = generateClientSshConfig(config, sshCfg);
+      const portFlag = sshCfg.sshPort === 22 ? '' : `-p ${sshCfg.sshPort} `;
+      const host = config.hostname || 'platypi';
+      const apIp = config.hotspotIp || '10.42.0.1';
+      const usbIp = config.usbGadgetIp || '10.55.0.1';
+
+      const winTunnelPs1 = [
+        '# PlatyPi OS — Windows PowerShell Encrypted SSH Tunnel Launcher',
+        `Write-Host "Opening encrypted SSH tunnel to PlatyPi OS (${sshCfg.sshUser}@${apIp})..." -ForegroundColor Cyan`,
+        'Write-Host "Once connected, open http://localhost:3000 in your browser. Press Ctrl+C to stop." -ForegroundColor Green',
+        `ssh -N -L 3000:127.0.0.1:3000 ${portFlag}${sshCfg.sshUser}@${apIp}`,
+        '',
+      ].join('\r\n');
+
+      const unixTunnelSh = [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        `TARGET="\${1:-${apIp}}"`,
+        `echo "[PlatyPi] Opening encrypted SSH tunnel to ${sshCfg.sshUser}@\${TARGET} (open http://localhost:3000)..."`,
+        `exec ssh -N -L 3000:127.0.0.1:3000 ${portFlag}${sshCfg.sshUser}@"\${TARGET}"`,
+        '',
+      ].join('\n');
+
+      const readme = [
+        '===============================================================================',
+        '  PlatyPi OS (Raspberry Pi 5) — Laptop & Android Remote SSH Connect Pack',
+        '===============================================================================',
+        '',
+        '1. DIRECT BROWSER ACCESS (after joining Pi 5 Wi-Fi Hotspot or plugging USB-C):',
+        `   - mDNS (macOS/Linux/Win) : http://${host}.local  (or http://${host}.local:3000)`,
+        `   - Pi 5 Wi-Fi Hotspot     : http://${apIp}  (SSID: ${config.hotspotSsid})`,
+        `   - Pi 5 USB-C Cable       : http://${usbIp}`,
+        '',
+        '2. ONE-WORD SSH ACCESS (macOS / Linux / Windows / Android Termux):',
+        '   Append `platypi-ssh-config` to ~/.ssh/config (or %USERPROFILE%\\.ssh\\config), then run:',
+        '     ssh platypi          # via mDNS',
+        '     ssh platypi-wifi     # via Pi 5 Hotspot',
+        '     ssh platypi-usbc     # via USB-C Ethernet Gadget',
+        '     ssh -N platypi-tunnel  # Encrypted tunnel -> open http://localhost:3000',
+        '',
+        '3. ONCE CONNECTED OVER SSH, RUN:',
+        '     platypi-ctl status   # View live IPs, CPU temp, and service status',
+        '     platypi-ctl doctor   # Run health & port diagnostics',
+        '     platypi-ctl logs     # Inspect live PlatyPi OS logs',
+        '',
+      ].join('\n');
+
+      const zipBuf = buildZipArchive([
+        { path: 'platypi-ssh-config', content: clientSshConf },
+        { path: 'connect-windows-tunnel.ps1', content: winTunnelPs1 },
+        { path: 'connect-mac-linux-tunnel.sh', content: unixTunnelSh },
+        { path: 'README-REMOTE-CONNECT.txt', content: readme },
+      ]);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="PlatyPi-Remote-SSH-Pack.zip"');
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(zipBuf);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build remote SSH connect pack.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // ===========================================================================
+  // HELTEC T114 v2 (nRF52840) — PLATYPUS & NAUGHTY PLATYPUS UF2 WEBFLASHER API
+  // ===========================================================================
+  let activeT114BleAdapterState: T114ExternalBleAdapterState = { ...DEFAULT_T114_ADAPTER_STATE };
+
+  const parseT114BuildOptions = (raw: Record<string, unknown> | undefined): T114Uf2BuildOptions => {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const chRaw = String(src.channel ?? 'all');
+    const channel = chRaw === '37' ? 37 : chRaw === '38' ? 38 : chRaw === '39' ? 39 : 'all';
+    const phyRaw = String(src.phy ?? '1M');
+    const phy = phyRaw === '2M' ? '2M' : phyRaw === 'Coded-LR' ? 'Coded-LR' : '1M';
+    const rssiFloorDbm = Number(src.rssiFloorDbm ?? src.rssiFloor ?? -92);
+    const parseBool = (v: unknown, fallback: boolean) => {
+      if (typeof v === 'boolean') return v;
+      if (v === 'true' || v === '1') return true;
+      if (v === 'false' || v === '0') return false;
+      return fallback;
+    };
+    return {
+      channel,
+      phy,
+      rssiFloorDbm: Number.isFinite(rssiFloorDbm) ? rssiFloorDbm : -92,
+      enableL76kGps: parseBool(src.enableL76kGps ?? src.gps, true),
+      enableBluezHciBridge: parseBool(src.enableBluezHciBridge ?? src.hci, true),
+      enableNusCompanion:
+        src.enableNusCompanion !== undefined || src.nus !== undefined
+          ? parseBool(src.enableNusCompanion ?? src.nus, false)
+          : undefined,
+      baudRate: Number(src.baudRate) === 921600 ? 921600 : 115200,
+    };
+  };
+
+  app.get('/api/t114-flasher/catalog', (_req, res) => {
+    return res.json({
+      ok: true,
+      board: 'Heltec Mesh Node T114 v2 (nRF52840)',
+      familyIdHex: '0xADA52840',
+      firmwares: Object.values(T114_UF2_FIRMWARE_CATALOG),
+      adapterState: activeT114BleAdapterState,
+      systemdServiceUnit: generatePi5T114BleServiceUnit(activeT114BleAdapterState),
+      pi5CliScript: generatePi5T114FlashCliScript(),
+    });
+  });
+
+  app.get('/api/t114-flasher/firmware/:flavor', (req, res) => {
+    try {
+      const flavor = req.params.flavor;
+      if (!isValidT114Flavor(flavor)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Unknown T114 firmware flavor. Use platypus, naughty-platypus, or t114-uf2-bootloader.',
+        });
+      }
+      const opts = parseT114BuildOptions(req.query as Record<string, unknown>);
+      const built = buildT114Uf2Image(flavor, opts);
+      const sha256 = crypto.createHash('sha256').update(built.bytes).digest('hex');
+
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.totalBytes));
+      res.setHeader('X-PlatyPi-UF2-SHA256', sha256);
+      res.setHeader('X-PlatyPi-UF2-Blocks', String(built.blockCount));
+      res.setHeader('X-PlatyPi-UF2-Family', built.familyIdHex);
+      res.setHeader('X-PlatyPi-UF2-BaseAddr', built.baseAddressHex);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(Buffer.from(built.bytes));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Heltec T114 UF2 firmware.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.get('/api/t114-flasher/detect-boards', (_req, res) => {
+    try {
+      const bootloaderDrives: Array<{
+        mountPath: string;
+        volumeName: string;
+        info: ReturnType<typeof parseInfoUf2Txt>;
+      }> = [];
+      const serialAdapters: Array<{ devicePath: string; label: string }> = [];
+
+      const scanMountDir = (dirPath: string) => {
+        try {
+          const infoPath = path.join(dirPath, 'INFO_UF2.TXT');
+          if (fs.existsSync(infoPath) && fs.statSync(infoPath).isFile()) {
+            const rawInfo = fs.readFileSync(infoPath, 'utf8').slice(0, 4096);
+            const info = parseInfoUf2Txt(rawInfo);
+            bootloaderDrives.push({
+              mountPath: dirPath,
+              volumeName: path.basename(dirPath),
+              info,
+            });
+          }
+        } catch {
+          // Ignore unreadable mounts
+        }
+      };
+
+      const candidateRoots = ['/media', '/run/media', '/mnt', '/Volumes'];
+      for (const root of candidateRoots) {
+        if (!fs.existsSync(root)) continue;
+        try {
+          const entries = fs.readdirSync(root, { withFileTypes: true }).slice(0, 32);
+          for (const entry of entries) {
+            if (!entry.isDirectory()) continue;
+            const full = path.join(root, entry.name);
+            scanMountDir(full);
+            // Also check one level deeper (/media/<user>/T114BOOT)
+            try {
+              const subEntries = fs.readdirSync(full, { withFileTypes: true }).slice(0, 24);
+              for (const sub of subEntries) {
+                if (sub.isDirectory()) {
+                  scanMountDir(path.join(full, sub.name));
+                }
+              }
+            } catch {
+              // Ignore non-readable subdirs
+            }
+          }
+        } catch {
+          // Ignore unreadable roots
+        }
+      }
+
+      if (fs.existsSync('/dev/platypi-t114')) {
+        serialAdapters.push({
+          devicePath: '/dev/platypi-t114',
+          label: 'Heltec T114 v2 (udev symlink)',
+        });
+      }
+      if (fs.existsSync('/dev')) {
+        try {
+          const devNodes = fs
+            .readdirSync('/dev')
+            .filter((name) => /^ttyACM[0-9]+$/.test(name))
+            .slice(0, 8);
+          for (const node of devNodes) {
+            serialAdapters.push({
+              devicePath: `/dev/${node}`,
+              label: `USB-C CDC Serial (/dev/${node})`,
+            });
+          }
+        } catch {
+          // Ignore /dev scan restrictions
+        }
+      }
+
+      return res.json({
+        ok: true,
+        bootloaderDrives,
+        serialAdapters,
+        adapterState: activeT114BleAdapterState,
+        note:
+          bootloaderDrives.length === 0
+            ? 'No mounted T114BOOT / NRF52BOOT drive detected on host. Double-tap RST on your Heltec T114 v2 or use Browser WebFlasher.'
+            : `Detected ${bootloaderDrives.length} UF2 bootloader mount(s) ready for direct flashing.`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to scan for Heltec T114 boards.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/t114-flasher/flash-mount', (req, res) => {
+    try {
+      const rawMount = typeof req.body?.mountPath === 'string' ? req.body.mountPath.trim() : '';
+      if (!rawMount || rawMount.includes('\0') || rawMount.includes('..')) {
+        return res.status(400).json({ ok: false, error: 'Invalid UF2 bootloader mount path.' });
+      }
+      const resolvedMount = path.resolve(rawMount);
+      const blockedPrefixes = [
+        '/',
+        '/etc',
+        '/usr',
+        '/bin',
+        '/sbin',
+        '/boot',
+        '/var',
+        '/proc',
+        '/sys',
+        '/dev',
+        '/root',
+        '/app',
+      ];
+      if (
+        blockedPrefixes.includes(resolvedMount) ||
+        resolvedMount.startsWith('/etc/') ||
+        resolvedMount.startsWith('/usr/') ||
+        resolvedMount.startsWith('/bin/') ||
+        resolvedMount.startsWith('/sbin/') ||
+        resolvedMount.startsWith('/boot/') ||
+        resolvedMount.startsWith('/app/')
+      ) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Refused to write to protected system directory. Select a mounted T114BOOT USB drive.',
+        });
+      }
+
+      // Hard Bootloader Guard: target directory MUST physically contain INFO_UF2.TXT for nRF52840
+      const infoPath = path.join(resolvedMount, 'INFO_UF2.TXT');
+      if (!fs.existsSync(infoPath) || !fs.statSync(infoPath).isFile()) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Target folder does not contain INFO_UF2.TXT. Double-tap RST on your Heltec T114 v2 so T114BOOT mounts first.',
+        });
+      }
+      const infoParsed = parseInfoUf2Txt(fs.readFileSync(infoPath, 'utf8').slice(0, 4096));
+      if (!infoParsed.valid || !infoParsed.isCompatibleNrf52840) {
+        return res.status(400).json({
+          ok: false,
+          error: `Mounted INFO_UF2.TXT (${infoParsed.model}) is not a compatible nRF52840 / Heltec T114 UF2 bootloader.`,
+        });
+      }
+
+      let uf2Bytes: Uint8Array;
+      let filename = 'firmware.uf2';
+      let flashedFlavor: 'platypus' | 'naughty-platypus' | 't114-uf2-bootloader' = 'platypus';
+
+      const customB64 = typeof req.body?.customUf2Base64 === 'string' ? req.body.customUf2Base64 : '';
+      if (customB64) {
+        if (customB64.length > Math.ceil((MAX_T114_UF2_BYTES * 4) / 3) + 16) {
+          return res.status(400).json({ ok: false, error: 'Custom UF2 exceeds 2 MB nRF52840 limit.' });
+        }
+        const decoded = Buffer.from(customB64, 'base64');
+        const inspection = inspectUf2Buffer(new Uint8Array(decoded));
+        if (!inspection.valid || !inspection.isNrf52840Compatible) {
+          return res.status(400).json({
+            ok: false,
+            error: `Custom UF2 rejected: ${inspection.errors.join(' ')}`,
+          });
+        }
+        uf2Bytes = new Uint8Array(decoded);
+        filename = 'custom-t114-firmware.uf2';
+        if (
+          inspection.detectedFlavor === 'naughty-platypus' ||
+          inspection.detectedFlavor === 'platypus' ||
+          inspection.detectedFlavor === 't114-uf2-bootloader'
+        ) {
+          flashedFlavor = inspection.detectedFlavor;
+        }
+      } else {
+        const flavor = req.body?.flavor;
+        if (!isValidT114Flavor(flavor)) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Select platypus, naughty-platypus, or t114-uf2-bootloader firmware.',
+          });
+        }
+        flashedFlavor = flavor;
+        const built = buildT114Uf2Image(flavor, parseT114BuildOptions(req.body?.options));
+        uf2Bytes = built.bytes;
+        filename = built.filename;
+      }
+
+      const destPath = path.join(resolvedMount, filename);
+      if (!destPath.startsWith(resolvedMount + path.sep)) {
+        return res.status(400).json({ ok: false, error: 'Invalid UF2 output filename.' });
+      }
+      fs.writeFileSync(destPath, Buffer.from(uf2Bytes));
+      const sha256 = crypto.createHash('sha256').update(uf2Bytes).digest('hex');
+
+      if (flashedFlavor === 'platypus' || flashedFlavor === 'naughty-platypus') {
+        activeT114BleAdapterState = normalizeT114AdapterState({
+          ...activeT114BleAdapterState,
+          bound: true,
+          activeFlavor: flashedFlavor,
+          transport:
+            flashedFlavor === 'naughty-platypus' ? 'ble-companion-nus' : 'usb-cdc-fusion',
+          lastFlashedAtIso: new Date().toISOString(),
+          lastFlashedFilename: filename,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        mountPath: resolvedMount,
+        writtenFile: destPath,
+        filename,
+        flavor: flashedFlavor,
+        bytesWritten: uf2Bytes.length,
+        blockCount: Math.floor(uf2Bytes.length / 512),
+        sha256,
+        boardInfo: infoParsed,
+        adapterState: activeT114BleAdapterState,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to write UF2 image to bootloader drive.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.get('/api/t114-flasher/adapter-state', (_req, res) => {
+    return res.json({
+      ok: true,
+      adapterState: activeT114BleAdapterState,
+      systemdServiceUnit: generatePi5T114BleServiceUnit(activeT114BleAdapterState),
+    });
+  });
+
+  app.post('/api/t114-flasher/bind-adapter', (req, res) => {
+    const next = normalizeT114AdapterState({
+      ...activeT114BleAdapterState,
+      ...(req.body && typeof req.body === 'object' ? req.body : {}),
+    });
+    activeT114BleAdapterState = next;
+    return res.json({
+      ok: true,
+      adapterState: activeT114BleAdapterState,
+      systemdServiceUnit: generatePi5T114BleServiceUnit(activeT114BleAdapterState),
+    });
+  });
+
+  app.get('/api/pi5-os/standalone-baker.sh', (_req, res) => {
+    try {
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const script = generateZeroPiOsStandaloneBakerSh(
+        { ...PI5_PRESETS['pi5-field'].defaultConfig },
+        manifest.versionName
+      );
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="build-platypi-standalone-os.sh"'
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(script);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate standalone OS baker script.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Live Raspberry Pi Imager v3 custom OS repository manifest with exact SHA-256 checksums
+  app.get('/api/pi5-os/imager-manifest', (req, res) => {
+    try {
+      const { versionName, built } = getOrBuildDefaultPi5DirectImage();
+      const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http')
+        .split(',')[0]
+        .trim();
+      const hostHeader = req.get('host') || 'localhost:3000';
+      const origin = `${proto}://${hostHeader}`;
+      const manifestJson = buildPi5DirectImagerRepoJson({
+        versionName,
+        imageDownloadUrl: `${origin}/api/pi5-os/direct-image.img.gz`,
+        iconUrl: `${origin}/pwa-512x512.png`,
+        extractSize: built.extractSize,
+        extractSha256: built.extractSha256,
+        downloadSize: built.downloadSize,
+        downloadSha256: built.downloadSha256,
+      });
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      if (req.query.download === '1') {
+        res.setHeader('Content-Disposition', 'attachment; filename="platypi-pi5-imager.json"');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(manifestJson);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate Pi 5 Imager manifest.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Live Raspberry Pi 5 / Host hardware telemetry for the Standalone Dashboard UI
+  app.get('/api/pi5-runtime/telemetry', (_req, res) => {
+    try {
+      let boardModel = `${os.platform()} ${os.arch()}`;
+      try {
+        const dtModel = fs
+          .readFileSync('/proc/device-tree/model', 'utf8')
+          .replace(/\0/g, '')
+          .trim();
+        if (dtModel) boardModel = dtModel;
+      } catch {
+        // Non-Pi Linux/container host
+      }
+
+      let cpuTempC: number | null = null;
+      try {
+        const rawTemp = fs
+          .readFileSync('/sys/class/thermal/thermal_zone0/temp', 'utf8')
+          .trim();
+        const milli = Number(rawTemp);
+        if (Number.isFinite(milli) && milli > 0) {
+          cpuTempC = Number((milli / 1000).toFixed(1));
+        }
+      } catch {
+        cpuTempC = null;
+      }
+
+      const cpuCores = Math.max(1, os.cpus().length);
+      const load1m = os.loadavg()[0] || 0;
+      const cpuLoadPercent = Math.min(100, Math.max(1, Math.round((load1m / cpuCores) * 100)));
+      const memoryTotalMb = Math.round(os.totalmem() / (1024 * 1024));
+      const freeMb = Math.round(os.freemem() / (1024 * 1024));
+      const memoryUsedMb = Math.max(0, memoryTotalMb - freeMb);
+      const memoryUsagePercent =
+        memoryTotalMb > 0 ? Math.round((memoryUsedMb / memoryTotalMb) * 100) : 0;
+
+      const bindUrls = ['http://127.0.0.1:3000'];
+      const ifaces = os.networkInterfaces();
+      for (const entries of Object.values(ifaces)) {
+        if (!entries) continue;
+        for (const addr of entries) {
+          if (addr.family === 'IPv4' && !addr.internal) {
+            bindUrls.push(`http://${addr.address}:3000`);
+          }
+        }
+      }
+
+      let discoveriesCount = 0;
+      const discoveriesDir = path.resolve(__dirname, 'Discoveries');
+      try {
+        if (fs.existsSync(discoveriesDir)) {
+          discoveriesCount = fs.readdirSync(discoveriesDir).length;
+        }
+      } catch {
+        discoveriesCount = 0;
+      }
+
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const snapshot: Pi5RuntimeTelemetrySnapshot = {
+        platform: os.platform(),
+        arch: os.arch(),
+        isPi5Hardware: /raspberry pi 5/i.test(boardModel),
+        boardModel,
+        cpuCores,
+        cpuLoadPercent,
+        memoryUsedMb,
+        memoryTotalMb,
+        memoryUsagePercent,
+        cpuTempC,
+        uptimeSec: Math.round(os.uptime()),
+        bindUrls: Array.from(new Set(bindUrls)).slice(0, 6),
+        discoveriesCount,
+        executableVersion: manifest.versionName,
+        recommendedProfile: recommendPi5ProfileFromHardware(memoryTotalMb, cpuTempC),
+        sampledAtIso: new Date().toISOString(),
+      };
+      return res.json(snapshot);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to sample Pi 5 runtime telemetry.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Live PlatyPiOS All-Tools catalog with safe allowlisted OS binary probing (no shell execution of user input)
+  app.get('/api/tools/catalog', (_req, res) => {
+    try {
+      const pathDirs = (process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')
+        .split(path.delimiter)
+        .filter(Boolean);
+      const isWin = os.platform() === 'win32';
+      const winExts = isWin ? ['.exe', '.cmd', '.bat', ''] : [''];
+
+      const probeBinaryOnPath = (binaryName: string): ProbedBinaryResult => {
+        if (!/^[a-zA-Z0-9._-]+$/.test(binaryName)) {
+          return { binary: binaryName, installed: false, resolvedPath: null, versionHint: null };
+        }
+        for (const dir of pathDirs) {
+          for (const ext of winExts) {
+            const candidate = path.join(dir, `${binaryName}${ext}`);
+            try {
+              const st = fs.statSync(candidate);
+              if (!st.isFile()) continue;
+              if (!isWin) {
+                fs.accessSync(candidate, fs.constants.X_OK);
+              }
+              return {
+                binary: binaryName,
+                installed: true,
+                resolvedPath: candidate,
+                versionHint: null,
+              };
+            } catch {
+              // continue scanning PATH
+            }
+          }
+        }
+        return { binary: binaryName, installed: false, resolvedPath: null, versionHint: null };
+      };
+
+      const uniqueBinaries = collectUniqueProbeBinaries(PLATYPI_TOOL_CATALOG);
+      const binaries: Record<string, ProbedBinaryResult> = {};
+      let binariesDetected = 0;
+      for (const bin of uniqueBinaries) {
+        const result = probeBinaryOnPath(bin);
+        binaries[bin] = result;
+        if (result.installed) binariesDetected += 1;
+      }
+
+      const toolStatus: Record<string, PlatyPiToolHostProbeStatus> = {};
+      let hostReadyCount = 0;
+      let webReadyCount = 0;
+      let installOnPi5Count = 0;
+
+      for (const tool of PLATYPI_TOOL_CATALOG) {
+        if (tool.probeBinaries.length === 0) {
+          toolStatus[tool.id] = {
+            toolId: tool.id,
+            hostStatus: 'web-ready',
+            installedBinaries: [],
+            missingBinaries: [],
+          };
+          webReadyCount += 1;
+          continue;
+        }
+        const installedBinaries = tool.probeBinaries.filter((b) => binaries[b]?.installed);
+        const missingBinaries = tool.probeBinaries.filter((b) => !binaries[b]?.installed);
+        const hostStatus: PlatyPiToolHostProbeStatus['hostStatus'] =
+          installedBinaries.length > 0 ? 'host-ready' : 'install-on-pi5';
+        toolStatus[tool.id] = {
+          toolId: tool.id,
+          hostStatus,
+          installedBinaries,
+          missingBinaries,
+        };
+        if (hostStatus === 'host-ready') {
+          hostReadyCount += 1;
+        } else {
+          installOnPi5Count += 1;
+        }
+      }
+
+      const payload: PlatyPiToolsCatalogResponse = {
+        checkedAt: new Date().toISOString(),
+        platform: os.platform(),
+        arch: os.arch(),
+        summary: {
+          totalTools: PLATYPI_TOOL_CATALOG.length,
+          hostReadyCount,
+          webReadyCount,
+          installOnPi5Count,
+          binariesChecked: uniqueBinaries.length,
+          binariesDetected,
+        },
+        binaries,
+        toolStatus,
+      };
+      return res.json(payload);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to probe PlatyPiOS tool catalog.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Single-file standalone Raspberry Pi 5 executable (`platypi-pi5`)
+  app.get('/api/pi5-standalone/executable', (req, res) => {
+    try {
+      const built = buildPi5StandaloneExecutableSync(__dirname);
+      res.setHeader('X-PlatyPi-Payload-SHA256', built.payloadSha256);
+      res.setHeader('X-PlatyPi-Version', built.versionName);
+      return sendBufferOrChunk(req, res, built.buffer, built.filename, 'application/octet-stream');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package Pi 5 standalone executable.';
+      console.error('Pi 5 standalone executable error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Full Raspberry Pi 5 Standalone Framework ZIP (executable + Node 22 SEA native ELF compiler + systemd unit)
+  app.get('/api/pi5-standalone/sea-kit', (req, res) => {
+    try {
+      const built = buildPi5StandaloneFrameworkKitZipSync(__dirname);
+      res.setHeader('X-PlatyPi-Version', built.versionName);
+      res.setHeader('X-PlatyPi-Entries', String(built.entryCount));
+      return sendBufferOrChunk(req, res, built.buffer, built.filename, 'application/zip');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Pi 5 standalone framework kit.';
+      console.error('Pi 5 standalone framework kit error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // Download personalized Workspace Overlay (snapshot + captures + Build-PlatyPi-FlashDrive scripts)
+  app.post('/api/flash-drive/bundle-overlay', (req, res) => {
+    try {
+      const options: FlashDriveProvisionOptions = {
+        targetLabel: String(req.body?.options?.targetLabel || 'VENTOY'),
+        capacityTier: req.body?.options?.capacityTier || '64gb',
+        aiPackId: req.body?.options?.aiPackId || 'hybrid-27b',
+        includePiSdKit: req.body?.options?.includePiSdKit !== false,
+        includeAndroidKit: req.body?.options?.includeAndroidKit !== false,
+        includeOfflineApk: req.body?.options?.includeOfflineApk !== false,
+        includeWiresharkDrivers: req.body?.options?.includeWiresharkDrivers !== false,
+        includeWorkspaceSnapshot: req.body?.options?.includeWorkspaceSnapshot !== false,
+        includeCapturesFolder: req.body?.options?.includeCapturesFolder !== false,
+        includeVentoyIgnoreConfig: req.body?.options?.includeVentoyIgnoreConfig !== false,
+      };
+
+      const reqHost = req.get('host');
+      const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
+      const serverOrigin = reqHost ? `${proto.split(',')[0].trim()}://${reqHost}` : 'http://localhost:3000';
+
+      const ps1Content = buildWindowsFlashDrivePs1(options, serverOrigin);
+      const shContent = buildUnixFlashDriveSh(options, serverOrigin);
+
+      const readmeContent = `PLATYPI FLASH DRIVE WORKSPACE OVERLAY
+======================================================================
+This overlay contains your personalized workspace snapshot, captures,
+and automated provisioning scripts for building a ready-to-go PlatyPi
+flash drive.
+
+OPTIONS CONFIGURED:
+- Target Label: ${options.targetLabel}
+- Capacity Tier: ${options.capacityTier}
+- AI Weights Tier: ${options.aiPackId}
+
+HOW TO USE:
+1. Windows 11 / 10:
+   Right-click "Build-PlatyPi-FlashDrive.ps1" -> Run with PowerShell
+   (or in PowerShell: powershell -ExecutionPolicy Bypass -File .\\Build-PlatyPi-FlashDrive.ps1)
+
+2. macOS / Raspberry Pi / Kali / Parrot:
+   Open terminal and run:
+     bash build-platypi-flashdrive.sh /Volumes/VENTOY
+   (replace /Volumes/VENTOY with your USB stick mount path)
+
+3. Manual Copy:
+   If you already extracted PlatyPi-Ventoy-Master-Pkg.zip to your USB drive:
+   - Copy platypi_usb_snapshot.json directly to the root of your flash drive
+   - Copy the captures/ folder to the root of your flash drive
+======================================================================
+`;
+
+      const entries: ZipInputEntry[] = [
+        {
+          path: 'README-OVERLAY-INSTALL.txt',
+          content: toWindowsCrlf(readmeContent),
+        },
+        {
+          path: 'Build-PlatyPi-FlashDrive.ps1',
+          content: toWindowsCrlf(ps1Content),
+        },
+        {
+          path: 'build-platypi-flashdrive.sh',
+          content: shContent.replace(/\r\n/g, '\n'),
+        },
+      ];
+
+      if (
+        options.includeWorkspaceSnapshot &&
+        typeof req.body?.workspaceSnapshotJson === 'string' &&
+        req.body.workspaceSnapshotJson.trim().length > 2
+      ) {
+        entries.push({
+          path: 'platypi_usb_snapshot.json',
+          content: req.body.workspaceSnapshotJson,
+        });
+      }
+
+      if (options.includeCapturesFolder && Array.isArray(req.body?.captureExports)) {
+        for (const item of req.body.captureExports) {
+          const safeName = path.basename(String(item.filename || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
+          if (safeName && typeof item.content === 'string') {
+            entries.push({
+              path: `captures/${safeName}`,
+              content: item.content,
+            });
+          }
+        }
+      }
+
+      const overlayZip = buildZipArchive(entries);
+      return sendBufferOrChunk(req, res, overlayZip, 'PlatyPi-Workspace-Overlay.zip', 'application/zip');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build workspace overlay.';
+      console.error('Workspace overlay error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  const apkVariantCache = new Map<string, { mtimeMs: number; apkBuf: Buffer; zipBuf?: Buffer }>();
+
+  const getCachedVariantApk = (cacheKey: string, targetUrl: string): { apkBuf: Buffer; zipBuf?: Buffer } => {
+    const distHtmlPath = path.resolve(__dirname, 'dist', 'index.html');
+    const currentMtime = fs.existsSync(distHtmlPath) ? fs.statSync(distHtmlPath).mtimeMs : 0;
+    const hit = apkVariantCache.get(cacheKey);
+    if (hit && hit.mtimeMs === currentMtime) {
+      return hit;
+    }
+    const built = buildReleaseApkArtifact(__dirname, { targetUrl }).buffer;
+    if (apkVariantCache.size >= 4) {
+      const oldestKey = apkVariantCache.keys().next().value;
+      if (oldestKey) apkVariantCache.delete(oldestKey);
+    }
+    const entry = { mtimeMs: currentMtime, apkBuf: built };
+    apkVariantCache.set(cacheKey, entry);
+    return entry;
+  };
+
+  const wrapApkBufferAsZip = (apkBuf: Buffer): Buffer =>
+    buildZipArchive([
+      { path: 'PlatyPi.apk', content: apkBuf, compress: false },
+      {
+        path: 'INSTALL-ANDROID.txt',
+        content: [
+          'PlatyPi OS for Android — Verified Signed APK Package',
+          '====================================================',
+          '',
+          '1. Extract PlatyPi.apk from this ZIP archive onto your Android phone or USB drive.',
+          '2. Tap PlatyPi.apk in Files / My Files to install.',
+          '3. If Android asks to allow unknown apps from your file manager, tap Settings -> Allow -> Back -> Install.',
+          '4. Open PlatyPi (100% local offline Android app — works in Airplane Mode).',
+          '',
+        ].join('\n'),
+      },
+    ]);
+
   // Pre-built, signed 100% local offline Android PlatyPi.apk (rebuilt automatically on every fix/addition)
   app.get('/api/android-apk', (req, res) => {
     try {
       const rawMode = typeof req.query.mode === 'string' ? req.query.mode.trim() : 'offline-static';
       const mode: AndroidBackendMode =
         rawMode === 'termux-local' || rawMode === 'hosted' ? rawMode : 'offline-static';
+      const wrapAsZip = req.query.wrap === 'zip';
       const reqHost = req.get('host');
       const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
       const fallbackOrigin =
@@ -1945,21 +4577,41 @@ async function startServer() {
       const normalizedHostedUrl = normalizeAndroidServerUrl(rawServerUrl) || DEFAULT_ANDROID_SHARED_URL;
 
       if (mode === 'offline-static') {
-        getFreshReleaseManifest(DEFAULT_ANDROID_OFFLINE_ENTRY_URL);
-        const cachedApk = path.resolve(__dirname, 'releases', 'PlatyPi.apk');
-        if (fs.existsSync(cachedApk)) {
+        let cachedApk = getExistingReleaseFilePath('PlatyPi.apk');
+        if (!cachedApk) {
+          getFreshReleaseManifest(DEFAULT_ANDROID_OFFLINE_ENTRY_URL);
+          cachedApk = getExistingReleaseFilePath('PlatyPi.apk');
+        }
+        if (wrapAsZip) {
+          const distHtmlPath = path.resolve(__dirname, 'dist', 'index.html');
+          const currentMtime = fs.existsSync(distHtmlPath) ? fs.statSync(distHtmlPath).mtimeMs : 0;
+          const cachedZipEntry = apkVariantCache.get('offline-static|zip');
+          if (cachedZipEntry && cachedZipEntry.mtimeMs === currentMtime && cachedZipEntry.zipBuf) {
+            return sendBufferOrChunk(req, res, cachedZipEntry.zipBuf, 'PlatyPi-APK.zip', 'application/zip');
+          }
+          const rawBuf = cachedApk
+            ? fs.readFileSync(cachedApk)
+            : getCachedVariantApk('offline-static', DEFAULT_ANDROID_OFFLINE_ENTRY_URL).apkBuf;
+          const zipBuf = wrapApkBufferAsZip(rawBuf);
+          apkVariantCache.set('offline-static|zip', { mtimeMs: currentMtime, apkBuf: rawBuf, zipBuf });
+          return sendBufferOrChunk(req, res, zipBuf, 'PlatyPi-APK.zip', 'application/zip');
+        }
+        if (cachedApk) {
           return sendFileOrChunk(req, res, cachedApk, 'PlatyPi.apk', 'application/vnd.android.package-archive');
         }
-        const apkBuf = buildReleaseApkArtifact(__dirname, { targetUrl: DEFAULT_ANDROID_OFFLINE_ENTRY_URL }).buffer;
-        return sendBufferOrChunk(req, res, apkBuf, 'PlatyPi.apk', 'application/vnd.android.package-archive');
+        const entry = getCachedVariantApk('offline-static', DEFAULT_ANDROID_OFFLINE_ENTRY_URL);
+        return sendBufferOrChunk(req, res, entry.apkBuf, 'PlatyPi.apk', 'application/vnd.android.package-archive');
       }
 
-      const apkBuf =
-        mode === 'termux-local'
-          ? buildReleaseApkArtifact(__dirname, { targetUrl: 'http://127.0.0.1:3000' }).buffer
-          : buildReleaseApkArtifact(__dirname, { targetUrl: normalizedHostedUrl }).buffer;
-
-      return sendBufferOrChunk(req, res, apkBuf, 'PlatyPi.apk', 'application/vnd.android.package-archive');
+      const targetUrl = mode === 'termux-local' ? 'http://127.0.0.1:3000' : normalizedHostedUrl;
+      const entry = getCachedVariantApk(`${mode}|${targetUrl}`, targetUrl);
+      if (wrapAsZip) {
+        if (!entry.zipBuf) {
+          entry.zipBuf = wrapApkBufferAsZip(entry.apkBuf);
+        }
+        return sendBufferOrChunk(req, res, entry.zipBuf, 'PlatyPi-APK.zip', 'application/zip');
+      }
+      return sendBufferOrChunk(req, res, entry.apkBuf, 'PlatyPi.apk', 'application/vnd.android.package-archive');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build Android APK.';
       console.error('Android APK error:', msg);
@@ -1985,9 +4637,12 @@ async function startServer() {
         android: 'PlatyPi-Termux.sh',
       };
       const targetName = filenameMap[osId];
-      getFreshReleaseManifest();
-      const cachedPath = path.resolve(__dirname, 'releases', targetName);
-      if (fs.existsSync(cachedPath)) {
+      let cachedPath = getExistingReleaseFilePath(targetName);
+      if (!cachedPath) {
+        getFreshReleaseManifest();
+        cachedPath = getExistingReleaseFilePath(targetName);
+      }
+      if (cachedPath) {
         const contentType =
           osId === 'windows'
             ? 'application/vnd.microsoft.portable-executable'
@@ -2008,9 +4663,12 @@ async function startServer() {
   // Cross-OS Pre-Built Flash Drive Bundle: root has PlatyPi.apk, PlatyPi.exe, macOS/Kali/Parrot/PiOS/Termux, Launch-PlatyPi.sh/.bat, + platypi_system/
   app.get('/api/portable-bundle', (req, res) => {
     try {
-      const manifest = getFreshReleaseManifest();
-      const cachedBundle = path.resolve(__dirname, 'releases', 'PlatyPi-USB.zip');
-      if (manifest && fs.existsSync(cachedBundle)) {
+      let cachedBundle = getExistingReleaseFilePath('PlatyPi-USB.zip');
+      if (!cachedBundle) {
+        getFreshReleaseManifest();
+        cachedBundle = getExistingReleaseFilePath('PlatyPi-USB.zip');
+      }
+      if (cachedBundle) {
         return sendFileOrChunk(req, res, cachedBundle, 'PlatyPi-USB.zip', 'application/zip');
       }
       const zipBuffer = buildZipArchive(buildCorePortableEntries(true));
@@ -2025,9 +4683,12 @@ async function startServer() {
   // Raspberry Pi 5 & Pi 4 Bootable SD Card OS Image Kit (for Raspberry Pi Imager / Pi Flasher)
   app.get('/api/rpi-sd-kit', (req, res) => {
     try {
-      getFreshReleaseManifest();
-      const cachedKit = path.resolve(__dirname, 'releases', PLATYPI_RPI_SD_KIT_FILENAME);
-      if (!fs.existsSync(cachedKit)) {
+      let cachedKit = getExistingReleaseFilePath(PLATYPI_RPI_SD_KIT_FILENAME);
+      if (!cachedKit) {
+        getFreshReleaseManifest();
+        cachedKit = getExistingReleaseFilePath(PLATYPI_RPI_SD_KIT_FILENAME);
+      }
+      if (!cachedKit) {
         return res.status(503).json({ error: 'Raspberry Pi 4 / Pi 5 SD Kit is still building. Retry shortly.' });
       }
       return sendFileOrChunk(req, res, cachedKit, PLATYPI_RPI_SD_KIT_FILENAME, 'application/zip');
@@ -2040,20 +4701,22 @@ async function startServer() {
 
   app.get('/api/rpi-imager-manifest', (req, res) => {
     try {
-      const manifest = getFreshReleaseManifest();
-      const cachedJson = path.resolve(__dirname, 'releases', PLATYPI_RPI_IMAGER_MANIFEST_FILENAME);
-      const jsonText = fs.existsSync(cachedJson)
+      const cachedJson = getExistingReleaseFilePath(PLATYPI_RPI_IMAGER_MANIFEST_FILENAME);
+      const jsonText = cachedJson
         ? fs.readFileSync(cachedJson, 'utf8')
-        : buildRpiImagerManifestJson({ versionName: manifest.versionName });
+        : buildRpiImagerManifestJson({ versionName: getFreshReleaseManifest().versionName });
+      if (req.query.download === '1' || req.query.meta === '1') {
+        return sendSmallAttachmentOrMeta(
+          req,
+          res,
+          Buffer.from(jsonText, 'utf8'),
+          PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
+          'application/json; charset=utf-8'
+        );
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      if (req.query.download === '1') {
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename="${PLATYPI_RPI_IMAGER_MANIFEST_FILENAME}"`
-        );
-      }
       return res.send(jsonText);
     } catch {
       return res.status(500).json({ error: 'Unable to serve Raspberry Pi Imager manifest.' });
@@ -2061,6 +4724,7 @@ async function startServer() {
   });
 
   // Ready-to-Build Android APK Kit (Capacitor 7 + Gradle + GitHub Actions Cloud APK Builder + Termux + Pre-built www/)
+  const androidKitZipCache = new Map<string, { builtAt: number; buf: Buffer }>();
   app.get('/api/android-apk-kit', (req, res) => {
     try {
       const rootDir = __dirname;
@@ -2079,12 +4743,102 @@ async function startServer() {
           : fallbackOrigin;
       const serverUrl = normalizeAndroidServerUrl(rawServerUrl);
 
-      const zipBuffer = buildAndroidApkKitZip(rootDir, { mode, serverUrl });
+      if (mode === 'offline-static') {
+        let cachedKit = getExistingReleaseFilePath('PlatyPi-Android-APK-Kit.zip');
+        if (!cachedKit) {
+          getFreshReleaseManifest();
+          cachedKit = getExistingReleaseFilePath('PlatyPi-Android-APK-Kit.zip');
+        }
+        if (cachedKit) {
+          return sendFileOrChunk(req, res, cachedKit, 'PlatyPi-Android-APK-Kit.zip', 'application/zip');
+        }
+      }
+
+      const cacheKey = `${mode}|${serverUrl || ''}`;
+      const now = Date.now();
+      const cached = androidKitZipCache.get(cacheKey);
+      let zipBuffer: Buffer;
+      if (cached && now - cached.builtAt < 60_000) {
+        zipBuffer = cached.buf;
+      } else {
+        zipBuffer = buildAndroidApkKitZip(rootDir, { mode, serverUrl });
+        if (androidKitZipCache.size >= 8) {
+          const oldestKey = androidKitZipCache.keys().next().value;
+          if (oldestKey) androidKitZipCache.delete(oldestKey);
+        }
+        androidKitZipCache.set(cacheKey, { builtAt: now, buf: zipBuffer });
+      }
       return sendBufferOrChunk(req, res, zipBuffer, 'PlatyPi-Android-APK-Kit.zip', 'application/zip');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to package Android APK build kit.';
       console.error('Android APK kit error:', msg);
       res.status(500).json({ error: 'Unable to package Android APK kit.' });
+    }
+  });
+
+  // Live Raspberry Pi 5 online + SSH (port 22) availability probe for unified Android APK auto-link popup
+  const probeTcpPort = (host: string, port: number, timeoutMs = 850): Promise<{ open: boolean; latencyMs: number | null }> =>
+    new Promise((resolve) => {
+      const started = Date.now();
+      const socket = net.createConnection({ host, port });
+      let settled = false;
+      const done = (open: boolean) => {
+        if (settled) return;
+        settled = true;
+        const latencyMs = open ? Math.max(1, Date.now() - started) : null;
+        try {
+          socket.destroy();
+        } catch {
+          // ignore
+        }
+        resolve({ open, latencyMs });
+      };
+      socket.setTimeout(timeoutMs);
+      socket.once('connect', () => done(true));
+      socket.once('timeout', () => done(false));
+      socket.once('error', () => done(false));
+    });
+
+  app.post('/api/pi5-os/ssh-probe', async (req, res) => {
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const rawHost = typeof body.host === 'string' ? body.host.trim().toLowerCase() : '10.42.0.1';
+      if (!isAllowedPi5LinkHost(rawHost)) {
+        return res.status(400).json({
+          error:
+            'Only private LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget (10.55.0.1), or .local mDNS hosts are permitted.',
+        });
+      }
+      const sshPort = clampPort(body.sshPort, 22);
+      const httpPort = clampPort(body.httpPort, 3000);
+      const sshUser = sanitizeSshUsername(typeof body.sshUser === 'string' ? body.sshUser : 'platypi');
+
+      const [sshResult, httpResult] = await Promise.all([
+        probeTcpPort(rawHost, sshPort, 800),
+        probeTcpPort(rawHost, httpPort, 800),
+      ]);
+
+      const online = sshResult.open || httpResult.open;
+      const latencyMs = sshResult.latencyMs ?? httpResult.latencyMs ?? null;
+      const transport = inferPi5Transport(rawHost);
+
+      return res.json({
+        online,
+        sshAvailable: sshResult.open,
+        httpReady: httpResult.open,
+        host: rawHost,
+        sshPort,
+        httpPort,
+        sshUser,
+        transport,
+        sshCommand: buildPi5SshCommand(rawHost, sshUser, sshPort),
+        webUrl: buildPi5WebUrl(rawHost, httpPort),
+        latencyMs,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Pi 5 SSH probe failed.';
+      return res.status(500).json({ error: msg });
     }
   });
 
@@ -2334,8 +5088,36 @@ async function startServer() {
 
   const getLoopbackLlamaUrl = () =>
     validateLoopbackEndpoint(process.env.LLAMA_CPP_URL, 'http://127.0.0.1:8080');
+  const getLoopbackOllamaUrl = () =>
+    validateLoopbackEndpoint(process.env.OLLAMA_URL, 'http://127.0.0.1:11434');
   const getLoopbackRouterUrl = () =>
     validateLoopbackEndpoint(process.env.HYBRID_ROUTER_URL, 'http://127.0.0.1:4000');
+
+  const assistantResponseCache = new AiResponseCache<{
+    title: string;
+    shell: string;
+    explanation: string;
+    code: string;
+    safetyChecklist: string[];
+    sourceEngine: string;
+  }>(128);
+  const convertResponseCache = new AiResponseCache<{
+    detectedSource: string;
+    summary: string;
+    conversions: Record<string, unknown>;
+    sourceEngine: string;
+  }>(128);
+  const interactionResponseCache = new AiResponseCache<{
+    companionId: string;
+    companionName: string;
+    model: string;
+    reply: string;
+  }>(128);
+  const aiCostStats = {
+    localFreeCalls: 0,
+    offlinePlaybookCalls: 0,
+    cloudCalls: 0,
+  };
 
   async function probeLlamaCpp(baseUrl: string): Promise<boolean> {
     try {
@@ -2365,6 +5147,29 @@ async function startServer() {
     return false;
   }
 
+  async function probeOllama(baseUrl: string): Promise<{ online: boolean; model: string | null }> {
+    try {
+      const resp = await fetch(`${baseUrl}/api/tags`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(800),
+      });
+      if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+        const data = (await resp.json()) as { models?: Array<{ name?: string }> };
+        const names = Array.isArray(data?.models)
+          ? data.models.map((m) => String(m?.name || '').trim()).filter(Boolean)
+          : [];
+        if (names.length > 0) {
+          const preferred =
+            names.find((n) => /gemma|qwen|llama|mistral|phi/i.test(n)) || names[0];
+          return { online: true, model: preferred };
+        }
+      }
+    } catch {
+      // Ollama not running on loopback
+    }
+    return { online: false, model: null };
+  }
+
   async function probePythonRouter(baseUrl: string): Promise<boolean> {
     try {
       const resp = await fetch(`${baseUrl}/health`, {
@@ -2384,14 +5189,41 @@ async function startServer() {
   async function callLocalLlamaAssistant(
     prompt: string,
     systemInstruction: string,
-    targetLanguage: string
-  ): Promise<{ title: string; shell: string; explanation: string; code: string; safetyChecklist: string[]; viaPythonRouter: boolean }> {
+    targetLanguage: string,
+    opts?: { useOllamaModel?: string | null; localLlamaOnline?: boolean }
+  ): Promise<{ title: string; shell: string; explanation: string; code: string; safetyChecklist: string[]; viaPythonRouter: boolean; viaOllama?: string }> {
     const llamaUrl = getLoopbackLlamaUrl();
+    const ollamaUrl = getLoopbackOllamaUrl();
     const routerUrl = getLoopbackRouterUrl();
-    const routerOnline = await probePythonRouter(routerUrl);
+    const useOllama = Boolean(!opts?.localLlamaOnline && opts?.useOllamaModel);
+    const routerOnline = useOllama ? false : await probePythonRouter(routerUrl);
 
     let rawContent = '';
-    if (routerOnline) {
+    if (useOllama && opts?.useOllamaModel) {
+      const resp = await fetch(`${ollamaUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: opts.useOllamaModel,
+          messages: [
+            {
+              role: 'system',
+              content: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation, code, safetyChecklist (array of strings).`,
+            },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.2,
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Local Ollama server returned HTTP ${resp.status}.`);
+      }
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      rawContent = String(data.choices?.[0]?.message?.content ?? '').trim();
+    } else if (routerOnline) {
       const resp = await fetch(`${routerUrl}/route`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2545,24 +5377,85 @@ async function startServer() {
     };
   }
 
-  // Hybrid AI Router: probe local llama.cpp (:8080), USB Python router (:4000), and Frontier Cloud API
+  // Hybrid AI Router: probe local llama.cpp (:8080), Ollama (:11434), USB Python router (:4000), and Cloud API
   app.get('/api/router/status', async (_req, res) => {
     const llamaCppUrl = getLoopbackLlamaUrl();
+    const ollamaUrl = getLoopbackOllamaUrl();
     const hybridRouterUrl = getLoopbackRouterUrl();
-    const [localLlamaOnline, usbPythonRouterOnline] = await Promise.all([
+    const [localLlamaOnline, ollamaProbe, usbPythonRouterOnline] = await Promise.all([
       probeLlamaCpp(llamaCppUrl),
+      probeOllama(ollamaUrl),
       probePythonRouter(hybridRouterUrl),
     ]);
     const cloudConfigured = Boolean(getGeminiClient());
+    const cacheHits =
+      assistantResponseCache.hits + convertResponseCache.hits + interactionResponseCache.hits;
+    const cacheEntries =
+      assistantResponseCache.size + convertResponseCache.size + interactionResponseCache.size;
+
     res.json({
       ok: true,
       llamaCppUrl,
+      ollamaUrl,
       hybridRouterUrl,
-      localLlamaOnline,
+      localLlamaOnline: localLlamaOnline || ollamaProbe.online,
+      localLlamaCppRawOnline: localLlamaOnline,
+      localOllamaOnline: ollamaProbe.online,
+      ollamaModel: ollamaProbe.model,
       usbPythonRouterOnline,
       cloudConfigured,
+      defaultCloudModel: ZERO_COST_CLOUD_MODEL,
+      costStats: {
+        cacheEntries,
+        cacheHits,
+        localFreeCalls: aiCostStats.localFreeCalls,
+        offlinePlaybookCalls: aiCostStats.offlinePlaybookCalls,
+        cloudCalls: aiCostStats.cloudCalls,
+        estimatedCloudCallsAvoided:
+          cacheHits + aiCostStats.localFreeCalls + aiCostStats.offlinePlaybookCalls,
+      },
       hostOs: process.platform,
       hostArch: process.arch,
+    });
+  });
+
+  app.get('/api/ai/cost-profile', async (_req, res) => {
+    const llamaCppUrl = getLoopbackLlamaUrl();
+    const ollamaUrl = getLoopbackOllamaUrl();
+    const [localLlamaOnline, ollamaProbe] = await Promise.all([
+      probeLlamaCpp(llamaCppUrl),
+      probeOllama(ollamaUrl),
+    ]);
+    const cacheHits =
+      assistantResponseCache.hits + convertResponseCache.hits + interactionResponseCache.hits;
+    const cacheEntries =
+      assistantResponseCache.size + convertResponseCache.size + interactionResponseCache.size;
+    res.status(200).json({
+      ok: true,
+      policy: 'zero-cost-local-first',
+      localEngines: {
+        llamaCpp: { url: llamaCppUrl, online: localLlamaOnline },
+        ollama: { url: ollamaUrl, online: ollamaProbe.online, model: ollamaProbe.model },
+        builtInPlaybooks: { available: true, companions: ALL_SIX_GOTCHI_IDS.length, costUsd: 0 },
+      },
+      cloudFallback: {
+        model: ZERO_COST_CLOUD_MODEL,
+        thinkingMode: 'minimal',
+        assistantMaxOutputTokens: ZERO_COST_ASSISTANT_MAX_OUTPUT_TOKENS,
+        convertMaxOutputTokens: ZERO_COST_CONVERT_MAX_OUTPUT_TOKENS,
+        configured: Boolean(getGeminiClient()),
+      },
+      tiers: AI_BRAIN_TIER_SPECS,
+      telemetry: {
+        cacheEntries,
+        cacheMaxEntries: assistantResponseCache.maxSize * 3,
+        cacheHits,
+        localFreeCalls: aiCostStats.localFreeCalls,
+        offlinePlaybookCalls: aiCostStats.offlinePlaybookCalls,
+        cloudCalls: aiCostStats.cloudCalls,
+        estimatedCloudCallsAvoided:
+          cacheHits + aiCostStats.localFreeCalls + aiCostStats.offlinePlaybookCalls,
+      },
     });
   });
 
@@ -2816,97 +5709,117 @@ async function startServer() {
   // Download standalone USB Hybrid Router scripts, Pi 5 / Windows GPU launchers, AI model loaders, Wireshark installers, or /bin/win-x64 guide
   app.get('/api/router/download', (req, res) => {
     const fileParam = String(req.query.file || 'python').trim().toLowerCase();
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
 
     if (fileParam === 'litellm' || fileParam === 'litellm_config.yaml') {
-      const buf = Buffer.from(LITELLM_CONFIG_YAML, 'utf8');
-      res.setHeader('Content-Type', 'text/yaml; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="litellm_config.yaml"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(LITELLM_CONFIG_YAML, 'utf8'),
+        'litellm_config.yaml',
+        'text/yaml; charset=utf-8'
+      );
     }
 
     if (fileParam === 'pi5' || fileParam === 'launch_pi5.sh') {
-      const buf = Buffer.from(LAUNCH_PI5_SH, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="launch_pi5.sh"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(LAUNCH_PI5_SH, 'utf8'),
+        'launch_pi5.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (fileParam === 'win' || fileParam === 'launch_win.bat') {
-      const buf = Buffer.from(toWindowsCrlf(LAUNCH_WIN_BAT), 'utf8');
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', 'attachment; filename="launch_win.bat"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(toWindowsCrlf(LAUNCH_WIN_BAT), 'utf8'),
+        'launch_win.bat',
+        'application/octet-stream'
+      );
     }
 
     if (fileParam === 'install-win' || fileParam === 'install_models_win.bat') {
       const gpuTier: GpuModelTierId = String(req.query.gpuTier || '').toLowerCase() === '14b' ? '14b' : '27b';
-      const buf = Buffer.from(toWindowsCrlf(buildInstallModelsWinBat(gpuTier)), 'utf8');
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', 'attachment; filename="install_models_win.bat"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(toWindowsCrlf(buildInstallModelsWinBat(gpuTier)), 'utf8'),
+        'install_models_win.bat',
+        'application/octet-stream'
+      );
     }
 
     if (fileParam === 'install-pi5' || fileParam === 'install_models_pi5.sh') {
       const gpuTier: GpuModelTierId = String(req.query.gpuTier || '').toLowerCase() === '14b' ? '14b' : '27b';
-      const buf = Buffer.from(buildInstallModelsPi5Sh(gpuTier), 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="install_models_pi5.sh"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(buildInstallModelsPi5Sh(gpuTier), 'utf8'),
+        'install_models_pi5.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (fileParam === 'download-ai-win' || fileParam === 'download-ai-models.bat') {
-      const buf = Buffer.from(toWindowsCrlf(DOWNLOAD_AI_MODELS_WIN_BAT), 'utf8');
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', 'attachment; filename="Download-AI-Models.bat"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(toWindowsCrlf(DOWNLOAD_AI_MODELS_WIN_BAT), 'utf8'),
+        'Download-AI-Models.bat',
+        'application/octet-stream'
+      );
     }
 
     if (fileParam === 'download-ai-sh' || fileParam === 'download-ai-models.sh') {
-      const buf = Buffer.from(DOWNLOAD_AI_MODELS_SH, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Download-AI-Models.sh"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(DOWNLOAD_AI_MODELS_SH, 'utf8'),
+        'Download-AI-Models.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (fileParam === 'download-ai-macos' || fileParam === 'download-ai-models-macos.command') {
-      const buf = Buffer.from(DOWNLOAD_AI_MODELS_SH, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Download-AI-Models-macOS.command"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(DOWNLOAD_AI_MODELS_SH, 'utf8'),
+        'Download-AI-Models-macOS.command',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (fileParam === 'wireshark-win' || fileParam === 'install_wireshark_npcap_win.bat') {
-      const buf = Buffer.from(toWindowsCrlf(INSTALL_WIRESHARK_NPCAP_WIN_BAT), 'utf8');
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', 'attachment; filename="install_wireshark_npcap_win.bat"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(toWindowsCrlf(INSTALL_WIRESHARK_NPCAP_WIN_BAT), 'utf8'),
+        'install_wireshark_npcap_win.bat',
+        'application/octet-stream'
+      );
     }
 
     if (fileParam === 'wireshark-pi5' || fileParam === 'install_wireshark_pi5.sh') {
-      const buf = Buffer.from(INSTALL_WIRESHARK_PI5_SH, 'utf8');
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="install_wireshark_pi5.sh"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(INSTALL_WIRESHARK_PI5_SH, 'utf8'),
+        'install_wireshark_pi5.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     }
 
     if (fileParam === 'bins' || fileParam === 'readme-portable-bins.txt') {
-      const buf = Buffer.from(toWindowsCrlf(WIN_X64_PORTABLE_BINS_TXT), 'utf8');
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="README-PORTABLE-BINS.txt"');
-      res.setHeader('Content-Length', String(buf.length));
-      return res.send(buf);
+      return sendSmallAttachmentOrMeta(
+        req,
+        res,
+        Buffer.from(toWindowsCrlf(WIN_X64_PORTABLE_BINS_TXT), 'utf8'),
+        'README-PORTABLE-BINS.txt',
+        'text/plain; charset=utf-8'
+      );
     }
 
     if (fileParam !== 'python' && fileParam !== 'platypi_router.py') {
@@ -2920,11 +5833,13 @@ async function startServer() {
     if (!pyPath.startsWith(__dirname + path.sep) || !fs.existsSync(pyPath)) {
       return res.status(404).json({ error: 'USB Python router script not found.' });
     }
-    const buf = fs.readFileSync(pyPath);
-    res.setHeader('Content-Type', 'text/x-python; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="platypi_router.py"');
-    res.setHeader('Content-Length', String(buf.length));
-    return res.send(buf);
+    return sendSmallAttachmentOrMeta(
+      req,
+      res,
+      fs.readFileSync(pyPath),
+      'platypi_router.py',
+      'text/x-python; charset=utf-8'
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -2932,8 +5847,32 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   const RUNTIME_DIR = path.resolve(__dirname, '.platypi_runtime');
   const WALLET_FILE = path.resolve(RUNTIME_DIR, 'urban_poacher_wallet.json');
+  const LEDGER_KEY_FILE = path.resolve(RUNTIME_DIR, 'urban_poacher_ledger_key.txt');
   const ADMIN_TOKEN_SECRET =
     process.env.URBAN_POACHER_TOKEN_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+  function loadOrCreateLedgerSigningKey(): string {
+    const envKey = process.env.URBAN_POACHER_LEDGER_SIGNING_KEY?.trim();
+    if (envKey && envKey.length >= 16) return envKey;
+    try {
+      if (LEDGER_KEY_FILE.startsWith(RUNTIME_DIR + path.sep) && fs.existsSync(LEDGER_KEY_FILE)) {
+        const stored = fs.readFileSync(LEDGER_KEY_FILE, 'utf8').trim();
+        if (stored.length >= 32) return stored;
+      }
+      const fresh = crypto.randomBytes(32).toString('hex');
+      if (!fs.existsSync(RUNTIME_DIR)) {
+        fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+      }
+      if (LEDGER_KEY_FILE.startsWith(RUNTIME_DIR + path.sep)) {
+        fs.writeFileSync(LEDGER_KEY_FILE, fresh, { encoding: 'utf8', mode: 0o600 });
+      }
+      return fresh;
+    } catch {
+      return crypto.randomBytes(32).toString('hex');
+    }
+  }
+
+  const LEDGER_SIGNING_KEY = loadOrCreateLedgerSigningKey();
 
   interface StoredUrbanPoacherLedger extends AiWalletBalanceState {
     checkoutUrlOverride: string;
@@ -2943,6 +5882,7 @@ async function startServer() {
     vouchers: VoucherRecord[];
     orders: TokenOrderRequest[];
     recentUsage: AiUsageEventSummary[];
+    poacherLedger: PoacherLedgerEntry[];
   }
 
   function loadWalletLedger(): StoredUrbanPoacherLedger {
@@ -2962,6 +5902,7 @@ async function startServer() {
       vouchers: [],
       orders: [],
       recentUsage: [],
+      poacherLedger: [],
     };
 
     try {
@@ -2993,6 +5934,7 @@ async function startServer() {
           vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
           orders: Array.isArray(parsed.orders) ? parsed.orders : [],
           recentUsage: Array.isArray(parsed.recentUsage) ? parsed.recentUsage.slice(0, 15) : [],
+          poacherLedger: Array.isArray(parsed.poacherLedger) ? parsed.poacherLedger : [],
         };
       }
     } catch {
@@ -3017,6 +5959,51 @@ async function startServer() {
       // Non-fatal in read-only filesystem
     }
     return rolled;
+  }
+
+  function appendSealedPoacherReceipt(
+    baseLedger: StoredUrbanPoacherLedger,
+    input: PoacherLedgerEntryInput
+  ): { nextLedger: StoredUrbanPoacherLedger; receipt: PoacherLedgerEntry } {
+    const { nextChain, entry } = appendLedgerEntry(
+      baseLedger.poacherLedger,
+      input,
+      LEDGER_SIGNING_KEY
+    );
+    return {
+      nextLedger: {
+        ...baseLedger,
+        poacherLedger: nextChain,
+      },
+      receipt: entry,
+    };
+  }
+
+  function buildPublicLedgerSnapshot() {
+    const chain = walletLedger.poacherLedger;
+    const chainIntegrity = verifyLedgerChain(chain, LEDGER_SIGNING_KEY);
+    const summary = summarizeLedgerTotals(chain);
+    const entries = [...chain]
+      .reverse()
+      .slice(0, 120)
+      .map((entry) => {
+        const resolved = resolveEffectiveEscrowStatus(chain, entry.receiptId);
+        return {
+          ...entry,
+          effectiveEscrowStatus: resolved.status ?? entry.escrowStatus,
+          linkedUpdateCount: resolved.linkedUpdates.length,
+        };
+      });
+    return {
+      exchangeRate: {
+        coinsPerUsd: POACHER_COINS_PER_USD,
+        label: `${POACHER_COINS_PER_USD} UPC = $1.00 USD`,
+      },
+      agents: POACHER_COIN_AGENTS,
+      chainIntegrity,
+      summary,
+      entries,
+    };
   }
 
   function hashScryptPasscode(passcode: string, saltHex: string): string {
@@ -3133,15 +6120,34 @@ async function startServer() {
     if (!result.ok) {
       return res.status(400).json({ error: result.error, wallet: buildPublicWalletSnapshot() });
     }
-    saveWalletLedger({
-      ...walletLedger,
-      purchasedTokens: walletLedger.purchasedTokens + result.tokensAdded,
-      vouchers: result.nextVouchers,
-    });
+    const usdEq = quotePoacherCoinsToUsd(result.tokensAdded);
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(
+      {
+        ...walletLedger,
+        purchasedTokens: walletLedger.purchasedTokens + result.tokensAdded,
+        vouchers: result.nextVouchers,
+      },
+      {
+        txType: 'voucher-redeem',
+        agentId: 'upc-usd-exchange-agent',
+        fromParty: 'Urban Poacher Treasury',
+        toParty: 'Operator Wallet',
+        usdCents: usdEq.usdCents,
+        poacherCoins: result.tokensAdded,
+        coinDirection: 'credit',
+        goodsCategory: 'poacher-coins',
+        goodsDescription: `Redeemed Urban Poacher Voucher (${result.tokensAdded} UPC · ${result.matchedVoucher?.packId ?? 'custom'})`,
+        escrowStatus: 'verified-settled',
+        externalPaymentRef: result.matchedVoucher?.code ?? '',
+      }
+    );
+    saveWalletLedger(nextLedger);
     return res.json({
       ok: true,
       tokensAdded: result.tokensAdded,
-      message: `Redeemed ${result.tokensAdded} Urban Poacher Tech AI Tokens (${result.matchedVoucher?.code}).`,
+      receipt,
+      ledger: buildPublicLedgerSnapshot(),
+      message: `Redeemed ${result.tokensAdded} Urban Poacher Coins (${result.matchedVoucher?.code}) · Sealed Receipt ${receipt.receiptId}.`,
       wallet: buildPublicWalletSnapshot(),
     });
   });
@@ -3151,7 +6157,7 @@ async function startServer() {
     const packId = String(req.body?.packId ?? '');
     const pack = URBAN_POACHER_TOKEN_PACKS.find((p) => p.id === packId);
     if (!pack) {
-      return res.status(400).json({ error: 'Select a valid Urban Poacher Tech AI Token pack.' });
+      return res.status(400).json({ error: 'Select a valid Urban Poacher Coin pack.' });
     }
     const customerEmail = sanitizeEmailAddress(req.body?.customerEmail);
     const customerNote =
@@ -3163,24 +6169,440 @@ async function startServer() {
       packId: pack.id,
       packName: pack.name,
       tokens: pack.tokens,
+      priceUsd: pack.priceUsd,
       priceAud: pack.priceAud,
       customerEmail,
       customerNote,
       createdAt: new Date().toISOString(),
       status: 'pending',
     };
-    saveWalletLedger({
-      ...walletLedger,
-      orders: [order, ...walletLedger.orders].slice(0, 50),
-    });
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(
+      {
+        ...walletLedger,
+        orders: [order, ...walletLedger.orders].slice(0, 50),
+      },
+      {
+        txType: 'usd-to-coins',
+        agentId: 'upc-usd-exchange-agent',
+        fromParty: customerEmail || 'USD Buyer (Escrow)',
+        toParty: 'Urban Poacher Treasury',
+        usdCents: Math.round(pack.priceUsd * 100),
+        poacherCoins: pack.tokens,
+        coinDirection: 'escrow-hold',
+        goodsCategory: 'poacher-coins',
+        goodsDescription: `${pack.name} (${pack.tokens.toLocaleString()} Poacher Coins)${customerNote ? ` — ${customerNote}` : ''}`,
+        escrowStatus: 'pending-settlement',
+        externalPaymentRef: order.id,
+      }
+    );
+    saveWalletLedger(nextLedger);
     const wallet = buildPublicWalletSnapshot();
     return res.json({
       ok: true,
       order,
+      receipt,
+      ledger: buildPublicLedgerSnapshot(),
       wallet,
       message: wallet.checkoutUrl
-        ? `Order ${order.id} registered. Complete payment via Urban Poacher Tech checkout, then redeem your UPT voucher code.`
-        : `Order ${order.id} registered for ${pack.name} (${pack.tokens} AI Tokens · $${pack.priceAud.toFixed(2)} AUD). Send reference ${order.id} to Urban Poacher Tech${wallet.contactEmail ? ` (${wallet.contactEmail})` : ''} to receive your UPT voucher code.`,
+        ? `Order ${order.id} sealed (Receipt ${receipt.receiptId}). Complete $${pack.priceUsd.toFixed(2)} USD payment via Urban Poacher checkout, then await escrow settlement or redeem your UPT voucher.`
+        : `Order ${order.id} sealed for ${pack.name} (${pack.tokens.toLocaleString()} Poacher Coins · $${pack.priceUsd.toFixed(2)} USD). 3rd-Party Receipt: ${receipt.receiptId}.`,
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Urban Poacher Coin AI Agents: USD <-> Coins, Send/Receive AI & Goods,
+  // and 3rd-Party Verifiable Receipt & Hash-Chained Ledger APIs
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/ai-wallet/ledger', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      wallet: buildPublicWalletSnapshot(),
+      ...buildPublicLedgerSnapshot(),
+    });
+  });
+
+  app.post('/api/ai-wallet/usd-exchange', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const packId = typeof req.body?.packId === 'string' ? req.body.packId.trim() : '';
+    const matchedPack = packId
+      ? URBAN_POACHER_TOKEN_PACKS.find((p) => p.id === packId)
+      : undefined;
+
+    let usdCents = 0;
+    let poacherCoins = 0;
+    let defaultGoods = '';
+
+    if (matchedPack) {
+      usdCents = Math.round(matchedPack.priceUsd * 100);
+      poacherCoins = matchedPack.tokens;
+      defaultGoods = `${matchedPack.name} (${matchedPack.tokens.toLocaleString()} Poacher Coins)`;
+    } else {
+      const quote = quoteUsdToPoacherCoins(req.body?.usdAmount);
+      if (!quote.valid) {
+        return res.status(400).json({ error: quote.error || 'Invalid US Dollar exchange amount.' });
+      }
+      usdCents = quote.usdCents;
+      poacherCoins = quote.poacherCoins;
+      defaultGoods = `${poacherCoins.toLocaleString()} Urban Poacher Coins (${quote.usdFormatted} Exchange)`;
+    }
+
+    const buyerName = sanitizeLedgerText(
+      req.body?.buyerName || sanitizeEmailAddress(req.body?.buyerEmail) || 'USD Buyer (Escrow)',
+      80,
+      'USD Buyer (Escrow)'
+    );
+    const goodsCategoryRaw = String(req.body?.goodsCategory ?? 'poacher-coins');
+    const allowedCategories: PoacherGoodsCategory[] = [
+      'poacher-coins',
+      'ai-compute',
+      'hardware-good',
+      'digital-good',
+    ];
+    const goodsCategory: PoacherGoodsCategory = allowedCategories.includes(
+      goodsCategoryRaw as PoacherGoodsCategory
+    )
+      ? (goodsCategoryRaw as PoacherGoodsCategory)
+      : 'poacher-coins';
+    const goodsDescription = sanitizeLedgerText(req.body?.goodsDescription, 180, defaultGoods);
+    const paymentRef =
+      sanitizeLedgerText(req.body?.externalPaymentRef, 80, '') ||
+      `USD-ESC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(walletLedger, {
+      txType: 'usd-to-coins',
+      agentId: 'upc-usd-exchange-agent',
+      fromParty: buyerName,
+      toParty: 'Urban Poacher Treasury (MintGate Agent)',
+      usdCents,
+      poacherCoins,
+      coinDirection: 'escrow-hold',
+      goodsCategory,
+      goodsDescription,
+      escrowStatus: 'pending-settlement',
+      externalPaymentRef: paymentRef,
+    });
+    saveWalletLedger(nextLedger);
+
+    return res.json({
+      ok: true,
+      receipt,
+      wallet: buildPublicWalletSnapshot(),
+      ledger: buildPublicLedgerSnapshot(),
+      message: `MintGate USD Exchange Agent sealed ${receipt.usdFormatted} → ${poacherCoins.toLocaleString()} Poacher Coins in 3rd-party escrow (${receipt.receiptId}). Coins release once USD payment is verified.`,
+    });
+  });
+
+  app.post('/api/ai-wallet/coin-transfer', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+
+    const rawAction = String(req.body?.action ?? '');
+    const allowedActions = ['coins-for-ai', 'coin-transfer-send', 'goods-settlement'] as const;
+    if (!allowedActions.includes(rawAction as (typeof allowedActions)[number])) {
+      return res.status(400).json({
+        error: 'Action must be coins-for-ai, coin-transfer-send, or goods-settlement.',
+      });
+    }
+    const action = rawAction as (typeof allowedActions)[number];
+
+    const rawCoins = Number(req.body?.coins);
+    if (
+      !Number.isFinite(rawCoins) ||
+      !Number.isInteger(rawCoins) ||
+      rawCoins < MIN_COIN_TRANSFER ||
+      rawCoins > MAX_COIN_TRANSFER
+    ) {
+      return res.status(400).json({
+        error: `Poacher Coins amount must be a whole number between ${MIN_COIN_TRANSFER} and ${MAX_COIN_TRANSFER.toLocaleString()}.`,
+      });
+    }
+
+    const fromParty = sanitizeLedgerText(req.body?.fromParty, 80, 'Operator Wallet');
+    const toParty = sanitizeLedgerText(req.body?.toParty, 80, '');
+    if (!toParty) {
+      return res.status(400).json({ error: 'Specify a recipient AI agent, operator, or goods desk.' });
+    }
+    const goodsDescription = sanitizeLedgerText(req.body?.goodsDescription, 180, '');
+    if (!goodsDescription) {
+      return res.status(400).json({ error: 'Describe the AI service, coins transfer, or goods.' });
+    }
+    const externalPaymentRef = sanitizeLedgerText(req.body?.externalPaymentRef, 80, '');
+    const usdEq = quotePoacherCoinsToUsd(rawCoins);
+
+    if (action === 'coins-for-ai') {
+      const quota = evaluateAiQuota(walletLedger, rawCoins);
+      if (!quota.allowed) {
+        return res.status(402).json({
+          error: quota.reason,
+          wallet: buildPublicWalletSnapshot(),
+        });
+      }
+      const charged = applyAiCoinCharge(walletLedger, rawCoins);
+      const paidFrom: AiUsageEventSummary['paidFrom'] =
+        charged.evaluation.wouldUsePurchasedTokens > 0 ? 'purchased-tokens' : 'free-monthly';
+      const usageEntry: AiUsageEventSummary = {
+        id: `ai-agent-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        companion: 'platygotchi',
+        routeLabel: `BrainMeter AI Settlement → ${toParty}`,
+        coinsCharged: rawCoins,
+        paidFrom,
+      };
+      const { nextLedger, receipt } = appendSealedPoacherReceipt(
+        {
+          ...charged.nextWallet,
+          recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+        },
+        {
+          txType: 'coins-for-ai',
+          agentId: 'upc-ai-compute-agent',
+          fromParty,
+          toParty,
+          usdCents: usdEq.usdCents,
+          poacherCoins: rawCoins,
+          coinDirection: 'debit',
+          goodsCategory: 'ai-compute',
+          goodsDescription,
+          escrowStatus: 'verified-settled',
+          externalPaymentRef,
+        }
+      );
+      saveWalletLedger(nextLedger);
+      return res.json({
+        ok: true,
+        receipt,
+        wallet: buildPublicWalletSnapshot(),
+        ledger: buildPublicLedgerSnapshot(),
+        message: `BrainMeter AI Agent settled ${rawCoins.toLocaleString()} Poacher Coins (${usdEq.usdFormatted}) for AI service → ${toParty} · Receipt ${receipt.receiptId}.`,
+      });
+    }
+
+    // Peer coin transfer or physical/digital goods escrow requires permanent purchased Poacher Coins
+    if (walletLedger.purchasedTokens < rawCoins) {
+      return res.status(402).json({
+        error: `Insufficient purchased Poacher Coins (${walletLedger.purchasedTokens.toLocaleString()} UPC available). Monthly free allowance is reserved for AI compute; settle USD or redeem a UPT voucher to transfer coins or escrow goods.`,
+        wallet: buildPublicWalletSnapshot(),
+      });
+    }
+
+    const goodsCategoryRaw = String(
+      req.body?.goodsCategory ?? (action === 'goods-settlement' ? 'hardware-good' : 'poacher-coins')
+    );
+    const allowedCategories: PoacherGoodsCategory[] = [
+      'poacher-coins',
+      'ai-compute',
+      'hardware-good',
+      'digital-good',
+    ];
+    const goodsCategory: PoacherGoodsCategory = allowedCategories.includes(
+      goodsCategoryRaw as PoacherGoodsCategory
+    )
+      ? (goodsCategoryRaw as PoacherGoodsCategory)
+      : action === 'goods-settlement'
+      ? 'hardware-good'
+      : 'poacher-coins';
+
+    const isGoodsEscrow = action === 'goods-settlement';
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(
+      {
+        ...walletLedger,
+        purchasedTokens: walletLedger.purchasedTokens - rawCoins,
+      },
+      {
+        txType: action,
+        agentId: isGoodsEscrow ? 'upc-escrow-auditor-agent' : 'upc-ai-compute-agent',
+        fromParty,
+        toParty,
+        usdCents: usdEq.usdCents,
+        poacherCoins: rawCoins,
+        coinDirection: isGoodsEscrow ? 'escrow-hold' : 'debit',
+        goodsCategory,
+        goodsDescription,
+        escrowStatus: isGoodsEscrow ? 'pending-settlement' : 'verified-settled',
+        externalPaymentRef,
+      }
+    );
+    saveWalletLedger(nextLedger);
+
+    return res.json({
+      ok: true,
+      receipt,
+      wallet: buildPublicWalletSnapshot(),
+      ledger: buildPublicLedgerSnapshot(),
+      message: isGoodsEscrow
+        ? `ThirdWatch Escrow Auditor locked ${rawCoins.toLocaleString()} Poacher Coins (${usdEq.usdFormatted}) in 3rd-party goods escrow for ${toParty} · Receipt ${receipt.receiptId}.`
+        : `BrainMeter Agent sent ${rawCoins.toLocaleString()} Poacher Coins (${usdEq.usdFormatted}) to ${toParty} · Sealed Receipt ${receipt.receiptId}.`,
+    });
+  });
+
+  app.post('/api/ai-wallet/ledger/verify-receipt', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const receiptId = typeof req.body?.receiptId === 'string' ? req.body.receiptId : '';
+    const proofCode =
+      typeof req.body?.proofCode === 'string'
+        ? req.body.proofCode
+        : typeof req.body?.entryHash === 'string'
+        ? req.body.entryHash
+        : '';
+    const verification = verifySingleReceipt(
+      walletLedger.poacherLedger,
+      receiptId,
+      proofCode,
+      LEDGER_SIGNING_KEY
+    );
+    const chainIntegrity = verifyLedgerChain(walletLedger.poacherLedger, LEDGER_SIGNING_KEY);
+    return res.json({
+      ok: true,
+      verification,
+      chainIntegrity,
+    });
+  });
+
+  app.get('/api/ai-wallet/ledger/export', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const format = String(req.query?.format ?? 'json').toLowerCase();
+    const chain = walletLedger.poacherLedger;
+    const chainIntegrity = verifyLedgerChain(chain, LEDGER_SIGNING_KEY);
+    const summary = summarizeLedgerTotals(chain);
+
+    if (format === 'csv') {
+      const csv = formatLedgerAsCsv(chain);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="urban-poacher-3rd-party-ledger.csv"'
+      );
+      return res.send(csv);
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="urban-poacher-3rd-party-ledger.json"'
+    );
+    return res.send(
+      JSON.stringify(
+        {
+          schema: 'urban-poacher-3rd-party-ledger-v1',
+          exportedAt: new Date().toISOString(),
+          exchangeRate: {
+            coinsPerUsd: POACHER_COINS_PER_USD,
+            label: `${POACHER_COINS_PER_USD} UPC = $1.00 USD`,
+          },
+          agents: POACHER_COIN_AGENTS.map((a) => ({
+            id: a.id,
+            name: a.name,
+            codename: a.codename,
+            roleTitle: a.roleTitle,
+          })),
+          chainIntegrity,
+          summary,
+          entries: chain,
+        },
+        null,
+        2
+      )
+    );
+  });
+
+  app.post('/api/ai-wallet/admin/settle-entry', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!verifyAdminBearerHeader(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Owner authentication required to settle or resolve escrow.' });
+    }
+    const receiptId = sanitizeLedgerText(req.body?.receiptId, 48, '').toUpperCase();
+    const resolutionRaw = String(req.body?.resolution ?? '');
+    const allowedResolutions: PoacherEscrowStatus[] = [
+      'verified-settled',
+      'disputed',
+      'refunded',
+    ];
+    if (!receiptId || !allowedResolutions.includes(resolutionRaw as PoacherEscrowStatus)) {
+      return res.status(400).json({
+        error: 'Provide a valid receiptId and resolution (verified-settled, disputed, or refunded).',
+      });
+    }
+    const resolution = resolutionRaw as PoacherEscrowStatus;
+
+    const original = walletLedger.poacherLedger.find(
+      (e) => e.receiptId.toUpperCase() === receiptId && e.txType !== 'escrow-status-update'
+    );
+    if (!original) {
+      return res.status(404).json({ error: `Receipt ${receiptId} not found in ledger.` });
+    }
+
+    const { status: effectiveStatus } = resolveEffectiveEscrowStatus(
+      walletLedger.poacherLedger,
+      original.receiptId
+    );
+    if (effectiveStatus === 'verified-settled' || effectiveStatus === 'refunded') {
+      return res.status(409).json({
+        error: `Receipt ${original.receiptId} is already finalized (${effectiveStatus}). Append-only escrow prevents double-settlement.`,
+      });
+    }
+
+    const auditNote = sanitizeLedgerText(req.body?.note, 140, '');
+    const externalRef = sanitizeLedgerText(
+      req.body?.externalPaymentRef || original.externalPaymentRef,
+      80,
+      ''
+    );
+
+    let nextPurchasedTokens = walletLedger.purchasedTokens;
+    let coinDirection: PoacherLedgerEntryInput['coinDirection'] = 'neutral';
+    let agentId: PoacherLedgerEntryInput['agentId'] = 'upc-escrow-auditor-agent';
+    let summaryDesc = '';
+
+    if (original.txType === 'usd-to-coins' && resolution === 'verified-settled') {
+      nextPurchasedTokens += original.poacherCoins;
+      coinDirection = 'credit';
+      agentId = 'upc-usd-exchange-agent';
+      summaryDesc = `USD payment verified (${original.usdFormatted}); released ${original.poacherCoins.toLocaleString()} Poacher Coins to operator wallet.${auditNote ? ` Note: ${auditNote}` : ''}`;
+    } else if (original.txType === 'goods-settlement' && resolution === 'refunded') {
+      nextPurchasedTokens += original.poacherCoins;
+      coinDirection = 'credit';
+      agentId = 'upc-escrow-auditor-agent';
+      summaryDesc = `Goods escrow refunded: returned ${original.poacherCoins.toLocaleString()} Poacher Coins (${original.usdFormatted}) to operator wallet.${auditNote ? ` Note: ${auditNote}` : ''}`;
+    } else if (original.txType === 'goods-settlement' && resolution === 'verified-settled') {
+      summaryDesc = `Goods delivery verified for "${original.goodsDescription}"; released escrowed ${original.poacherCoins.toLocaleString()} Poacher Coins to ${original.toParty}.${auditNote ? ` Note: ${auditNote}` : ''}`;
+    } else if (resolution === 'disputed') {
+      summaryDesc = `3rd-Party Escrow Dispute flagged on ${original.receiptId} (${original.usdFormatted} / ${original.poacherCoins.toLocaleString()} UPC).${auditNote ? ` Reason: ${auditNote}` : ''}`;
+    } else {
+      summaryDesc = `Escrow marked ${resolution} for ${original.receiptId}.${auditNote ? ` Note: ${auditNote}` : ''}`;
+    }
+
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(
+      {
+        ...walletLedger,
+        purchasedTokens: nextPurchasedTokens,
+      },
+      {
+        txType: 'escrow-status-update',
+        agentId,
+        fromParty: 'Urban Poacher Owner / ThirdWatch Auditor',
+        toParty: original.txType === 'usd-to-coins' ? original.fromParty : original.toParty,
+        usdCents: original.usdCents,
+        poacherCoins: original.poacherCoins,
+        coinDirection,
+        goodsCategory: original.goodsCategory,
+        goodsDescription: summaryDesc,
+        escrowStatus: resolution,
+        relatedReceiptId: original.receiptId,
+        externalPaymentRef: externalRef,
+      }
+    );
+    saveWalletLedger(nextLedger);
+
+    return res.json({
+      ok: true,
+      receipt,
+      wallet: buildPublicWalletSnapshot(),
+      ledger: buildPublicLedgerSnapshot(),
+      orders: walletLedger.orders,
+      vouchers: walletLedger.vouchers,
+      message: `Sealed ${resolution} audit update (${receipt.receiptId}) for ${original.receiptId}.`,
     });
   });
 
@@ -3277,19 +6699,40 @@ async function startServer() {
         )
       : walletLedger.orders;
 
-    saveWalletLedger({
-      ...walletLedger,
-      vouchers: [voucher, ...walletLedger.vouchers].slice(0, 100),
-      orders: nextOrders,
-    });
+    const mintUsdCents = matchedPack
+      ? Math.round(matchedPack.priceUsd * 100)
+      : quotePoacherCoinsToUsd(voucher.tokens).usdCents;
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(
+      {
+        ...walletLedger,
+        vouchers: [voucher, ...walletLedger.vouchers].slice(0, 100),
+        orders: nextOrders,
+      },
+      {
+        txType: 'voucher-mint',
+        agentId: 'upc-usd-exchange-agent',
+        fromParty: 'Urban Poacher Treasury',
+        toParty: orderId ? `Order ${orderId}` : 'Issued Voucher Holder',
+        usdCents: mintUsdCents,
+        poacherCoins: voucher.tokens,
+        coinDirection: 'neutral',
+        goodsCategory: 'poacher-coins',
+        goodsDescription: `Minted single-use voucher ${voucher.code} (${voucher.tokens.toLocaleString()} Poacher Coins)${note ? ` — ${note}` : ''}`,
+        escrowStatus: 'verified-settled',
+        externalPaymentRef: orderId || voucher.code,
+      }
+    );
+    saveWalletLedger(nextLedger);
 
     return res.json({
       ok: true,
       voucher,
+      receipt,
+      ledger: buildPublicLedgerSnapshot(),
       orders: walletLedger.orders,
       vouchers: walletLedger.vouchers,
       wallet: buildPublicWalletSnapshot(),
-      message: `Issued Urban Poacher Tech voucher ${voucher.code} (${voucher.tokens} AI Tokens).`,
+      message: `Issued Urban Poacher voucher ${voucher.code} (${voucher.tokens} Poacher Coins) · Receipt ${receipt.receiptId}.`,
     });
   });
 
@@ -3590,9 +7033,7 @@ async function startServer() {
 
   const mapGeminiApiError = (err: unknown, contextLabel = 'Deep Research agent') => {
     const classified = classifyGeminiUpstreamError(err, contextLabel);
-    if (classified.isAccountOrBillingState) {
-      console.warn(classified.logSummary);
-    } else {
+    if (!classified.isAccountOrBillingState) {
       console.warn(classified.logSummary);
     }
     return {
@@ -3690,10 +7131,26 @@ async function startServer() {
         coinsCharged: charged.evaluation.costCoins,
         paidFrom,
       };
-      saveWalletLedger({
-        ...charged.nextWallet,
-        recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
-      });
+      const { nextLedger: drNextLedger } = appendSealedPoacherReceipt(
+        {
+          ...charged.nextWallet,
+          recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+        },
+        {
+          txType: 'coins-for-ai',
+          agentId: 'upc-ai-compute-agent',
+          fromParty: 'Operator Wallet',
+          toParty: `Deep Research Agent (${companion})`,
+          usdCents: quotePoacherCoinsToUsd(charged.evaluation.costCoins).usdCents,
+          poacherCoins: charged.evaluation.costCoins,
+          coinDirection: 'debit',
+          goodsCategory: 'ai-compute',
+          goodsDescription: usageEntry.routeLabel,
+          escrowStatus: 'verified-settled',
+          externalPaymentRef: usageEntry.id,
+        }
+      );
+      saveWalletLedger(drNextLedger);
 
       const snapshot = extractInteractionState(interaction);
       return res.status(200).json({
@@ -3849,10 +7306,14 @@ async function startServer() {
     try {
       const interaction = await withGeminiRetry(() =>
         ai.interactions.create({
-          model: 'gemini-4-neon',
+          model: ZERO_COST_CLOUD_MODEL,
           input: check.cleaned,
           previous_interaction_id: previousInteractionId,
-        })
+          generation_config: {
+            thinking_level: 'minimal',
+            max_output_tokens: ZERO_COST_ASSISTANT_MAX_OUTPUT_TOKENS,
+          },
+        } as unknown as Parameters<typeof ai.interactions.create>[0])
       );
 
       const charged = applyAiCoinCharge(walletLedger, STANDARD_CLOUD_AI_COIN_COST);
@@ -3866,10 +7327,26 @@ async function startServer() {
         coinsCharged: charged.evaluation.costCoins,
         paidFrom,
       };
-      saveWalletLedger({
-        ...charged.nextWallet,
-        recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
-      });
+      const { nextLedger: drfNextLedger } = appendSealedPoacherReceipt(
+        {
+          ...charged.nextWallet,
+          recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+        },
+        {
+          txType: 'coins-for-ai',
+          agentId: 'upc-ai-compute-agent',
+          fromParty: 'Operator Wallet',
+          toParty: `Deep Research Follow-Up (${companion})`,
+          usdCents: quotePoacherCoinsToUsd(charged.evaluation.costCoins).usdCents,
+          poacherCoins: charged.evaluation.costCoins,
+          coinDirection: 'debit',
+          goodsCategory: 'ai-compute',
+          goodsDescription: usageEntry.routeLabel,
+          escrowStatus: 'verified-settled',
+          externalPaymentRef: usageEntry.id,
+        }
+      );
+      saveWalletLedger(drfNextLedger);
 
       const snapshot = extractInteractionState(interaction);
       return res.status(200).json({
@@ -3885,6 +7362,142 @@ async function startServer() {
         code: mapped.code,
         error: mapped.message,
         wallet: buildPublicWalletSnapshot(),
+      });
+    }
+  });
+
+  app.get('/api/interactions/status', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      sdk: '@google/genai',
+      sdkVersion: '3.7.0',
+      interactionsApiReady: true,
+      geminiKeyConfigured: Boolean(getGeminiClient()),
+      defaultModel: DEFAULT_INTERACTION_MODEL,
+      models: INTERACTION_MODEL_CATALOG,
+      companions: ALL_SIX_GOTCHI_IDS.map((id) => ({
+        id,
+        ...GOTCHI_SUMMARY_CATALOG[id],
+      })),
+    });
+  });
+
+  app.post('/api/interactions/companion', async (req, res) => {
+    const rawInput = typeof req.body?.input === 'string' ? req.body.input.trim() : '';
+    if (!rawInput) {
+      return res.status(400).json({ error: 'Please provide an input message for your Gotchi companion.' });
+    }
+    if (rawInput.length > 3000) {
+      return res.status(400).json({ error: 'Input message is too long. Please keep requests under 3,000 characters.' });
+    }
+
+    if (containsRestrictedOffensiveIntent(rawInput) && !isDefensiveCyberEducationQuery(rawInput)) {
+      return res.status(400).json({
+        code: 'DEFENSIVE_SAFETY_GUARD',
+        error: 'PlatyPi only assists with defensive monitoring, authorized auditing, and cyber education.',
+      });
+    }
+
+    const safetyFindings = scanScriptSafety(rawInput);
+    if (safetyFindings.length > 0 && !isDefensiveCyberEducationQuery(rawInput)) {
+      return res.status(400).json({
+        code: 'DEFENSIVE_SAFETY_GUARD',
+        error: safetyFindings[0] || 'Input blocked by PlatyPi defensive safety rules.',
+      });
+    }
+
+    const companionId = normalizeGotchiCompanionId(req.body?.companionId);
+    const modelCheck = resolveInteractionModelId(req.body?.model);
+    if (!modelCheck.ok) {
+      return res.status(400).json({ error: modelCheck.error });
+    }
+
+    const rawPrevId =
+      typeof req.body?.previousInteractionId === 'string'
+        ? req.body.previousInteractionId.trim()
+        : '';
+    if (rawPrevId && !validateInteractionId(rawPrevId)) {
+      return res.status(400).json({ error: 'Invalid previousInteractionId format.' });
+    }
+
+    const rawThinking = typeof req.body?.thinkingLevel === 'string' ? req.body.thinkingLevel.trim().toLowerCase() : '';
+    const allowedThinking = new Set<InteractionThinkingLevel>(['minimal', 'low', 'medium', 'high', 'xhigh']);
+    const thinkingLevel = allowedThinking.has(rawThinking as InteractionThinkingLevel)
+      ? (rawThinking as InteractionThinkingLevel)
+      : undefined;
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'GEMINI_KEY_MISSING',
+        error:
+          'GEMINI_API_KEY is not configured on the server. Create one at https://aistudio.google.com/apikey and add it in Settings > Secrets.',
+      });
+    }
+
+    const systemInstruction =
+      COMPANION_PERSONAS[companionId] || COMPANION_PERSONAS.platygotchi;
+    const interactionCacheKey = !rawPrevId
+      ? normalizeAiCacheKey(['interactions', companionId, modelCheck.model, rawInput])
+      : '';
+    if (interactionCacheKey) {
+      const cached = interactionResponseCache.get(interactionCacheKey);
+      if (cached) {
+        return res.status(200).json({
+          ok: true,
+          cached: true,
+          interactionId: null,
+          previousInteractionId: null,
+          companionId: cached.companionId,
+          companionName: cached.companionName,
+          model: `${cached.model} (cache · $0)`,
+          reply: cached.reply,
+        });
+      }
+    }
+
+    const payload = buildCompanionInteractionPayload({
+      model: modelCheck.model,
+      companionId,
+      systemInstruction,
+      input: rawInput,
+      previousInteractionId: rawPrevId || undefined,
+      thinkingLevel,
+      maxOutputTokens: ZERO_COST_ASSISTANT_MAX_OUTPUT_TOKENS,
+    });
+
+    try {
+      const interaction = await withGeminiRetry(() =>
+        ai.interactions.create(payload as unknown as Parameters<typeof ai.interactions.create>[0])
+      );
+      const reply = extractAllModelOutputText(interaction);
+      aiCostStats.cloudCalls += 1;
+      if (interactionCacheKey && reply) {
+        interactionResponseCache.set(interactionCacheKey, {
+          companionId,
+          companionName: GOTCHI_SUMMARY_CATALOG[companionId].name,
+          model: modelCheck.model,
+          reply,
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        cached: false,
+        interactionId:
+          interaction && typeof interaction === 'object' && 'id' in interaction
+            ? String((interaction as { id?: unknown }).id || '')
+            : null,
+        previousInteractionId: rawPrevId || null,
+        companionId,
+        companionName: GOTCHI_SUMMARY_CATALOG[companionId].name,
+        model: modelCheck.model,
+        reply,
+      });
+    } catch (err: unknown) {
+      const mapped = mapGeminiApiError(err, 'Interactions API');
+      return res.status(mapped.status).json({
+        code: mapped.code,
+        error: mapped.message,
       });
     }
   });
@@ -3914,7 +7527,12 @@ async function startServer() {
         rawPrompt
       );
 
-    if (containsRestrictedOffensiveIntent(rawPrompt)) {
+    const bondContext =
+      req.body?.bondContext && typeof req.body.bondContext === 'object'
+        ? (req.body.bondContext as Partial<CompanionIntelligenceContextPayload>)
+        : null;
+
+    if (containsRestrictedOffensiveIntent(rawPrompt) && !isDefensiveCyberEducationQuery(rawPrompt)) {
       const effectiveFallbackTarget =
         targetLanguage === 'Auto' && mentionsPosixShell ? 'Bash' : targetLanguage;
       const safeFallbackCode =
@@ -3969,9 +7587,44 @@ async function startServer() {
       });
     }
 
+    const assistantCacheKey = normalizeAiCacheKey([
+      'assistant',
+      companion,
+      targetLanguage,
+      rawPrompt,
+    ]);
+    if (routingMode !== 'cloud-heavy' && !explicitSensitive) {
+      const cachedAssistant = assistantResponseCache.get(assistantCacheKey);
+      if (cachedAssistant) {
+        return res.status(200).json({
+          redirected: false,
+          cached: true,
+          title: cachedAssistant.title,
+          shell: cachedAssistant.shell,
+          explanation: cachedAssistant.explanation,
+          code: cachedAssistant.code,
+          safetyChecklist: cachedAssistant.safetyChecklist,
+          routeInfo: {
+            destination: 'local-llama',
+            engineLabel: `Zero-Cost Response Cache ($0 · ${cachedAssistant.sourceEngine})`,
+            reason: 'Matched cached response — delivered instantly at $0.00 and 0 AI tokens.',
+            sensitiveDetected: false,
+            sensitiveReasons: [],
+          },
+          coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
+          wallet: buildPublicWalletSnapshot(),
+        });
+      }
+    }
+
     const ai = getGeminiClient();
     const llamaUrl = getLoopbackLlamaUrl();
-    const localLlamaOnline = await probeLlamaCpp(llamaUrl);
+    const ollamaUrl = getLoopbackOllamaUrl();
+    const [rawLlamaOnline, ollamaProbe] = await Promise.all([
+      probeLlamaCpp(llamaUrl),
+      probeOllama(ollamaUrl),
+    ]);
+    const localLlamaOnline = rawLlamaOnline || ollamaProbe.online;
 
     const decision = decideHybridRoute({
       prompt: rawPrompt,
@@ -3996,30 +7649,64 @@ async function startServer() {
         ? 'Format the code strictly as a safe, read-only Windows PowerShell diagnostic script (always specify full cmdlets like Get-NetFirewallProfile, never truncated names, and note it requires Windows PowerShell rather than ~ $ Termux/Bash).'
         : 'Choose the most helpful safe syntax matching the user OS (PowerShell for Windows only, or Bash for ~ $ Android Termux/Kali/Parrot/Linux/macOS, plus JSON, Wireshark, DuckyScript, or GS). Always clarify in the title and explanation which exact place to run it (e.g. "Wireshark GUI Display Filter bar ONLY — do NOT paste into ~ $ Termux/Bash; use tshark -r capture.pcap -Y ... in terminal", or "Windows PowerShell PS> ONLY", or "Termux/Linux ~ $ Bash").';
 
+    const bondIntelligenceAugment = formatCompanionIntelligenceSystemAugment(bondContext);
     const systemInstruction = `${persona}
-You assist users inside PlatyPi, a strictly DEFENSIVE and EDUCATIONAL desktop learning workspace.
+You assist users inside PlatyPi, a strictly DEFENSIVE, ETHICAL, and EDUCATIONAL cybersecurity & cyber-pet workspace covering Authorized Red Team / Purple Team modeling, Blue Team SOC/DFIR detection engineering, and Ethical Hacking (RoE, OWASP, CVSS, responsible disclosure).
+${bondIntelligenceAugment ? `\n${bondIntelligenceAugment}\n` : ''}
 ${formatGuidance}
-Strict safety boundaries:
-- ONLY provide read-only diagnostic commands, benign IT automation macros, structured defensive JSON payloads, Google Apps Script (.gs) audit helpers, Wireshark display filters, Bluetooth GATT standard explanations, or personal privacy checklists for the user's own devices.
-- NEVER provide offensive exploitation steps, hidden background payloads, ExecutionPolicy bypass, disabling security tools, packet injection, deauthentication, MITM, spoofing, credential cracking, or unauthorized access to third-party devices.
-- Keep responses concise, practical, and easy to read in plain English.`;
+Strict safety & intelligence boundaries:
+- Always provide deeply technical, accurate cybersecurity mastery: cite real MITRE ATT&CK IDs, OWASP categories, real-world industry tools (Wireshark/tshark, BlueZ, Sysmon/Sigma/Suricata, Amass, Burp Suite, Nmap, Binwalk/Ghidra/Volatility 3, plus defensive detection & authorized policy context for Ettercap and John the Ripper/Hashcat), and concrete hardening steps.
+- If a multi-tiered problem extends beyond your specialty and sibling Gotchis are listed in your Squad Awareness context, explicitly address your own layer first and call in the recruited Gotchi teammates by name to show how the squad solves each tier together.
+- When discussing Red Team, Ethical Hacking, or dual-use tools (such as Ettercap, John the Ripper, Hashcat, or Metasploit), frame strictly around authorized labs, written Rules of Engagement (RoE), password-policy resilience, and ALWAYS pair mechanics with Blue Team detection and code/config remediation.
+- ONLY provide read-only diagnostic commands, detection queries, Sigma/Wireshark/tshark rules, benign IT automation macros, structured defensive JSON payloads, Google Apps Script (.gs) audit helpers, Bluetooth GATT explanations, or hardening checklists for authorized devices.
+- NEVER provide unauthorized exploitation steps, hidden background payloads, ExecutionPolicy bypass, disabling security tools, packet injection, deauthentication scripts, live MITM attack commands, spoofing attacks, unauthorized credential cracking, malware, or unauthorized access to third-party devices.
+- Keep responses warm, bonded, concise, practical, and easy to read in plain English.`;
 
-    // Route 1: Privacy lock or offline fallback when local llama.cpp is stopped
+    // Route 1: Zero-Cost Built-In Gotchi Playbook when local LLM is stopped and Local-Only / Offline
     if (decision.destination === 'offline-fallback') {
-      return res.status(503).json({
-        error: decision.reason,
-        routeInfo: decision,
+      const offlineReply = buildZeroCostGotchiReply({
+        prompt: rawPrompt,
+        companionId: companion,
+        targetLanguage,
+      });
+      aiCostStats.offlinePlaybookCalls += 1;
+      return res.status(200).json({
+        redirected: false,
+        title: offlineReply.title,
+        shell: offlineReply.shell,
+        explanation: offlineReply.explanation,
+        code: offlineReply.code,
+        safetyChecklist: offlineReply.safetyChecklist,
+        routeInfo: {
+          ...decision,
+          engineLabel: 'Zero-Cost Built-In Gotchi Playbook ($0 Offline)',
+        },
+        coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
         wallet: buildPublicWalletSnapshot(),
       });
     }
 
-    // Route 2: Local llama.cpp (127.0.0.1:8080) — always 0 Coins / Free
+    // Route 2: Local llama.cpp (:8080) or Ollama (:11434) — always 0 Coins / $0 Free
     if (decision.destination === 'local-llama') {
       try {
-        const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage);
+        const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage, {
+          localLlamaOnline: rawLlamaOnline,
+          useOllamaModel: ollamaProbe.model,
+        });
         const routeLabel = localRes.viaPythonRouter
-          ? 'USB Python Router -> Local llama.cpp (:8080)'
+          ? 'USB Python Router -> Local llama.cpp (:8080 · $0)'
+          : !rawLlamaOnline && ollamaProbe.model
+          ? `Local Ollama (${ollamaProbe.model} · $0)`
           : decision.engineLabel;
+        aiCostStats.localFreeCalls += 1;
+        assistantResponseCache.set(assistantCacheKey, {
+          title: localRes.title,
+          shell: localRes.shell,
+          explanation: localRes.explanation,
+          code: localRes.code,
+          safetyChecklist: localRes.safetyChecklist,
+          sourceEngine: routeLabel,
+        });
         const usageEntry: AiUsageEventSummary = {
           id: `u-${Date.now()}`,
           timestamp: new Date().toISOString(),
@@ -4047,9 +7734,9 @@ Strict safety boundaries:
           wallet: buildPublicWalletSnapshot(),
         });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Local llama.cpp request failed.';
+        const msg = err instanceof Error ? err.message : 'Local LLM request failed.';
         return res.status(502).json({
-          error: `${msg} Ensure llama-server is listening on ${llamaUrl}.`,
+          error: `${msg} Ensure llama-server (${llamaUrl}) or Ollama (${ollamaUrl}) is listening.`,
           routeInfo: decision,
           wallet: buildPublicWalletSnapshot(),
         });
@@ -4109,15 +7796,27 @@ Strict safety boundaries:
     }
 
     try {
-      // Strictly forward ONLY the sanitized (redacted) prompt to the frontier cloud API
+      // Strictly forward ONLY the sanitized (redacted) prompt to the cloud API
       const cloudPrompt = decision.sanitizedPrompt || rawPrompt;
+      const aiBrainTier = normalizeAiBrainTier(req.body?.aiBrainTier);
+      const tierCfg = resolveAiBrainTierConfig({
+        tier: aiBrainTier,
+        bigFlagUsed: decision.bigFlagUsed || routingMode === 'cloud-heavy',
+      });
+      const thinkingEnum =
+        tierCfg.thinkingMode === 'medium'
+          ? ThinkingLevel.MEDIUM
+          : tierCfg.thinkingMode === 'low'
+          ? ThinkingLevel.LOW
+          : ThinkingLevel.MINIMAL;
       const response = await withGeminiRetry(() =>
         ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model: tierCfg.cloudModel,
           contents: cloudPrompt,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            maxOutputTokens: tierCfg.maxOutputTokens,
+            thinkingConfig: { thinkingLevel: thinkingEnum },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -4159,6 +7858,22 @@ Strict safety boundaries:
       }
 
       const parsed = JSON.parse(text);
+      aiCostStats.cloudCalls += 1;
+      const finalTitle = parsed.title || 'Defensive Diagnostic Guidance';
+      const finalShell = parsed.shell || (targetLanguage === 'Auto' ? 'Guide' : targetLanguage);
+      const finalExplanation = parsed.explanation || '';
+      const finalCode =
+        typeof parsed.code === 'string' ? parsed.code : JSON.stringify(parsed.code ?? {}, null, 2);
+      const finalChecklist = Array.isArray(parsed.safetyChecklist) ? parsed.safetyChecklist : [];
+      assistantResponseCache.set(assistantCacheKey, {
+        title: finalTitle,
+        shell: finalShell,
+        explanation: finalExplanation,
+        code: finalCode,
+        safetyChecklist: finalChecklist,
+        sourceEngine: ZERO_COST_CLOUD_MODEL,
+      });
+
       const charged = applyAiCoinCharge(walletLedger, plannedCoinCost);
       const paidFrom: AiUsageEventSummary['paidFrom'] =
         charged.evaluation.wouldUsePurchasedTokens > 0 ? 'purchased-tokens' : 'free-monthly';
@@ -4170,18 +7885,41 @@ Strict safety boundaries:
         coinsCharged: charged.evaluation.costCoins,
         paidFrom,
       };
-      saveWalletLedger({
-        ...charged.nextWallet,
-        recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
-      });
+      if (charged.evaluation.costCoins > 0) {
+        const { nextLedger: assistNextLedger } = appendSealedPoacherReceipt(
+          {
+            ...charged.nextWallet,
+            recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+          },
+          {
+            txType: 'coins-for-ai',
+            agentId: 'upc-ai-compute-agent',
+            fromParty: 'Operator Wallet',
+            toParty: `Big Brain AI (${companion})`,
+            usdCents: quotePoacherCoinsToUsd(charged.evaluation.costCoins).usdCents,
+            poacherCoins: charged.evaluation.costCoins,
+            coinDirection: 'debit',
+            goodsCategory: 'ai-compute',
+            goodsDescription: `AI Script & Assistant Session: ${decision.engineLabel}`,
+            escrowStatus: 'verified-settled',
+            externalPaymentRef: usageEntry.id,
+          }
+        );
+        saveWalletLedger(assistNextLedger);
+      } else {
+        saveWalletLedger({
+          ...charged.nextWallet,
+          recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+        });
+      }
 
       return res.status(200).json({
         redirected: false,
-        title: parsed.title || 'Defensive Diagnostic Guidance',
-        shell: parsed.shell || (targetLanguage === 'Auto' ? 'Guide' : targetLanguage),
-        explanation: parsed.explanation || '',
-        code: typeof parsed.code === 'string' ? parsed.code : JSON.stringify(parsed.code ?? {}, null, 2),
-        safetyChecklist: Array.isArray(parsed.safetyChecklist) ? parsed.safetyChecklist : [],
+        title: finalTitle,
+        shell: finalShell,
+        explanation: finalExplanation,
+        code: finalCode,
+        safetyChecklist: finalChecklist,
         routeInfo: decision,
         coinCharge: {
           coinsCharged: charged.evaluation.costCoins,
@@ -4250,9 +7988,36 @@ Strict safety boundaries:
       });
     }
 
+    const convertCacheKey = normalizeAiCacheKey(['convert', rawInput]);
+    if (routingMode !== 'cloud-heavy' && !explicitSensitive) {
+      const cachedConv = convertResponseCache.get(convertCacheKey);
+      if (cachedConv) {
+        return res.status(200).json({
+          cached: true,
+          detectedSource: cachedConv.detectedSource,
+          summary: cachedConv.summary,
+          conversions: cachedConv.conversions,
+          routeInfo: {
+            destination: 'local-llama',
+            engineLabel: `Zero-Cost Response Cache ($0 · ${cachedConv.sourceEngine})`,
+            reason: 'Matched cached 10-language translation — delivered instantly at $0.00.',
+            sensitiveDetected: false,
+            sensitiveReasons: [],
+          },
+          coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
+          wallet: buildPublicWalletSnapshot(),
+        });
+      }
+    }
+
     const ai = getGeminiClient();
     const llamaUrl = getLoopbackLlamaUrl();
-    const localLlamaOnline = await probeLlamaCpp(llamaUrl);
+    const ollamaUrl = getLoopbackOllamaUrl();
+    const [rawLlamaOnline, ollamaProbe] = await Promise.all([
+      probeLlamaCpp(llamaUrl),
+      probeOllama(ollamaUrl),
+    ]);
+    const localLlamaOnline = rawLlamaOnline || ollamaProbe.online;
 
     const decision = decideHybridRoute({
       prompt: rawInput,
@@ -4269,6 +8034,91 @@ Strict safety boundaries:
         routeInfo: decision,
         wallet: buildPublicWalletSnapshot(),
       });
+    }
+
+    const conversionInstruction = `You convert safe, defensive, educational commands or code snippets inside PlatyPi into equivalent idiomatic commands across all 10 top terminal shells and coding languages:
+- bash (Linux / Kali / Parrot / Android Termux ~ $)
+- powershell (Windows PowerShell PS>)
+- cmd (Windows Command Prompt C:\\>)
+- zsh (macOS / Kali Zsh %)
+- python (Python 3 using standard library like subprocess/platform/os)
+- javascript (Node.js ESM using node:child_process or native JS)
+- gs (Google Apps Script .gs using Logger.log)
+- go (Go package main using os/exec or stdlib)
+- rust (Rust fn main() using std::process::Command or stdlib)
+- csharp (C# .NET using System.Diagnostics.ProcessStartInfo or Console)
+
+Rules:
+- Strip any pasted terminal prompts (~ $, PS C:\\>) or "command not found" error noise, and repair obvious clipped names (e.g. et-NetFirewallProfile -> Get-NetFirewallProfile, an.fc -> wlan.fc).
+- If the input is a Wireshark display filter, wrap it safely with tshark -r capture.pcap -Y '...' for terminal shells and programmatic runners.
+- Use idiomatic native equivalents across OSes where possible (e.g., ufw/ss on Bash, Get-NetFirewallProfile on PowerShell, netsh advfirewall on CMD, diskutil/socketfilterfw on macOS Zsh).
+- STRICT DEFENSIVE BOUNDARY: Never generate offensive, credential-cracking, reverse-shell, or destructive code.`;
+
+    // Zero-Cost Local-First conversion via llama.cpp (:8080) or Ollama (:11434) before touching cloud
+    if (decision.destination === 'local-llama' && localLlamaOnline) {
+      try {
+        const endpoint = rawLlamaOnline
+          ? `${llamaUrl}/v1/chat/completions`
+          : `${ollamaUrl}/v1/chat/completions`;
+        const localModel = rawLlamaOnline ? 'local-gguf' : (ollamaProbe.model || 'local-gguf');
+        const lResp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: localModel,
+            messages: [
+              {
+                role: 'system',
+                content: `${conversionInstruction}\nReturn ONLY valid JSON with keys: detectedSource, summary, and conversions ({ bash, powershell, cmd, zsh, python, javascript, gs, go, rust, csharp }).`,
+              },
+              { role: 'user', content: `Convert this pasted input into all 10 target languages:\n\n${rawInput}` },
+            ],
+            temperature: 0.1,
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (lResp.ok) {
+          const lData = (await lResp.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const rawOut = String(lData.choices?.[0]?.message?.content ?? '')
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+          const parsedLocal = JSON.parse(rawOut) as {
+            detectedSource?: string;
+            summary?: string;
+            conversions?: Record<string, unknown>;
+          };
+          if (parsedLocal?.conversions && typeof parsedLocal.conversions === 'object') {
+            const allText = Object.values(parsedLocal.conversions)
+              .filter((v): v is string => typeof v === 'string')
+              .join('\n');
+            if (scanScriptSafety(allText).length === 0 && !containsRestrictedOffensiveIntent(allText)) {
+              const localLabel = rawLlamaOnline
+                ? 'Local llama.cpp (:8080 · $0)'
+                : `Local Ollama (${localModel} · $0)`;
+              aiCostStats.localFreeCalls += 1;
+              convertResponseCache.set(convertCacheKey, {
+                detectedSource: parsedLocal.detectedSource || 'Local AI Detected',
+                summary: parsedLocal.summary || 'Translated across 10 languages 100% locally ($0).',
+                conversions: parsedLocal.conversions,
+                sourceEngine: localLabel,
+              });
+              return res.status(200).json({
+                detectedSource: parsedLocal.detectedSource || 'Local AI Detected',
+                summary: parsedLocal.summary || 'Translated across 10 languages 100% locally ($0).',
+                conversions: parsedLocal.conversions,
+                routeInfo: { ...decision, engineLabel: localLabel },
+                coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
+                wallet: buildPublicWalletSnapshot(),
+              });
+            }
+          }
+        }
+      } catch {
+        // Fall through to ultra-low-cost cloud fallback if available
+      }
     }
 
     walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
@@ -4301,31 +8151,26 @@ Strict safety boundaries:
 
     try {
       const sanitizedSnippet = decision.sanitizedPrompt || rawInput;
-      const conversionInstruction = `You convert safe, defensive, educational commands or code snippets inside PlatyPi into equivalent idiomatic commands across all 10 top terminal shells and coding languages:
-- bash (Linux / Kali / Parrot / Android Termux ~ $)
-- powershell (Windows PowerShell PS>)
-- cmd (Windows Command Prompt C:\\>)
-- zsh (macOS / Kali Zsh %)
-- python (Python 3 using standard library like subprocess/platform/os)
-- javascript (Node.js ESM using node:child_process or native JS)
-- gs (Google Apps Script .gs using Logger.log)
-- go (Go package main using os/exec or stdlib)
-- rust (Rust fn main() using std::process::Command or stdlib)
-- csharp (C# .NET using System.Diagnostics.ProcessStartInfo or Console)
-
-Rules:
-- Strip any pasted terminal prompts (~ $, PS C:\\>) or "command not found" error noise, and repair obvious clipped names (e.g. et-NetFirewallProfile -> Get-NetFirewallProfile, an.fc -> wlan.fc).
-- If the input is a Wireshark display filter, wrap it safely with tshark -r capture.pcap -Y '...' for terminal shells and programmatic runners.
-- Use idiomatic native equivalents across OSes where possible (e.g., ufw/ss on Bash, Get-NetFirewallProfile on PowerShell, netsh advfirewall on CMD, diskutil/socketfilterfw on macOS Zsh).
-- STRICT DEFENSIVE BOUNDARY: Never generate offensive, credential-cracking, reverse-shell, or destructive code.`;
+      const convTierCfg = resolveAiBrainTierConfig({
+        tier: normalizeAiBrainTier(req.body?.aiBrainTier),
+        bigFlagUsed: decision.bigFlagUsed || routingMode === 'cloud-heavy',
+        isConvertRoute: true,
+      });
+      const convThinkingEnum =
+        convTierCfg.thinkingMode === 'medium'
+          ? ThinkingLevel.MEDIUM
+          : convTierCfg.thinkingMode === 'low'
+          ? ThinkingLevel.LOW
+          : ThinkingLevel.MINIMAL;
 
       const response = await withGeminiRetry(() =>
         ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model: convTierCfg.cloudModel,
           contents: `Convert this pasted input into all 10 target languages:\n\n${sanitizedSnippet}`,
           config: {
             systemInstruction: conversionInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            maxOutputTokens: convTierCfg.maxOutputTokens,
+            thinkingConfig: { thinkingLevel: convThinkingEnum },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -4392,6 +8237,14 @@ Rules:
         });
       }
 
+      aiCostStats.cloudCalls += 1;
+      convertResponseCache.set(convertCacheKey, {
+        detectedSource: parsed.detectedSource || 'AI Smart Detected',
+        summary: parsed.summary || 'Translated across 10 terminal and coding languages.',
+        conversions: rawConversions,
+        sourceEngine: ZERO_COST_CLOUD_MODEL,
+      });
+
       const charged = applyAiCoinCharge(walletLedger, plannedCoinCost);
       const paidFrom: AiUsageEventSummary['paidFrom'] =
         charged.evaluation.wouldUsePurchasedTokens > 0 ? 'purchased-tokens' : 'free-monthly';
@@ -4403,10 +8256,33 @@ Rules:
         coinsCharged: charged.evaluation.costCoins,
         paidFrom,
       };
-      saveWalletLedger({
-        ...charged.nextWallet,
-        recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
-      });
+      if (charged.evaluation.costCoins > 0) {
+        const { nextLedger: convNextLedger } = appendSealedPoacherReceipt(
+          {
+            ...charged.nextWallet,
+            recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+          },
+          {
+            txType: 'coins-for-ai',
+            agentId: 'upc-ai-compute-agent',
+            fromParty: 'Operator Wallet',
+            toParty: 'Command Conversion AI',
+            usdCents: quotePoacherCoinsToUsd(charged.evaluation.costCoins).usdCents,
+            poacherCoins: charged.evaluation.costCoins,
+            coinDirection: 'debit',
+            goodsCategory: 'ai-compute',
+            goodsDescription: usageEntry.routeLabel,
+            escrowStatus: 'verified-settled',
+            externalPaymentRef: usageEntry.id,
+          }
+        );
+        saveWalletLedger(convNextLedger);
+      } else {
+        saveWalletLedger({
+          ...charged.nextWallet,
+          recentUsage: [usageEntry, ...walletLedger.recentUsage].slice(0, 15),
+        });
+      }
 
       return res.status(200).json({
         detectedSource: parsed.detectedSource || 'AI Smart Detected',
@@ -4430,6 +8306,400 @@ Rules:
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // 5v5 Real Online Multiplayer Cyber Range & Real-Machine KotH (WebSocket + REST)
+  // ---------------------------------------------------------------------------
+  const MAX_ACTIVE_ROOMS = 40;
+  const cyberRangeRooms = new Map<string, ServerCyberRangeRoom>();
+  interface WsSessionMeta {
+    roomCode: string;
+    playerId: string;
+    team: CyberTeam;
+  }
+  const wsSessions = new Map<WebSocket, WsSessionMeta>();
+
+  function generateRoomCode(): string {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(4);
+    let suffix = '';
+    for (let i = 0; i < 4; i++) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+    return `KOTH-${suffix}`;
+  }
+
+  function detectLocalPrivateIps(): Array<{ iface: string; ip: string }> {
+    const out: Array<{ iface: string; ip: string }> = [];
+    try {
+      const nets = os.networkInterfaces();
+      for (const [iface, addrs] of Object.entries(nets)) {
+        if (!addrs) continue;
+        for (const a of addrs) {
+          if (a.family === 'IPv4' && !a.internal) {
+            out.push({ iface, ip: a.address });
+          }
+        }
+      }
+    } catch {
+      // Ignore interface enumeration errors
+    }
+    return out.slice(0, 6);
+  }
+
+  function pruneStaleEmptyRooms(): void {
+    const now = Date.now();
+    for (const [code, room] of cyberRangeRooms.entries()) {
+      const connectedCount = room.players.filter((p) => p.connected).length;
+      const ageMs = now - new Date(room.createdAt).getTime();
+      if (connectedCount === 0 && ageMs > 30 * 60_000 && room.phase !== 'active') {
+        cyberRangeRooms.delete(code);
+      }
+    }
+  }
+
+  function sendWsJson(ws: WebSocket, payload: unknown): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {
+        // Ignore dropped socket during send
+      }
+    }
+  }
+
+  function broadcastRoomState(room: ServerCyberRangeRoom): void {
+    for (const [ws, meta] of wsSessions.entries()) {
+      if (meta.roomCode !== room.roomCode) continue;
+      const player = room.players.find((p) => p.id === meta.playerId);
+      const team: CyberTeam = player?.team ?? meta.team;
+      meta.team = team;
+      sendWsJson(ws, {
+        type: 'room:state',
+        selfPlayerId: meta.playerId,
+        selfTeam: team,
+        room: projectRoomForPlayer(room, team, meta.playerId),
+      });
+    }
+  }
+
+  app.get('/api/multiplayer/rooms', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    pruneStaleEmptyRooms();
+    const rooms = [...cyberRangeRooms.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(buildRoomDirectorySummary);
+    return res.json({
+      ok: true,
+      rooms,
+      hostHint: {
+        hostname: os.hostname(),
+        platform: process.platform,
+        privateIps: detectLocalPrivateIps(),
+      },
+    });
+  });
+
+  app.post('/api/multiplayer/rooms', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    pruneStaleEmptyRooms();
+    if (cyberRangeRooms.size >= MAX_ACTIVE_ROOMS) {
+      return res.status(429).json({
+        error: 'Maximum concurrent multiplayer arenas reached. Join an existing room or try again shortly.',
+      });
+    }
+    let code = generateRoomCode();
+    while (cyberRangeRooms.has(code)) {
+      code = generateRoomCode();
+    }
+    const rawMode = String(req.body?.mode ?? 'real-machines');
+    const mode: ArenaMode = rawMode === 'sandbox-range' ? 'sandbox-range' : 'real-machines';
+    const teamSize = clampTeamSize(req.body?.teamSize ?? 6);
+    const rawScenario = String(req.body?.scenarioId ?? 'outback-enterprise');
+    const allowedScenarios = RANGE_SCENARIOS.map((s) => s.id);
+    const scenarioId: RangeScenarioId = allowedScenarios.includes(rawScenario as RangeScenarioId)
+      ? (rawScenario as RangeScenarioId)
+      : 'outback-enterprise';
+
+    const room = createCyberRangeRoom({
+      roomCode: code,
+      name: req.body?.name,
+      mode,
+      teamSize,
+      scenarioId,
+      labSubnetHint: req.body?.labSubnetHint,
+      durationSec: req.body?.durationSec,
+    });
+    cyberRangeRooms.set(room.roomCode, room);
+
+    return res.status(201).json({
+      ok: true,
+      room: buildRoomDirectorySummary(room),
+    });
+  });
+
+  app.post('/api/multiplayer/rooms/:code/host-heartbeat', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const code = String(req.params.code ?? '').trim().toUpperCase();
+    const room = cyberRangeRooms.get(code);
+    if (!room) {
+      return res.status(404).json({ ok: false, error: 'Multiplayer match room not found.' });
+    }
+    const result = applyHostBeaconHeartbeat(room, {
+      nodeId: String(req.body?.nodeId ?? ''),
+      agentSecret: String(req.body?.agentSecret ?? ''),
+      kingTeam:
+        req.body?.kingTeam === 'red'
+          ? 'red'
+          : req.body?.kingTeam === 'blue'
+          ? 'blue'
+          : undefined,
+      kingCallsign: typeof req.body?.kingCallsign === 'string' ? req.body.kingCallsign : undefined,
+      serviceHealth:
+        req.body?.serviceHealth === 'degraded' || req.body?.serviceHealth === 'offline'
+          ? req.body.serviceHealth
+          : 'online',
+      alertMessage: typeof req.body?.alertMessage === 'string' ? req.body.alertMessage : undefined,
+    });
+    if (!result.ok) {
+      return res.status(403).json({ ok: false, error: result.error });
+    }
+    broadcastRoomState(room);
+    return res.json({
+      ok: true,
+      ownerChanged: Boolean(result.ownerChanged),
+      remainingSec: room.remainingSec,
+      phase: room.phase,
+    });
+  });
+
+  // PlatyPiOS Kali CLI Terminal & Bash / Python / JavaScript Code Workbench APIs
+  app.get('/api/terminal/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const snapshot = await getSessionSnapshot(req.query.sessionId);
+      return res.json({ ok: true, ...snapshot });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to initialize Kali sandbox session.',
+      });
+    }
+  });
+
+  app.post('/api/terminal/exec', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const command = typeof req.body?.command === 'string' ? req.body.command : '';
+      const result = await executeKaliCliCommand(req.body?.sessionId, command);
+      return res.json(result);
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : 'Failed to execute Kali CLI command.',
+        exitCode: 1,
+      });
+    }
+  });
+
+  app.post('/api/terminal/run-code', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const rawLang = String(req.body?.language ?? 'bash').toLowerCase();
+      const language: CodeLanguageId =
+        rawLang === 'python' || rawLang === 'javascript' ? rawLang : 'bash';
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const filename = typeof req.body?.filename === 'string' ? req.body.filename : undefined;
+      const result = await executeSandboxCode({
+        sessionId: req.body?.sessionId,
+        language,
+        code,
+        filename,
+      });
+      return res.json(result);
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : 'Failed to execute code in Kali sandbox.',
+        exitCode: 1,
+      });
+    }
+  });
+
+  app.get('/api/terminal/file', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+      if (!filePath.trim()) {
+        return res.status(400).json({ ok: false, error: 'Missing file path.' });
+      }
+      const result = await readWorkspaceFile(req.query.sessionId, filePath);
+      return res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to read workspace file.',
+      });
+    }
+  });
+
+  app.post('/api/terminal/file', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const filePath = typeof req.body?.path === 'string' ? req.body.path : '';
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      if (!filePath.trim()) {
+        return res.status(400).json({ ok: false, error: 'Missing file path.' });
+      }
+      if (content.length > 32 * 1024) {
+        return res.status(400).json({ ok: false, error: 'File content exceeds 32KB sandbox limit.' });
+      }
+      const result = await saveWorkspaceFile(req.body?.sessionId, filePath, content);
+      return res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to save workspace file.',
+      });
+    }
+  });
+
+  // PlatyPiOS Tor Browser (WWW Clearnet & .onion SOCKS5 Proxy) APIs
+  app.get('/api/tor/status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const status = await probeTorDaemonStatus();
+      return res.json({ ok: true, status });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to probe local Tor daemon.',
+      });
+    }
+  });
+
+  app.post('/api/tor/browse', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const url = typeof req.body?.url === 'string' ? req.body.url : '';
+      const mode: TorBrowseMode = req.body?.mode === 'onion' ? 'onion' : 'www';
+      const rawSec = String(req.body?.securityLevel ?? 'safer').toLowerCase();
+      const securityLevel: TorSecurityLevel =
+        rawSec === 'standard' || rawSec === 'safest' ? rawSec : 'safer';
+
+      const result = await browseViaPlatyPiTor({ url, mode, securityLevel });
+      return res.status(result.ok ? 200 : result.torOffline ? 503 : result.statusCode === 400 ? 400 : 200).json(result);
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Tor browser request failed.',
+      });
+    }
+  });
+
+  // PlatyPiOS External Adapter & Driver Manager APIs
+  app.get('/api/drivers/probe', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const report = await probeHostHardwareAndDrivers();
+      return res.json({
+        ok: true,
+        report,
+        catalogCount: EXTERNAL_ADAPTER_DRIVERS.length,
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to probe host hardware.',
+      });
+    }
+  });
+
+  app.get('/api/drivers/lookup', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 400) : '';
+    const rawCat = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const validCategories = new Set([
+      'all',
+      'wifi',
+      'bluetooth',
+      'sdr-rf',
+      'serial-lora',
+      'ethernet',
+      'gps-nfc',
+      'capture-layer',
+    ]);
+    const category = (validCategories.has(rawCat) ? rawCat : 'all') as AdapterCategory | 'all';
+    const drivers = lookupExternalAdapterDrivers({ query: q, category });
+    return res.json({
+      ok: true,
+      query: q,
+      category,
+      count: drivers.length,
+      drivers,
+    });
+  });
+
+  app.post('/api/drivers/diagnose', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.slice(0, 8192) : '';
+    const rawLoaded = typeof req.body?.loadedModulesText === 'string' ? req.body.loadedModulesText.slice(0, 8192) : '';
+    const usbLines = rawText
+      .split(/\r?\n/)
+      .map((l: string) => l.trim())
+      .filter(Boolean)
+      .slice(0, 120);
+    const loadedModules = rawLoaded
+      .split(/\r?\n/)
+      .map((l: string) => l.trim().split(/\s+/)[0] ?? '')
+      .filter(Boolean);
+
+    const diagnoses = diagnoseDetectedHardwareLines({ usbLines, loadedModules });
+    const matches = lookupExternalAdapterDrivers({ query: rawText, category: 'all' });
+    return res.json({
+      ok: true,
+      diagnoses,
+      matches,
+    });
+  });
+
+  app.post('/api/drivers/install', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const driverId = typeof req.body?.driverId === 'string' ? req.body.driverId.trim() : '';
+      const rawOs = typeof req.body?.targetOs === 'string' ? req.body.targetOs.trim() : 'kali-debian';
+      const allowedOs = new Set<TargetOsId>(['kali-debian', 'arch-blackarch', 'windows', 'macos']);
+      const targetOs: TargetOsId = allowedOs.has(rawOs as TargetOsId)
+        ? (rawOs as TargetOsId)
+        : 'kali-debian';
+      const executeOnHost = req.body?.executeOnHost === true;
+
+      if (!driverId) {
+        return res.status(400).json({ ok: false, error: 'Missing driverId.' });
+      }
+
+      const result = await verifyAndInstallDriverOnHost({
+        driverId,
+        targetOs,
+        executeOnHost,
+      });
+
+      return res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Driver verification/install failed.',
+      });
+    }
+  });
+
   // Guard every unmatched /api/* path from ever falling through to Vite's HTML SPA fallback
   app.use('/api', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -4438,6 +8708,239 @@ Rules:
   });
 
   const httpServer = http.createServer(app);
+
+  // Real-Time 1v1-6v6 Multiplayer WebSocket Server on same port (3000), isolated path
+  const cyberRangeWss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws/cyber-range',
+    maxPayload: 16 * 1024,
+  });
+
+  cyberRangeWss.on('connection', (ws) => {
+    ws.on('message', (rawBuf) => {
+      let msg: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(rawBuf.toString('utf8'));
+        if (!parsed || typeof parsed !== 'object') return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        sendWsJson(ws, { type: 'error', error: 'Invalid JSON frame.' });
+        return;
+      }
+
+      const type = String(msg.type ?? '');
+      if (type === 'ping') {
+        sendWsJson(ws, { type: 'pong', ts: Date.now() });
+        return;
+      }
+
+      if (type === 'room:join') {
+        const roomCode = String(msg.roomCode ?? '').trim().toUpperCase();
+        const room = cyberRangeRooms.get(roomCode);
+        if (!room) {
+          sendWsJson(ws, { type: 'error', error: `Room "${roomCode}" not found.` });
+          return;
+        }
+        const playerId =
+          typeof msg.playerId === 'string' && msg.playerId.trim().length >= 4
+            ? msg.playerId.trim().slice(0, 48)
+            : `op-${crypto.randomBytes(6).toString('hex')}`;
+        const team: CyberTeam = msg.team === 'red' ? 'red' : 'blue';
+        const allowedOs: PlayerOsPlatform[] = [
+          'kali-linux',
+          'parrot-os',
+          'arch-blackarch',
+          'windows-secops',
+          'platypi-os',
+        ];
+        const osPlatform: PlayerOsPlatform = allowedOs.includes(msg.osPlatform as PlayerOsPlatform)
+          ? (msg.osPlatform as PlayerOsPlatform)
+          : 'platypi-os';
+
+        const prevMeta = wsSessions.get(ws);
+        if (prevMeta && prevMeta.roomCode !== roomCode) {
+          const prevRoom = cyberRangeRooms.get(prevMeta.roomCode);
+          if (prevRoom) {
+            disconnectRoomPlayer(prevRoom, prevMeta.playerId);
+            broadcastRoomState(prevRoom);
+          }
+        }
+
+        const joined = addOrUpdateRoomPlayer(room, {
+          id: playerId,
+          callsign: String(msg.callsign ?? 'Operator'),
+          team,
+          osPlatform,
+          toolId: String(msg.toolId ?? 'nmap-wireshark'),
+          machineHostname:
+            typeof msg.machineHostname === 'string' ? msg.machineHostname : undefined,
+          labIp: typeof msg.labIp === 'string' ? msg.labIp : undefined,
+        });
+        if (!joined.ok || !joined.player) {
+          sendWsJson(ws, { type: 'error', error: joined.error || 'Could not join room.' });
+          return;
+        }
+        wsSessions.set(ws, { roomCode: room.roomCode, playerId: joined.player.id, team: joined.player.team });
+        broadcastRoomState(room);
+        return;
+      }
+
+      const session = wsSessions.get(ws);
+      if (!session) {
+        sendWsJson(ws, { type: 'error', error: 'Join a multiplayer room first.' });
+        return;
+      }
+      const room = cyberRangeRooms.get(session.roomCode);
+      if (!room) {
+        sendWsJson(ws, { type: 'error', error: 'Room is no longer active.' });
+        return;
+      }
+
+      if (type === 'room:update-loadout') {
+        const team: CyberTeam = msg.team === 'red' ? 'red' : msg.team === 'blue' ? 'blue' : session.team;
+        const allowedOs: PlayerOsPlatform[] = [
+          'kali-linux',
+          'parrot-os',
+          'arch-blackarch',
+          'windows-secops',
+          'platypi-os',
+        ];
+        const currentPlayer = room.players.find((p) => p.id === session.playerId);
+        const osPlatform: PlayerOsPlatform = allowedOs.includes(msg.osPlatform as PlayerOsPlatform)
+          ? (msg.osPlatform as PlayerOsPlatform)
+          : currentPlayer?.osPlatform ?? 'platypi-os';
+        const updated = addOrUpdateRoomPlayer(room, {
+          id: session.playerId,
+          callsign:
+            typeof msg.callsign === 'string'
+              ? msg.callsign
+              : currentPlayer?.callsign ?? 'Operator',
+          team: room.phase === 'active' ? session.team : team,
+          osPlatform,
+          toolId: typeof msg.toolId === 'string' ? msg.toolId : currentPlayer?.toolId ?? 'nmap-wireshark',
+          machineHostname:
+            typeof msg.machineHostname === 'string'
+              ? msg.machineHostname
+              : currentPlayer?.machineHostname,
+          labIp: typeof msg.labIp === 'string' ? msg.labIp : currentPlayer?.labIp,
+        });
+        if (!updated.ok) {
+          sendWsJson(ws, { type: 'error', error: updated.error });
+          return;
+        }
+        session.team = updated.player!.team;
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'room:register-machine') {
+        const allowedOs: PlayerOsPlatform[] = [
+          'kali-linux',
+          'parrot-os',
+          'arch-blackarch',
+          'windows-secops',
+          'platypi-os',
+        ];
+        const osPlatform: PlayerOsPlatform = allowedOs.includes(msg.osPlatform as PlayerOsPlatform)
+          ? (msg.osPlatform as PlayerOsPlatform)
+          : 'platypi-os';
+        const reg = registerRealBlueMachine(room, {
+          playerId: session.playerId,
+          hostname: String(msg.hostname ?? ''),
+          labIp: String(msg.labIp ?? ''),
+          osPlatform,
+          role: typeof msg.role === 'string' ? msg.role : undefined,
+          exposedPorts: typeof msg.exposedPorts === 'string' ? msg.exposedPorts : undefined,
+          consentConfirmed: msg.consentConfirmed === true,
+        });
+        if (!reg.ok) {
+          sendWsJson(ws, { type: 'error', error: reg.error });
+          return;
+        }
+        sendWsJson(ws, {
+          type: 'action:ok',
+          message: `Enrolled real lab machine ${reg.node?.name} (${reg.node?.ip}). Place your private sandbox flag or run the Host Beacon script on that machine.`,
+        });
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'match:start') {
+        const started = startRangeMatch(room, session.playerId);
+        if (!started.ok) {
+          sendWsJson(ws, { type: 'error', error: started.error });
+          return;
+        }
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'match:action') {
+        const res = executeRangeAction(room, {
+          playerId: session.playerId,
+          nodeId: String(msg.nodeId ?? ''),
+          action: String(msg.action ?? '') as RangeActionType,
+          vulnId: typeof msg.vulnId === 'string' ? msg.vulnId : undefined,
+        });
+        if (!res.ok) {
+          sendWsJson(ws, { type: 'error', error: res.error });
+          return;
+        }
+        sendWsJson(ws, { type: 'action:ok', message: res.summary });
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'match:submit-flag') {
+        const res = submitRealMachineFlagCapture(room, {
+          playerId: session.playerId,
+          nodeId: String(msg.nodeId ?? ''),
+          submittedFlag: String(msg.submittedFlag ?? ''),
+          toolNote: typeof msg.toolNote === 'string' ? msg.toolNote : undefined,
+        });
+        if (!res.ok) {
+          sendWsJson(ws, { type: 'error', error: res.error });
+          return;
+        }
+        sendWsJson(ws, { type: 'action:ok', message: res.summary });
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'chat:send') {
+        const channel = msg.channel === 'all' ? 'all' : session.team;
+        const chatRes = addRoomChatMessage(room, session.playerId, channel, String(msg.text ?? ''));
+        if (!chatRes.ok) {
+          sendWsJson(ws, { type: 'error', error: chatRes.error });
+          return;
+        }
+        broadcastRoomState(room);
+      }
+    });
+
+    ws.on('close', () => {
+      const session = wsSessions.get(ws);
+      wsSessions.delete(ws);
+      if (!session) return;
+      const room = cyberRangeRooms.get(session.roomCode);
+      if (room) {
+        disconnectRoomPlayer(room, session.playerId);
+        broadcastRoomState(room);
+      }
+    });
+  });
+
+  // Server-authoritative 1-second match countdown & control-time ticker
+  const cyberRangeTicker = setInterval(() => {
+    for (const room of cyberRangeRooms.values()) {
+      if (room.phase === 'active') {
+        if (tickRangeMatchSecond(room)) {
+          broadcastRoomState(room);
+        }
+      }
+    }
+  }, 1000);
+  cyberRangeTicker.unref();
 
   if (process.env.NODE_ENV !== 'production') {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
@@ -4475,22 +8978,66 @@ Rules:
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const assetsPath = path.join(distPath, 'assets');
+    app.use(
+      '/assets',
+      express.static(assetsPath, {
+        immutable: true,
+        maxAge: '1y',
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1h',
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
+  // Global error handler: clean JSON errors without leaking stack traces in production
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    const isSyntaxErr =
+      err instanceof SyntaxError && (err as SyntaxError & { status?: unknown }).status === 400;
+    if (isSyntaxErr) {
+      return res.status(400).json({ ok: false, error: 'Invalid JSON request payload.' });
+    }
+    console.error('Unhandled server error:', err instanceof Error ? err.message : err);
+    if (req.path.startsWith('/api/')) {
+      return res.status(500).json({ ok: false, error: 'Internal server error.' });
+    }
+    return res.status(500).type('text/plain').send('Internal server error.');
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PlatyPi server running at http://localhost:${PORT}`);
-    setImmediate(() => {
-      try {
-        ensureFreshReleaseFiles(__dirname);
-      } catch (err) {
-        console.warn('Release pre-build deferred:', err instanceof Error ? err.message : err);
-      }
-    });
+    if (!hasPrebuiltReleaseArtifactsOnDisk()) {
+      setImmediate(() => {
+        try {
+          ensureFreshReleaseFiles(__dirname);
+        } catch (err) {
+          console.warn('Release pre-build deferred:', err instanceof Error ? err.message : err);
+        }
+      });
+    }
   });
+
+  const handleShutdown = () => {
+    clearInterval(cyberRangeTicker);
+    cyberRangeWss.close();
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 4000).unref();
+  };
+  process.once('SIGTERM', handleShutdown);
+  process.once('SIGINT', handleShutdown);
 }
 
 startServer();

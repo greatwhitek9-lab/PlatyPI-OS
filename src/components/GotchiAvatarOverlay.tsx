@@ -41,6 +41,15 @@ export const GotchiAvatarOverlay: React.FC<GotchiAvatarOverlayProps> = ({
 
   const showScanlines = appearance.skinFinish === 'holo-scan';
   const showChromeSheen = appearance.skinFinish === 'chrome';
+  const hasCustomTone = appearance.skinTone !== 'natural';
+  const hasCustomHair = appearance.hairStyle !== 'natural';
+  const hasCustomHeadwear = appearance.headwear !== 'none';
+  const hasOmegaHalo = stage >= 6;
+
+  // Keep the 3D Gotchi portrait 100% clear and unobstructed when default appearance is active
+  if (!hasCustomTone && !showScanlines && !showChromeSheen && !hasCustomHair && !hasCustomHeadwear && !hasOmegaHalo) {
+    return null;
+  }
 
   return (
     <div
@@ -50,17 +59,20 @@ export const GotchiAvatarOverlay: React.FC<GotchiAvatarOverlayProps> = ({
       data-skin-finish={appearance.skinFinish}
       data-hair-style={appearance.hairStyle}
       data-headwear={appearance.headwear}
+      data-head-tier={equippedHeadTier}
     >
-      {/* Subtle rim glow keyed to Skin Tone & Evolution Stage */}
-      <div
-        className="absolute inset-0 transition-opacity duration-300"
-        style={{
-          background: `radial-gradient(circle at 50% 44%, transparent 44%, ${accent}${
-            stage >= 5 ? '30' : '1c'
-          } 100%)`,
-          mixBlendMode: 'screen',
-        }}
-      />
+      {/* Subtle rim glow only when user selects a custom Skin Tone or unlocks Stage 6 Omega */}
+      {(hasCustomTone || hasOmegaHalo) && (
+        <div
+          className="absolute inset-0 transition-opacity duration-300"
+          style={{
+            background: `radial-gradient(circle at 50% 44%, transparent 52%, ${accent}${
+              stage >= 6 ? '28' : '1a'
+            } 100%)`,
+            mixBlendMode: 'screen',
+          }}
+        />
+      )}
 
       {/* Holo Scanline or Liquid Chrome Overlay */}
       {showScanlines && (
@@ -318,28 +330,6 @@ export const GotchiAvatarOverlay: React.FC<GotchiAvatarOverlayProps> = ({
           )}
         </g>
 
-        {/* Subtle Tier 3 Equipped Gear Crest in Upper Corner when Tier 3 head is equipped */}
-        {equippedHeadTier === 3 && (
-          <g transform="translate(360 36)" opacity="0.9">
-            <polygon
-              points="0,-12 11,-6 11,6 0,12 -11,6 -11,-6"
-              fill="#090C10"
-              stroke={accent}
-              strokeWidth="1.8"
-            />
-            <text
-              x="0"
-              y="3.5"
-              textAnchor="middle"
-              fill={accent}
-              fontSize="9"
-              fontFamily="JetBrains Mono, monospace"
-              fontWeight="700"
-            >
-              T3
-            </text>
-          </g>
-        )}
       </svg>
     </div>
   );

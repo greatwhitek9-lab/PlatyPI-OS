@@ -12,6 +12,7 @@ import { HeltecT114BlePanel } from './HeltecT114BlePanel';
 
 interface BleAudioLabProps {
   onCaptureCollected?: (capture: CaptureRecord, templateKey: string) => number;
+  onOpenDriversFlasher?: () => void;
   activeFusedGps?: FusedGpsFix | null;
   fusedDetectionCount?: number;
   onIngestFusedDetections?: (incoming: FusedRfDetection[]) => void;
@@ -34,6 +35,7 @@ const TEST_TONES = [
 
 export const BleAudioLab: React.FC<BleAudioLabProps> = ({
   onCaptureCollected,
+  onOpenDriversFlasher,
   activeFusedGps = null,
   fusedDetectionCount = 0,
   onIngestFusedDetections,
@@ -154,9 +156,32 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
     };
 
     if (!nav.bluetooth) {
-      setBleStatus(
-        'Web Bluetooth is not exposed in this browser context. Continue exploring the built-in Bluetooth SIG GATT library and hex decoder.'
-      );
+      setBleStatus('Web Bluetooth unavailable here; probing host built-in Bluetooth controller...');
+      try {
+        const res = await fetch('/api/live/ble-scan');
+        const data = (await res.json()) as {
+          detections?: Array<Parameters<typeof liveDetectionToFusedDetection>[0]>;
+          note?: string;
+        };
+        const items = Array.isArray(data.detections) ? data.detections : [];
+        if (items.length > 0 && onIngestFusedDetections) {
+          onIngestFusedDetections(
+            items.map((d) =>
+              liveDetectionToFusedDetection(d, 'host-internal-ble', 'Host Built-In Bluetooth', activeFusedGps)
+            )
+          );
+        }
+        setBleStatus(
+          data.note ||
+            (items.length > 0
+              ? `Collected ${items.length} host built-in Bluetooth peripheral(s) into Sensor Fusion.`
+              : 'Host built-in Bluetooth controller probed (0 visible peripherals). GATT library ready.')
+        );
+      } catch {
+        setBleStatus(
+          'Host Bluetooth probe unavailable in this preview context. Continue exploring the built-in Bluetooth SIG GATT library and hex decoder.'
+        );
+      }
       return;
     }
 
@@ -267,6 +292,7 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
           setBleStatus(`Loaded Heltec T114 BLE payload from ${sourceLabel} into the GATT Hex Decoder below.`);
         }}
         onCaptureCollected={onCaptureCollected}
+        onOpenDriversFlasher={onOpenDriversFlasher}
         activeFusedGps={activeFusedGps}
         fusedDetectionCount={fusedDetectionCount}
         onFusedBleFrame={(detection) => onIngestFusedDetections?.([detection])}

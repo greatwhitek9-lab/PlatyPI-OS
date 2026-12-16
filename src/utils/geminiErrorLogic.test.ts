@@ -36,6 +36,18 @@ test('classifies 429 RESOURCE_EXHAUSTED without 402 as GEMINI_QUOTA_EXCEEDED and
   assert.equal(kRes.httpStatus, 403);
   assert.equal(kRes.code, 'GEMINI_KEY_INVALID');
   assert.equal(kRes.retryable, false);
+
+  const billingHoldErr = new Error(
+    '{"error":{"code":403,"message":"Your billing account has a payment or verification issue. Check your billing details at https://aistudio.google.com/billing to restore service.","status":"PERMISSION_DENIED"}}'
+  );
+  const bRes = classifyGeminiUpstreamError(billingHoldErr, 'Hybrid AI Assistant');
+  assert.equal(bRes.httpStatus, 403);
+  assert.equal(bRes.code, 'GEMINI_BILLING_ACCOUNT_ISSUE');
+  assert.equal(bRes.retryable, false);
+  assert.equal(bRes.isAccountOrBillingState, true);
+  assert.match(bRes.userMessage, /Settings > Secrets/);
+  assert.match(bRes.userMessage, /aistudio\.google\.com\/billing/);
+  assert.doesNotMatch(bRes.userMessage, /"code":403/);
 });
 
 test('withGeminiRetry fails fast on 402 billing errors and retries transient 503 failures', async () => {

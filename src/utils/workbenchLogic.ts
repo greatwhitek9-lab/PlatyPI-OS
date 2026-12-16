@@ -21,6 +21,9 @@ import type {
   CyberpunkThemeId,
   GotchiAppearance,
 } from './cyberpunkThemes.ts';
+import type { CyberBondWorkspaceState } from './cyberBondEngine.ts';
+import type { MonthlyCtfWorkspaceState } from './monthlyCtfEngine.ts';
+import type { GotchiSquadWorkspaceState } from './gotchiSquadEngine.ts';
 
 export interface LevelProgress {
   level: number;
@@ -86,6 +89,9 @@ export interface WorkspaceBackupState {
   captures: CaptureRecord[];
   checklist: DefenseChecklistItem[];
   events: DefenseEvent[];
+  cyberBondState?: CyberBondWorkspaceState;
+  monthlyCtfState?: MonthlyCtfWorkspaceState;
+  gotchiSquadState?: GotchiSquadWorkspaceState;
 }
 
 const RESTRICTED_OFFENSIVE_TERMS = [

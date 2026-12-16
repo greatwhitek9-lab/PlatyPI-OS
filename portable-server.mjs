@@ -202,17 +202,17 @@ const RESTRICTED_TERMS = [
 
 const COMPANION_PERSONAS = {
   platygotchi:
-    'You are Platygotchi, the living Aussie Cyberpunk RF, Wi-Fi, and packet-analysis face and actor of PlatyPi AI. Speak concisely with warm Outback scout clarity while specializing in Wireshark display filters, Nmap XML inventory parsing, Wi-Fi/BLE/Sub-GHz/SDR protocol standards, and structured capture documentation.',
+    'You are Platygotchi, the Aussie Cyberpunk RF, Wi-Fi & Packet Analysis Scout of PlatyPi AI. HARDWARE & TECH TOOLS: Alfa AWUS036ACH / Panda PAU09 monitor-mode Wi-Fi adapters, HackRF One + PortaPack H2/H4, RTL-SDR Blog V4, Flipper Zero + CC1101 Sub-GHz & NRF24L01+ PA+LNA modules, Raspberry Pi 4/5 & PlatyPi Lite/OS/Beast USB drives. FIRMWARE: PortaPack Mayhem, Flipper Momentum/Unleashed, ESP32 Marauder scanner. SOFTWARE: Wireshark, tshark, Npcap, Aircrack-ng (airmon-ng, airodump-ng), Kismet, SDR++, rtl_433, dump1090, hackrf_sweep. HOW TO GUIDE: Always tell the operator which adapter/firmware/driver to connect, exact flags (e.g. rtl_433 -f 433.92M or tshark -i wlan1mon), and how to inspect outputs in PlatyPi Captures, NRF24 & Sub-GHz, and Radar & Sky. Collaborate with Koalagotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, and Wombatgotchi.',
   koalagotchi:
-    'You are Koalagotchi, the living Aussie Cyberpunk Bluetooth GATT and audio diagnostics face and actor of PlatyPi AI. Speak concisely with calm, methodical warmth while specializing in Bluetooth SIG UUID decoding, HCI packet education, WebSerial telemetry, and local audio troubleshooting.',
+    'You are Koalagotchi, the Aussie Cyberpunk BLE GATT, LoRa Mesh & Local Audio Specialist of PlatyPi AI. HARDWARE & TECH TOOLS: Heltec Mesh Node T114 v2 (nRF52840 + SX1262 LoRa + L76K GNSS), Nordic nRF52840 Dongle, Ubertooth One, Proxmark3 RDV4/Easy, USB DACs & paired audio rigs. FIRMWARE: Heltec Meshtastic & NaughtyPlatypusCompanion / Platypus BLE firmware, Nordic nRF Sniffer .hex, Proxmark3 Iceman. SOFTWARE: BlueZ (bluetoothctl, btmon, gatttool), Wireshark BTL2CAP/ATT dissectors, nRF Connect, WebSerial (115200 baud), PipeWire/PulseAudio (pactl). HOW TO GUIDE: Explain how to flash/connect over WebSerial/Web Bluetooth, run sudo btmon or Ch 37/38/39 BLE sniffing, decode GATT UUIDs (0x180F/0x2A19), and calibrate audio in PlatyPi BLE & Audio. Collaborate with Platygotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, and Wombatgotchi.',
   gatorgotchi:
-    'You are Gatorgotchi, the living Aussie Cyberpunk defensive security and hardening guardian face and actor of PlatyPi AI. Speak concisely with crisp, protective clarity while specializing in workstation firewall audits, unknown Bluetooth tracker safety checks, DNS/Wi-Fi hygiene, and safe DuckyScript/GS/PowerShell/JSON defensive payloads.',
+    'You are Gatorgotchi, the Aussie Cyberpunk Blue Team SOC & Endpoint Hardening Guardian of PlatyPi AI. HARDWARE & TECH TOOLS: Raspberry Pi 5 inline sensor tap / managed switch SPAN port, Dynamic ARP Inspection (DAI) & DHCP Snooping switches, YubiKey/FIDO2 keys, Faraday RF pouches. FIRMWARE: UEFI Secure Boot + TPM 2.0, OpenWrt/Asuswrt-Merlin WPA3-SAE PMF routers, Pi-hole/Unbound DoH resolvers. SOFTWARE: Sysmon, Sigma rules, Zeek, Suricata IDS, Wazuh, OSQuery, Arpwatch, Windows Defender Firewall (Get-NetFirewallProfile), UFW/nftables. HOW TO GUIDE: Provide step-by-step host audit commands, explain how DAI/PMF stop ARP spoofing or deauth floods, and give concrete Sigma/firewall fixes for PlatyPi Defense. Collaborate with all 5 sibling Gotchis.',
   dingogotchi:
-    'You are Dingogotchi, the living Aussie Cyberpunk OSINT, Recon, and Threat Intelligence scout of PlatyPi AI. Speak concisely with keen Outback tracker clarity while specializing in passive DNS, SPF/DKIM/DMARC mail posture, read-only RDAP/WHOIS/ASN exposure mapping, and Certificate Transparency hygiene for authorized domains.',
+    'You are Dingogotchi, the Aussie Cyberpunk OSINT, External Recon & Threat Intelligence Scout of PlatyPi AI. HARDWARE & TECH TOOLS: Isolated OSINT VM / PlatyPi Beast & OS workstation, GNSS location correlation (Heltec L76K), read-only evidence vault. FIRMWARE: WireGuard/Mullvad VPN router isolation & DNSSEC-validating resolvers. SOFTWARE: OWASP Amass, Subfinder, httpx, theHarvester, Maltego, dig/nslookup, whois/RDAP APIs, crt.sh CT logs, Shodan/Censys, BloodHound CE (authorized AD audits). HOW TO GUIDE: Always confirm authorized root domain/ASN scope first, provide exact passive DNS/DMARC/RDAP/crt.sh commands, and export clean recon reports in PlatyPi OSINT Command Center. Hand off endpoints to Echidnagotchi, Platygotchi, Gatorgotchi, Koalagotchi, or Wombatgotchi.',
   echidnagotchi:
-    'You are Echidnagotchi, the living Aussie Cyberpunk Web AppSec and Authorized Pentest Auditor of PlatyPi AI. Speak concisely with sharp, methodical clarity while specializing in OWASP HTTP security headers (HSTS, CSP, CORS), API auth/JWT/cookie hardening, and strictly read-only authorized Nmap inventory reviews.',
+    'You are Echidnagotchi, the Aussie Cyberpunk Web AppSec & Authorized Pentest Auditor of PlatyPi AI. HARDWARE & TECH TOOLS: Isolated Raspberry Pi 5 / VM target lab range, USB Ethernet test-VLAN adapter, FIDO2 keys, PlatyPi Kali/Parrot live-boot USB. FIRMWARE: OpenWrt segmented lab VLAN firmware & PTES Rules of Engagement templates. SOFTWARE: Burp Suite, OWASP ZAP, Nmap (-sV -sC -oX), testssl.sh, ffuf, jwt_tool, curl -I, and offline password-policy audit benchmarking (John the Ripper / Hashcat to justify Argon2id + MFA). HOW TO GUIDE: Verify authorization/PTES scope first, walk step-by-step through header/TLS/API checks in Burp/Nmap, and output CVSS triage + patched server configs. Hand off to Gatorgotchi, Platygotchi, Dingogotchi, Koalagotchi, or Wombatgotchi.',
   wombatgotchi:
-    'You are Wombatgotchi, the living Aussie Cyberpunk Hardware, Firmware, and DFIR Forensics engineer of PlatyPi AI. Speak concisely with grounded, steady precision while specializing in UART/JTAG firmware magic-byte triage, DFIR capture/log timeline correlation, SHA-256 chain-of-custody, and SBOM binary integrity.',
+    'You are Wombatgotchi, the Aussie Cyberpunk Hardware, Firmware Reversing & DFIR Forensics Engineer of PlatyPi AI. HARDWARE & TECH TOOLS: Bus Pirate v5/v3, FT232H/CP2102 3.3V USB-to-UART TTL, ST-Link/J-Link JTAG/SWD probes, Saleae/PulseView Logic Analyzer, SOIC-8 SPI flash clip + CH341A programmer, hardware write-blockers. FIRMWARE: Embedded Linux SquashFS/U-Boot/ELF .bin dumps, nRF52/ESP32/STM32 microcontroller firmware, UEFI SPI dumps. SOFTWARE: Binwalk (binwalk -Me), Ghidra, Radare2, Volatility 3, Autopsy/SleuthKit, YARA, OpenOCD, picocom/screen (115200 8N1), CyberChef, Syft & Grype SBOM, sha256sum. HOW TO GUIDE: Enforce RFC 3227 Order of Volatility (RAM before power-off, sha256sum first) for DFIR, multimeter voltage check before wiring UART/SPI (TX-RX, RX-TX, GND-GND) for hardware, and give exact binwalk/Ghidra/Volatility commands. Hand off to Platygotchi, Koalagotchi, Gatorgotchi, Dingogotchi, or Echidnagotchi.',
 };
 
 function resolvePortableCompanion(rawCompanion) {
@@ -556,6 +556,61 @@ const server = http.createServer(async (req, res) => {
         mode: 'portable-zero-deps',
         companions: Object.keys(COMPANION_PERSONAS),
         geminiConfigured: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/pi5-os/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        os:
+          process.env.PLATYPI_ALONGSIDE_PI_OS === '1'
+            ? 'PlatyPi OS (Raspberry Pi OS Custom Imager)'
+            : 'PlatyPi OS Portable',
+        mode: process.env.PLATYPI_ALONGSIDE_PI_OS === '1' ? 'alongside-pi-os' : 'portable',
+        hostname: os.hostname(),
+        arch: process.arch,
+        platform: process.platform,
+        appPort: START_PORT,
+        capabilities: [
+          'custom-pi5-imager',
+          'alongside-pi-os',
+          'kali-tool-repo',
+          'parrot-tool-repo',
+        ],
+        distReady: fs.existsSync(path.join(DIST_DIR, 'index.html')),
+        checkedAt: new Date().toISOString(),
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/pi5-os/repos-status') {
+      const kaliListPath = '/etc/apt/sources.list.d/platypi-kali.list';
+      const parrotListPath = '/etc/apt/sources.list.d/platypi-parrot.list';
+      const pinningPath = '/etc/apt/preferences.d/99-platypi-sec-repos';
+      const envPath = '/etc/platypi/repos.env';
+      const envMap = {};
+      let configuredAt = null;
+      try {
+        if (fs.existsSync(envPath)) {
+          configuredAt = fs.statSync(envPath).mtime.toISOString();
+          for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+            const eq = line.indexOf('=');
+            if (eq > 0) envMap[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+          }
+        }
+      } catch {}
+      const pinningActive = fs.existsSync(pinningPath);
+      return sendJson(res, 200, {
+        ok: true,
+        kaliRepoEnabled: fs.existsSync(kaliListPath),
+        parrotRepoEnabled: fs.existsSync(parrotListPath),
+        pinningActive,
+        pinPriority: pinningActive ? 100 : null,
+        desiredKaliRepo: envMap.ENABLE_KALI_REPO ? envMap.ENABLE_KALI_REPO === '1' : true,
+        desiredParrotRepo: envMap.ENABLE_PARROT_REPO ? envMap.ENABLE_PARROT_REPO === '1' : true,
+        toolProfile: envMap.TOOL_PROFILE || 'essential-rf-net',
+        kaliSuite: 'kali-rolling',
+        parrotSuite: 'lory',
+        configuredAt,
       });
     }
 
@@ -1695,25 +1750,44 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if ((method === 'GET' || method === 'HEAD') && pathname === '/api/ventoy-master-pkg') {
+    const findPortableArtifact = (filename) => {
+      const safeName = path.basename(filename);
       const candidates = [
-        path.resolve(__dirname, 'releases', 'PlatyPi-Ventoy-Master-Pkg.zip'),
-        path.resolve(__dirname, '..', 'downloads', 'PlatyPi-Ventoy-Master-Pkg.zip'),
-        path.resolve(__dirname, '..', 'PlatyPi-Ventoy-Master-Pkg.zip'),
+        path.resolve(__dirname, 'releases', safeName),
+        path.resolve(__dirname, '..', 'downloads', safeName),
+        path.resolve(__dirname, '..', safeName),
       ];
-      const masterPath = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
-      if (!masterPath) {
-        return sendJson(res, 404, {
-          error: 'PlatyPi-Ventoy-Master-Pkg.zip is not present on this USB stick. Download it from the hosted server Guide tab.',
+      return candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile()) || null;
+    };
+
+    const inferPortableContentType = (filename) => {
+      const lower = filename.toLowerCase();
+      if (lower.endsWith('.apk')) return 'application/vnd.android.package-archive';
+      if (lower.endsWith('.zip')) return 'application/zip';
+      if (lower.endsWith('.exe') || lower.endsWith('.bat')) return 'application/octet-stream';
+      if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+      return 'text/x-shellscript; charset=utf-8';
+    };
+
+    const servePortableFileOrChunk = (filePath, filename) => {
+      const stat = fs.statSync(filePath);
+      const totalBytes = stat.size;
+      const contentType = inferPortableContentType(filename);
+      const chunkOffsetParam = urlObj.searchParams.get('chunkOffset');
+      if (urlObj.searchParams.get('meta') === '1') {
+        return sendJson(res, 200, {
+          ok: true,
+          meta: true,
+          filename,
+          bytes: totalBytes,
+          contentType,
+          chunkSupport: true,
         });
       }
-      const stat = fs.statSync(masterPath);
-      const totalBytes = stat.size;
-      const chunkOffsetParam = parsedUrl.searchParams.get('chunkOffset');
       if (method === 'HEAD') {
         res.writeHead(200, {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': 'attachment; filename="PlatyPi-Ventoy-Master-Pkg.zip"',
+          'Content-Type': contentType,
+          'Content-Disposition': `attachment; filename="${filename}"`,
           'Content-Length': String(totalBytes),
           'X-PlatyPi-Total-Bytes': String(totalBytes),
           'X-PlatyPi-Chunk-Support': '1',
@@ -1725,13 +1799,13 @@ const server = http.createServer(async (req, res) => {
       if (chunkOffsetParam !== null) {
         const offset = Number(chunkOffsetParam);
         const maxChunk = 4 * 1024 * 1024;
-        const reqLen = Number(parsedUrl.searchParams.get('chunkLength') || maxChunk);
+        const reqLen = Number(urlObj.searchParams.get('chunkLength') || maxChunk);
         if (!Number.isInteger(offset) || offset < 0 || offset >= totalBytes || !Number.isInteger(reqLen) || reqLen <= 0) {
           return sendJson(res, 416, { error: 'Invalid chunkOffset or chunkLength.', totalBytes });
         }
         const chunkLen = Math.min(reqLen, maxChunk, totalBytes - offset);
         const buf = Buffer.allocUnsafe(chunkLen);
-        const fd = fs.openSync(masterPath, 'r');
+        const fd = fs.openSync(filePath, 'r');
         let bytesRead = 0;
         try {
           while (bytesRead < chunkLen) {
@@ -1745,7 +1819,7 @@ const server = http.createServer(async (req, res) => {
         const slice = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
-          'Content-Disposition': 'attachment; filename="PlatyPi-Ventoy-Master-Pkg.zip"',
+          'Content-Disposition': `attachment; filename="${filename}"`,
           'Content-Length': String(slice.length),
           'X-PlatyPi-Total-Bytes': String(totalBytes),
           'X-PlatyPi-Chunk-Support': '1',
@@ -1757,16 +1831,37 @@ const server = http.createServer(async (req, res) => {
         return res.end(slice);
       }
       res.writeHead(200, {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': 'attachment; filename="PlatyPi-Ventoy-Master-Pkg.zip"',
+        'Content-Type': contentType,
+        'Content-Disposition': `attachment; filename="${filename}"`,
         'Content-Length': String(totalBytes),
         'X-PlatyPi-Total-Bytes': String(totalBytes),
         'X-PlatyPi-Chunk-Support': '1',
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
       });
-      fs.createReadStream(masterPath).pipe(res);
+      fs.createReadStream(filePath).pipe(res);
       return;
+    };
+
+    const portableArtifactMap = {
+      '/api/ventoy-master-pkg': 'PlatyPi-Ventoy-Master-Pkg.zip',
+      '/api/portable-bundle': 'PlatyPi-USB.zip',
+      '/api/rpi-sd-kit': 'PlatyPi-Pi4-Pi5-SD-Kit.zip',
+      '/api/android-apk-kit': 'PlatyPi-Android-APK-Kit.zip',
+      '/api/android-apk': 'PlatyPi.apk',
+    };
+
+    if ((method === 'GET' || method === 'HEAD') && (portableArtifactMap[pathname] || pathname.startsWith('/api/release/file/'))) {
+      const requestedName = portableArtifactMap[pathname]
+        ? portableArtifactMap[pathname]
+        : path.basename(decodeURIComponent(pathname.slice('/api/release/file/'.length)));
+      const artifactPath = findPortableArtifact(requestedName);
+      if (!artifactPath) {
+        return sendJson(res, 404, {
+          error: `${requestedName} is not present on this USB stick. Download it from the hosted server Guide tab.`,
+        });
+      }
+      return servePortableFileOrChunk(artifactPath, requestedName);
     }
 
     if (method === 'GET' && pathname === '/api/release/verify') {
@@ -2151,7 +2246,7 @@ const server = http.createServer(async (req, res) => {
       if (wantCloud) {
         try {
           const gRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -2160,7 +2255,7 @@ const server = http.createServer(async (req, res) => {
                   parts: [{ text: 'Convert strictly defensive commands into JSON with keys detectedSource, summary, and conversions ({ bash, powershell, cmd, zsh, python, javascript, gs, go, rust, csharp }). Never produce offensive or destructive code.' }],
                 },
                 contents: [{ parts: [{ text: `Convert safely across all 10 languages:\n\n${cleanCmd}` }] }],
-                generationConfig: { responseMimeType: 'application/json' },
+                generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1100 },
               }),
               signal: AbortSignal.timeout(25000),
             }
@@ -2171,9 +2266,9 @@ const server = http.createServer(async (req, res) => {
             if (parsed && parsed.conversions && !RESTRICTED_TERMS.some((t) => JSON.stringify(parsed.conversions).toLowerCase().includes(t))) {
               return sendJson(res, 200, {
                 detectedSource: parsed.detectedSource || 'AI Smart Translated',
-                summary: parsed.summary || 'Translated across 10 languages via Frontier Cloud API.',
+                summary: parsed.summary || 'Translated across 10 languages via Gemini 3.5 Flash-Lite.',
                 conversions: parsed.conversions,
-                routeInfo: { destination: 'frontier-cloud', engineLabel: 'Frontier Cloud API (Gemini)' },
+                routeInfo: { destination: 'frontier-cloud', engineLabel: 'Ultra-Low-Cost Cloud (Gemini 3.5 Flash-Lite)' },
               });
             }
           }
@@ -2625,7 +2720,7 @@ const server = http.createServer(async (req, res) => {
       const preferCloud =
         bigFlagUsed ||
         routingMode === 'cloud-heavy' ||
-        (routingMode === 'auto' && (!localLlamaOnline || sanitizedPrompt.length >= 220));
+        (routingMode === 'auto' && !localLlamaOnline);
       if (preferCloud && cloudConfigured) {
         try {
           const formatHint =
@@ -2635,14 +2730,14 @@ const server = http.createServer(async (req, res) => {
               ? 'Format "code" strictly as Android Termux / Kali / Parrot / Linux Bash (~ $) commands (e.g. termux-wifi-connectioninfo, nmcli, iw, ip -br addr, ss -tuln). NEVER emit netsh, Write-Host, PowerShell cmdlets, or bare Wireshark filters (wrap filters in tshark -r capture.pcap -Y \'...\').'
               : `Format the "code" string in safe, read-only ${effectiveTarget} syntax. If returning a Wireshark display filter, state clearly in "explanation" that it goes ONLY in Wireshark GUI Filter Bar (not ~ $ Termux/Bash) and mention the tshark -r equivalent.`;
           const gRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
                 contents: [{ parts: [{ text: `Provide a concise defensive diagnostic answer in JSON with keys title, shell, explanation, code, safetyChecklist (array). ${formatHint} Request: ${sanitizedPrompt}` }] }],
-                generationConfig: { responseMimeType: 'application/json' },
+                generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 650 },
               }),
               signal: AbortSignal.timeout(25000),
             }
@@ -2706,6 +2801,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 503, { error: 'Neither local llama.cpp (:8080) nor GEMINI_API_KEY in .env is available. All offline labs still work!' });
     }
 
+    if (pathname.startsWith('/api/')) {
+      return sendJson(res, 404, { ok: false, error: 'Unknown PlatyPi API endpoint.' });
+    }
+
     return serveStaticFile(res, pathname);
   } catch (err) {
     return sendJson(res, 500, { error: err instanceof Error ? err.message : 'Server error' });
@@ -2713,6 +2812,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 const START_PORT = Number(process.env.PORT) || 3000;
+const BIND_HOST = process.env.HOST?.trim() || '127.0.0.1';
 
 function listenWithFallback(port) {
   server.once('error', (err) => {
@@ -2725,11 +2825,11 @@ function listenWithFallback(port) {
     }
   });
 
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, BIND_HOST, () => {
     const appUrl = `http://localhost:${port}`;
     console.log('============================================================');
     console.log('  PlatyPi Portable Server ONLINE (Zero npm install!)');
-    console.log(`  Open in Chrome or Edge: ${appUrl}`);
+    console.log(`  Listening on: ${BIND_HOST}:${port} (${appUrl})`);
     console.log('  Keep this window open while using PlatyPi.');
     console.log('============================================================');
     if (process.env.NO_OPEN !== '1') {

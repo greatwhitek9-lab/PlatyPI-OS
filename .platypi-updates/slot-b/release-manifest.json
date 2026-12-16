@@ -3,15 +3,15 @@
   "edition": "PlatyPi OS 1.1: Reliable Offline Edition",
   "channel": "stable",
   "packageId": "app.platypi.companion",
-  "versionName": "1.1.0-r29950143",
-  "versionCode": 29950143,
-  "sourceFingerprint": "e264fcacc6f848adb85b328a12a69921fddc1033bdc175ad94c99602ee23048d",
-  "builtAt": "2026-12-11T17:03:23.054Z",
+  "versionName": "1.1.0-r29950793",
+  "versionCode": 29950793,
+  "sourceFingerprint": "5bff0dddd2a09de05a33fb3aada8004e1e0d8fdfeba5c5081adeb604314b22a8",
+  "builtAt": "2026-12-12T03:53:00.630Z",
   "apkMode": "offline-local",
   "apkEntryUrl": "file:///android_asset/www/index.html?touch=1",
-  "apkSha256": "c5d8bc2348814413b616d3a04641f8eea77a946d29854f065238fed3f7be0e41",
-  "apkBytes": 13568566,
-  "signingFingerprint": "ab650bbcdf97d5607908a85d310d4745ad69d00370ee57208a00eb78b7b0a2d2",
+  "apkSha256": "63a31286189025a4e5dbe5e3cd0bcd3de5d585a0a46d44b8cc4e6ef0df345f45",
+  "apkBytes": 13575126,
+  "signingFingerprint": "a3afaf093aff7c90e6b63617aa8e7cbe856cee3760d28184fefacf89844af759",
   "signatureAlgorithm": "RSA-SHA256",
   "supportedHardware": [
     "Raspberry Pi 5 (4 GB / 8 GB / 16 GB) + 5\" & 7\" Pi Touch Display 2",
@@ -95,50 +95,50 @@
       "filename": "PlatyPi.apk",
       "os": "android",
       "kind": "apk",
-      "bytes": 13568566,
-      "sha256": "c5d8bc2348814413b616d3a04641f8eea77a946d29854f065238fed3f7be0e41"
+      "bytes": 13575126,
+      "sha256": "63a31286189025a4e5dbe5e3cd0bcd3de5d585a0a46d44b8cc4e6ef0df345f45"
     },
     {
       "filename": "PlatyPi.exe",
       "os": "windows",
       "kind": "installer",
-      "bytes": 15790887,
-      "sha256": "fd209ade70251d821a35231e5a204c51920e24ffaef5dd608eac62212f4c1560"
+      "bytes": 16220903,
+      "sha256": "0dec0cbcd8a9b002f9284220f2bc1def8c3a915a06ab1aff43c0a78449b29116"
     },
     {
       "filename": "PlatyPi-macOS.command",
       "os": "macos",
       "kind": "installer",
-      "bytes": 21148658,
-      "sha256": "0f001013145a17cf9cb61fdbfad3fb37ab269e27bb45a713a11526bfd1142921"
+      "bytes": 21729558,
+      "sha256": "305a50966bb275cb02c83990f1a2741bb75f2a1d243ac56a6bbf030393a7f670"
     },
     {
       "filename": "PlatyPi-Kali.run",
       "os": "kali",
       "kind": "installer",
-      "bytes": 21149555,
-      "sha256": "8d2653cf08feb6307c3108535effdfd37304c3e2e472c069d4f4a582430662e1"
+      "bytes": 21730455,
+      "sha256": "c10561ac8e96078ae07d20537f480d73dc13066780a0240335a1dd6955ce2a44"
     },
     {
       "filename": "PlatyPi-Parrot.run",
       "os": "parrot",
       "kind": "installer",
-      "bytes": 21149554,
-      "sha256": "cdb7c6edebc8253866de98e16442e026867f043bba61abdb1c2d2aa2a73d3dfd"
+      "bytes": 21730454,
+      "sha256": "04a585cb5665428a6f9dcbce85cc51868f2decbf5532a8895e247548c982d294"
     },
     {
       "filename": "PlatyPi-PiOS.run",
       "os": "pios",
       "kind": "installer",
-      "bytes": 21149560,
-      "sha256": "d9bb990742914a693673ebfa4b5fe86acdc6324865158e35c817b2af5ac579bc"
+      "bytes": 21730460,
+      "sha256": "1985bd1d6920c32fa9c686728cac1233a3fcd8900296a45647252eb74fdf6672"
     },
     {
       "filename": "PlatyPi-Termux.sh",
       "os": "android-termux",
       "kind": "launcher",
-      "bytes": 21153964,
-      "sha256": "43c35ed473462f44e73bdfc77e9f3949dbd1cb5f6cecd7a063abe9574c65ecb2"
+      "bytes": 21734864,
+      "sha256": "07c8886821fdebee04229cec5294f42ffa3f1429cfc7d52bb11cdf063b255563"
     },
     {
       "filename": "Launch-PlatyPi.sh",
@@ -158,23 +158,37 @@
       "filename": "PlatyPi-Pi4-Pi5-SD-Kit.zip",
       "os": "rpi4-rpi5-sd",
       "kind": "pi-sd-kit",
-      "bytes": 29226533,
-      "sha256": "b808517f6e2f0cbf9d1028312a996ffbcf8e98c6c3638d7bdc8271ec66bd6f29"
+      "bytes": 29669542,
+      "sha256": "021acb059fca63493ce23693ca9a1da17bc1825c701d635ace56c82dd82b6aff"
     },
     {
       "filename": "platypi-rpi-imager.json",
       "os": "rpi-imager",
       "kind": "manifest",
       "bytes": 1006,
-      "sha256": "ddd5b958e3eabc46bb8445c05a91dbf1a0f8d4db587fc10bf956b298fa69645e"
+      "sha256": "250ecb22765aca06a7e155603d0a0aeb1ed749e92ca4f1b5506cec93927767fd"
+    },
+    {
+      "filename": "PlatyPi-Android-APK-Kit.zip",
+      "os": "android-studio",
+      "kind": "apk-kit",
+      "bytes": 26376355,
+      "sha256": "ab5aa681266c0619b19be4fa065b41381fe5d09caa22464e576082120fb8cd56"
     },
     {
       "filename": "PlatyPi-USB.zip",
       "os": "all-usb",
       "kind": "usb-bundle",
-      "bytes": 29352890,
-      "sha256": "00c65cd3fffb4c0171ab614f00df649850ff7c24c54ff54baf0abe92cc38e54e"
+      "bytes": 154542356,
+      "sha256": "cfb0a7e7dbb7538d8e04cdcece445f14cc7fcad2d9de5e5228e9827a0b6b5042"
+    },
+    {
+      "filename": "PlatyPi-Ventoy-Master-Pkg.zip",
+      "os": "ventoy-master",
+      "kind": "ventoy-master",
+      "bytes": 223559116,
+      "sha256": "6cdfc1fd7b365efbab90be79eb349239f7351216c972f6b046c2f9b6a9ef4852"
     }
   ],
-  "manifestSignature": "YpzKl157SIlv6fXM7gtHnThMmsjzipgwADRZ+uAyoAOoL2OgykW5EwBN/LedwfOAYSO1g0fzs3FOQ5x5zU910ek8y4EuPx2Y7OMhESsDwXx3M8myZSFIXL+6unnpyqcVF/mTm1xIqMbiwn3g/vX6ywsSXLyfHnxXGMvrdtP8dnxFdeU+BZhrm7UUVOILhCrcllyeU6nAPOBJKJAYx9Xqhjs3yzHR0fZmLlsG7uXjPCmDTRpSwYXCgdaCCxsjTMOpJAfTlrTtKyM0B3eS4fK7cYZ8Sz+RQ72ban1THAXddz9Ld2e5Jf0t/EnRkvG3DRlepM6UzVg1B0oU980grWN8Sg=="
+  "manifestSignature": "AvALoQhUuDlcdj3HviLXckK94lJbm+lEC0t7x7Rir49Bn/VaiymK8cgxL3TkEaTMVvCYQUlbvfKZsWscxsfJJgSCaHyqm4AMdWjyaAImBbXzG4MCewmyhIrhk8uztLnPHWy69Eg6LkgSUJKJHY3PGMqXibGgHmDdaHGwQSAA9uXWSs4rUHDyxpQ8ufs1roGnOMN5/kUpLq0f2YV/G0ECnwcpnaDyz/TElNm9nuqj/nRjKTYX6L635sEZexGaOh1SBO3R3w9DR4h3m072TldwUdDm4dw9TYDbvbXp0i090M85DfNvqq+G/TCArvmFuntZh+/IBH1mlUeswrRD3Duucw=="
 }

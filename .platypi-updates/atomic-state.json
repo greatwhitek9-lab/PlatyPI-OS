@@ -1,6 +1,6 @@
 {
-  "phase": "rolled_back",
-  "channel": "stable",
+  "phase": "validated",
+  "channel": "beta",
   "activeRelease": {
     "slotId": "slot-a",
     "versionName": "1.1.0-r29950143",
@@ -10,7 +10,15 @@
     "capturedAt": "2026-12-11T17:04:06.753Z",
     "artifactCount": 12
   },
-  "stagedRelease": null,
+  "stagedRelease": {
+    "slotId": "slot-b",
+    "versionName": "1.1.0-r29950793",
+    "versionCode": 29950793,
+    "sourceFingerprint": "5bff0dddd2a09de05a33fb3aada8004e1e0d8fdfeba5c5081adeb604314b22a8",
+    "manifestSha256": "8914ae08774b461abc3f3ba44a57683302704234934ad2a564d8505c542162d1",
+    "capturedAt": "2026-12-12T03:55:54.724Z",
+    "artifactCount": 14
+  },
   "previousRelease": {
     "slotId": "slot-b",
     "versionName": "1.1.0-r29950143",
@@ -20,9 +28,15 @@
     "capturedAt": "2026-12-11T17:04:39.192Z",
     "artifactCount": 12
   },
-  "lastTransitionAt": "2026-12-11T17:04:39.910Z",
-  "lastMessage": "Rolled back cleanly to verified snapshot 1.1.0-r29950143 from 1.1.0-r29950143.",
+  "lastTransitionAt": "2026-12-12T03:56:01.337Z",
+  "lastMessage": "Release update channel switched to beta.",
   "history": [
+    {
+      "timestamp": "2026-12-12T03:55:54.725Z",
+      "action": "validate",
+      "versionName": "1.1.0-r29950793",
+      "note": "Staged & verified 1.1.0-r29950793 into slot-b (RSA signature + 18 checks passed). Ready to switch atomically."
+    },
     {
       "timestamp": "2026-12-11T17:04:39.910Z",
       "action": "rollback",

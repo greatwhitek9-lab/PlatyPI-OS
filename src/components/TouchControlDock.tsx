@@ -28,12 +28,18 @@ import {
 
 export type TouchDockTab =
   | 'studio'
+  | 'tools'
   | 'radar'
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'arena'
+  | 'terminal'
+  | 'tor'
+  | 'drivers'
   | 'assistant'
   | 'api-keys'
+  | 'flash-drive'
   | 'control-center'
   | 'guide';
 
@@ -67,12 +73,18 @@ const PRIMARY_DOCK_TABS: Array<{
 
 const ORDERED_ALL_TABS: TouchDockTab[] = [
   'studio',
+  'tools',
   'radar',
   'captures',
   'ble-audio',
   'defense',
+  'arena',
+  'terminal',
+  'tor',
+  'drivers',
   'assistant',
   'api-keys',
+  'flash-drive',
   'control-center',
   'guide',
 ];

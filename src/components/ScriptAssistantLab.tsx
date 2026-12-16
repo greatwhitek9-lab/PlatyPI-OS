@@ -45,6 +45,12 @@ import {
   RouterStatusState,
   StandbyVaultState,
 } from './HybridRouterPanel';
+import {
+  AI_BRAIN_TIER_SPECS,
+  AI_BRAIN_TIER_STORAGE_KEY,
+  type AiBrainTier,
+  normalizeAiBrainTier,
+} from '../utils/aiCostSaverLogic';
 import { CommandConversionTablePanel } from './CommandConversionTablePanel';
 
 interface ScriptAssistantLabProps {
@@ -130,15 +136,37 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
     simulateScriptExecution(STUDIO_RECIPES[0].duckyScript, 'DuckyScript')
   );
 
-  const [routingMode, setRoutingMode] = useState<HybridRoutingMode>('auto');
+  const [aiBrainTier, setAiBrainTier] = useState<AiBrainTier>(() => {
+    try {
+      return normalizeAiBrainTier(window.localStorage.getItem(AI_BRAIN_TIER_STORAGE_KEY));
+    } catch {
+      return 'stock';
+    }
+  });
+  const [routingMode, setRoutingMode] = useState<HybridRoutingMode>(() =>
+    aiBrainTier === 'upgraded' ? 'auto' : 'local-only'
+  );
+  const handleChangeAiBrainTier = (nextTier: AiBrainTier) => {
+    setAiBrainTier(nextTier);
+    setRoutingMode(AI_BRAIN_TIER_SPECS[nextTier].defaultRoutingMode);
+    try {
+      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, nextTier);
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
   const [sensitiveData, setSensitiveData] = useState(false);
   const [lastRouteSummary, setLastRouteSummary] = useState('');
   const [routerStatus, setRouterStatus] = useState<RouterStatusState>({
     llamaCppUrl: 'http://127.0.0.1:8080',
+    ollamaUrl: 'http://127.0.0.1:11434',
     hybridRouterUrl: 'http://127.0.0.1:4000',
     localLlamaOnline: false,
+    localOllamaOnline: false,
+    ollamaModel: null,
     usbPythonRouterOnline: false,
     cloudConfigured: true,
+    defaultCloudModel: 'gemini-3.5-flash-lite',
     probing: false,
   });
   const [standbyVault, setStandbyVault] = useState<StandbyVaultState>({
@@ -180,10 +208,19 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
         const data = await statusResp.json();
         setRouterStatus({
           llamaCppUrl: data.llamaCppUrl || 'http://127.0.0.1:8080',
+          ollamaUrl: data.ollamaUrl || 'http://127.0.0.1:11434',
           hybridRouterUrl: data.hybridRouterUrl || 'http://127.0.0.1:4000',
           localLlamaOnline: Boolean(data.localLlamaOnline),
+          localOllamaOnline: Boolean(data.localOllamaOnline),
+          ollamaModel: typeof data.ollamaModel === 'string' ? data.ollamaModel : null,
           usbPythonRouterOnline: Boolean(data.usbPythonRouterOnline),
           cloudConfigured: Boolean(data.cloudConfigured),
+          defaultCloudModel:
+            typeof data.defaultCloudModel === 'string'
+              ? data.defaultCloudModel
+              : 'gemini-3.5-flash-lite',
+          costStats:
+            data.costStats && typeof data.costStats === 'object' ? data.costStats : undefined,
           probing: false,
           hostOs: typeof data.hostOs === 'string' ? data.hostOs : undefined,
           hostArch: typeof data.hostArch === 'string' ? data.hostArch : undefined,
@@ -366,6 +403,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           companion: castRes.actorId,
           targetLanguage: lang,
           routingMode,
+          aiBrainTier,
           sensitiveData,
         }),
       });
@@ -393,6 +431,19 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           setErrorMessage(
             data.error ||
               'Cloud AI prepayment credits are depleted. Manage billing in AI Studio (https://ai.studio/projects) or use Local llama.cpp / Offline recipes.'
+          );
+          return;
+        }
+        if (
+          data?.code === 'GEMINI_BILLING_ACCOUNT_ISSUE' ||
+          data?.code === 'GEMINI_KEY_INVALID'
+        ) {
+          setLastActorLine(
+            `${actorInfo.name}: Check your Gemini API key or billing in Settings > Secrets — "Generate Offline USB Script" works immediately below.`
+          );
+          setErrorMessage(
+            data.error ||
+              'Check your Gemini API key or billing in Settings > Secrets. Offline recipes remain ready.'
           );
           return;
         }
@@ -663,6 +714,8 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
         {/* Left: Hybrid AI Router + Plain-English Prompt + Editable Sandbox */}
         <div className="lg:col-span-8 space-y-6">
           <HybridRouterPanel
+            aiBrainTier={aiBrainTier}
+            onChangeAiBrainTier={handleChangeAiBrainTier}
             routingMode={routingMode}
             onChangeRoutingMode={setRoutingMode}
             sensitiveData={sensitiveData}

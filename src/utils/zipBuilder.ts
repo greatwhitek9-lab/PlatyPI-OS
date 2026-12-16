@@ -48,6 +48,18 @@ export function sanitizeZipEntryPath(rawPath: string): string {
  * Windows Explorer ("Extract All..."), macOS Archive Utility, 7-Zip, and unzip.
  */
 export function buildZipArchive(entries: ZipInputEntry[]): Buffer {
+  // Deduplicate normalized paths case-insensitively (last entry wins) so Windows/macOS/Android
+  // extractors never fail or prompt on duplicate paths.
+  const dedupedByLowerPath = new Map<string, { cleanPath: string; entry: ZipInputEntry }>();
+  for (const entry of entries) {
+    const cleanPath = sanitizeZipEntryPath(entry.path);
+    dedupedByLowerPath.set(cleanPath.toLowerCase(), { cleanPath, entry });
+  }
+  const uniqueEntries = Array.from(dedupedByLowerPath.values());
+  if (uniqueEntries.length > 0xffff) {
+    throw new Error(`ZIP entry count (${uniqueEntries.length}) exceeds ZIP32 limit (65535).`);
+  }
+
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
@@ -56,8 +68,7 @@ export function buildZipArchive(entries: ZipInputEntry[]): Buffer {
   const dosTime = (12 << 11) | (0 << 5) | 0;
   const dosDate = ((2026 - 1980) << 9) | (12 << 5) | 4;
 
-  for (const entry of entries) {
-    const cleanPath = sanitizeZipEntryPath(entry.path);
+  for (const { cleanPath, entry } of uniqueEntries) {
     const nameBytes = Buffer.from(cleanPath, 'utf8');
     const rawBytes =
       typeof entry.content === 'string'
@@ -68,6 +79,10 @@ export function buildZipArchive(entries: ZipInputEntry[]): Buffer {
     const useDeflate = entry.compress !== false;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? zlib.deflateRawSync(rawBytes, { level: 6 }) : rawBytes;
+
+    if (offset + 30 + nameBytes.length + payload.length >= 0xffffffff) {
+      throw new Error('ZIP archive exceeds 4 GiB ZIP32 offset limit.');
+    }
 
     // Local File Header (30 bytes + filename)
     const localHeader = Buffer.alloc(30);
@@ -116,8 +131,8 @@ export function buildZipArchive(entries: ZipInputEntry[]): Buffer {
   eocd.writeUInt32LE(0x06054b50, 0); // EOCD signature
   eocd.writeUInt16LE(0, 4); // Disk number
   eocd.writeUInt16LE(0, 6); // Disk with CD
-  eocd.writeUInt16LE(entries.length, 8); // Entries on this disk
-  eocd.writeUInt16LE(entries.length, 10); // Total entries
+  eocd.writeUInt16LE(uniqueEntries.length, 8); // Entries on this disk
+  eocd.writeUInt16LE(uniqueEntries.length, 10); // Total entries
   eocd.writeUInt32LE(centralDirectory.length, 12); // Size of CD
   eocd.writeUInt32LE(offset, 16); // Offset of CD
   eocd.writeUInt16LE(0, 20); // Comment length

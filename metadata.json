@@ -1,6 +1,6 @@
 {
   "name": "PlatyPi",
-  "description": "A portable, browser-based defensive security learning desktop featuring three interactive E-Ink digital companions for protocol inspection, BLE GATT exploration, personal privacy hygiene, and Gemini-assisted defensive script building.",
+  "description": "A portable, offline-ready defensive security OS and browser workspace featuring six living Aussie cyber companions (Platygotchi, Koalagotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, and Wombatgotchi) for real-time RF/Radar telemetry, packet inspection, BLE GATT exploration, defensive hardening, and portable multi-OS flash drive deployment.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

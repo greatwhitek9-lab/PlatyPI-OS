@@ -21,6 +21,12 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
+import {
+  AI_BRAIN_TIER_SPECS,
+  AI_BRAIN_TIER_STORAGE_KEY,
+  type AiBrainTier,
+  normalizeAiBrainTier,
+} from '../utils/aiCostSaverLogic';
 import { safeReadJsonResponse } from '../utils/geminiErrorLogic';
 import {
   convertScriptFormat,
@@ -50,6 +56,19 @@ import {
   GotchiAppearance,
 } from '../utils/cyberpunkThemes';
 import { GotchiAvatarOverlay } from './GotchiAvatarOverlay';
+import { LivingGotchiCanvas } from './LivingGotchiCanvas';
+import { Pi5DashboardHeader } from './Pi5DashboardHeader';
+import type { LivingActionState } from '../utils/livingGotchiMotion';
+import {
+  computePi5AvatarBudget,
+  deriveDynamicGotchiAvatarState,
+} from '../utils/dynamicGotchiAvatarLogic';
+import {
+  normalizePi5RuntimeProfile,
+  PI5_RUNTIME_PROFILE_STORAGE_KEY,
+  type Pi5RuntimeProfileId,
+  type Pi5RuntimeTelemetrySnapshot,
+} from '../utils/pi5StandaloneFramework';
 import {
   calculateLevelFromXp,
   computeCompanionStats,
@@ -73,6 +92,30 @@ import {
   OperationWorkspaceSideEffect,
 } from './FieldOperationRunner';
 import { GOTCHI_AI_ACTORS } from '../utils/hybridRouterLogic';
+import { CyberBondAcademyPanel } from './CyberBondAcademyPanel';
+import {
+  type BondRitualId,
+  buildCompanionIntelligenceContext,
+  type CompanionChatTurn,
+  computeOverallCyberIq,
+  type CyberBondWorkspaceState,
+  type CyberHatLens,
+  type CyberIntelligenceDrill,
+  evaluateBondTier,
+  HAT_LENS_META,
+  type MemoryCategory,
+} from '../utils/cyberBondEngine';
+import type {
+  MonthlyCtfChallenge,
+  MonthlyCtfWorkspaceState,
+} from '../utils/monthlyCtfEngine';
+import {
+  buildCompanionSquadContext,
+  type GotchiSquadWorkspaceState,
+  type SquadAssemblyPlan,
+  type SquadMissionReceipt,
+  type SquadSizeCap,
+} from '../utils/gotchiSquadEngine';
 
 interface CockpitAiReply {
   actorName: string;
@@ -82,6 +125,7 @@ interface CockpitAiReply {
   engineLabel: string;
   shellLabel: string;
   prompt: string;
+  consultedSpecialists?: Array<{ name: string; reason: string; tools: string[] }>;
 }
 
 interface Gotchi3DStageProps {
@@ -139,6 +183,62 @@ interface Gotchi3DStageProps {
   aiWallet: PublicAiWalletSnapshot | null;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
   onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  cyberBondState: CyberBondWorkspaceState;
+  onUpdateCallsign: (callsign: string) => void;
+  onSelectHatLens: (companionId: CompanionId, lens: CyberHatLens) => void;
+  onRunBondRitual: (
+    companionId: CompanionId,
+    ritualId: BondRitualId
+  ) => { ok: boolean; message: string };
+  onAddMemory: (
+    companionId: CompanionId,
+    text: string,
+    category: MemoryCategory
+  ) => { ok: boolean; error?: string };
+  onRemoveMemory: (companionId: CompanionId, memoryId: string) => void;
+  onSubmitCyberDrill: (
+    companionId: CompanionId,
+    drill: CyberIntelligenceDrill,
+    selectedOptionId: string
+  ) => {
+    correct: boolean;
+    xpEarned: number;
+    iqEarned: number;
+    bondEarned: number;
+    firstTimeMastery: boolean;
+    codexUnlocked: string | null;
+  };
+  onRecordConversationTurn: (companionId: CompanionId, turn: CompanionChatTurn) => void;
+  onClearConversationHistory: (companionId: CompanionId) => void;
+  monthlyCtfState: MonthlyCtfWorkspaceState;
+  onSubmitCtfFlag: (
+    companionId: CompanionId,
+    challenge: MonthlyCtfChallenge,
+    submittedFlag: string
+  ) => {
+    ok: boolean;
+    alreadySolved?: boolean;
+    feedback: string;
+    xpAwarded: number;
+    epAwarded: number;
+    bondAwarded: number;
+    iqAwarded: number;
+    seasonBonusUnlocked?: boolean;
+  };
+  onRevealCtfHint: (companionId: CompanionId, challengeId: string, level: 1 | 2) => void;
+  gotchiSquadState: GotchiSquadWorkspaceState;
+  onChangePreferredSquadCap: (cap: SquadSizeCap) => void;
+  onDeploySquadOperation: (
+    plan: SquadAssemblyPlan,
+    missionTitle: string
+  ) => {
+    receipt: SquadMissionReceipt;
+    summary: string;
+  };
+  onConsultSquadInChat: (leadId: CompanionId, consultedIds: CompanionId[], topic: string) => void;
+  onOpenPi5Studio?: () => void;
+  reducedMotion?: boolean;
+  onOpenToolsHub?: (tab?: 'tools' | 'accessibility') => void;
 }
 
 type LoadoutBayTab = GearSlot | 'skin' | 'style';
@@ -151,7 +251,34 @@ const BAY_TAB_LABELS: Record<LoadoutBayTab, string> = {
   style: 'Hair & Hats',
 };
 
-type MotionState = 'idle' | 'feed' | 'play' | 'rest' | 'skill' | 'evolve';
+type MotionState = LivingActionState;
+
+const PET_REACTION_LINES: Record<CompanionId, string[]> = {
+  platygotchi: [
+    'Platygotchi chirps happily and wiggles its armored tail!',
+    'Platygotchi leans into your hand — dorsal telemetry fins humming.',
+  ],
+  koalagotchi: [
+    'Koalagotchi nods along to a clean Bluetooth beat and grins!',
+    'Koalagotchi tilts its fluffy ears toward you with a happy purr.',
+  ],
+  gatorgotchi: [
+    'Gatorgotchi gives a proud tail thump and flashes a confident grin.',
+    'Gatorgotchi adjusts its amber shades — privacy shield holding steady!',
+  ],
+  dingogotchi: [
+    'Dingogotchi perks both ears up and wags its tail with sharp focus!',
+    'Dingogotchi calibrates its optic lens and gives a friendly yip.',
+  ],
+  echidnagotchi: [
+    'Echidnagotchi softens its quills and beams with a bright cyan glow!',
+    'Echidnagotchi gives a delighted snuffle — audit core energized.',
+  ],
+  wombatgotchi: [
+    'Wombatgotchi chuckles softly while its AR visor flashes green!',
+    'Wombatgotchi gives a sturdy shoulder bump — hardware bench ready.',
+  ],
+};
 
 export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   activeCompanion,
@@ -189,8 +316,56 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   aiWallet,
   onWalletUpdated,
   onOpenTokenStore,
+  cyberBondState,
+  onUpdateCallsign,
+  onSelectHatLens,
+  onRunBondRitual,
+  onAddMemory,
+  onRemoveMemory,
+  onSubmitCyberDrill,
+  onRecordConversationTurn,
+  onClearConversationHistory,
+  monthlyCtfState,
+  onSubmitCtfFlag,
+  onRevealCtfHint,
+  gotchiSquadState,
+  onChangePreferredSquadCap,
+  onDeploySquadOperation,
+  onConsultSquadInChat,
+  onOpenPi5Studio,
+  reducedMotion = false,
+  onOpenToolsHub,
 }) => {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const [pointerTarget, setPointerTarget] = useState({ x: 0, y: 0 });
+  const [petCount, setPetCount] = useState(0);
+  const [pi5ProfileId, setPi5ProfileId] = useState<Pi5RuntimeProfileId>(() => {
+    try {
+      const urlProfile = new URLSearchParams(window.location.search).get('profile');
+      if (urlProfile === 'balanced' || urlProfile === 'performance' || urlProfile === 'eco') {
+        return urlProfile;
+      }
+      return normalizePi5RuntimeProfile(
+        window.localStorage.getItem(PI5_RUNTIME_PROFILE_STORAGE_KEY)
+      );
+    } catch {
+      return 'balanced';
+    }
+  });
+  const [pi5Telemetry, setPi5Telemetry] = useState<Pi5RuntimeTelemetrySnapshot | null>(null);
+  const handlePi5TelemetryUpdate = React.useCallback(
+    (snapshot: Pi5RuntimeTelemetrySnapshot | null) => {
+      setPi5Telemetry(snapshot);
+    },
+    []
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PI5_RUNTIME_PROFILE_STORAGE_KEY, pi5ProfileId);
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [pi5ProfileId]);
   const [quickPrompt, setQuickPrompt] = useState('');
   const [cockpitShellTarget, setCockpitShellTarget] = useState<'Auto' | 'PowerShell' | 'Bash'>(() => {
     try {
@@ -208,6 +383,20 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       // Ignore storage access restrictions
     }
   }, [cockpitShellTarget]);
+  const [aiBrainTier, setAiBrainTier] = useState<AiBrainTier>(() => {
+    try {
+      return normalizeAiBrainTier(window.localStorage.getItem(AI_BRAIN_TIER_STORAGE_KEY));
+    } catch {
+      return 'stock';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, aiBrainTier);
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [aiBrainTier]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiReply, setAiReply] = useState<CockpitAiReply | null>(null);
   const [replyCopied, setReplyCopied] = useState(false);
@@ -219,11 +408,17 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   const [idleSpeechIndex, setIdleSpeechIndex] = useState(0);
   const [evolutionBanner, setEvolutionBanner] = useState('');
   const [showEvolutionTrial, setShowEvolutionTrial] = useState(false);
+  const [requestedAcademyTab, setRequestedAcademyTab] = useState<{
+    tab: 'bond' | 'squad' | 'ctf' | 'drills' | 'codex';
+    nonce: number;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const operationsRef = useRef<HTMLDivElement | null>(null);
   const careDeckRef = useRef<HTMLDivElement | null>(null);
   const gearBayRef = useRef<HTMLDivElement | null>(null);
+  const aiConsoleRef = useRef<HTMLDivElement | null>(null);
+  const academyRef = useRef<HTMLDivElement | null>(null);
 
   // Tick every 1s while any cooldown is active so timers count down smoothly
   useEffect(() => {
@@ -250,6 +445,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     activeDomainXp
   );
   const tier2GearCount = countEquippedTier2Gear(activeCompanion, equippedGear[activeCompanion]);
+  const companionEvolutionPoints = monthlyCtfState.evolutionPoints[activeCompanion] ?? 0;
   const readiness = evaluateDeepEvolutionReadiness({
     profile,
     currentStage: currentUnlockedStage,
@@ -259,6 +455,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     highGradeOpsCount: highGradeOpsCounts[activeCompanion],
     domainXp: activeDomainXp,
     equippedTier2GearCount: tier2GearCount,
+    evolutionPoints: companionEvolutionPoints,
   });
   const slotItems =
     activeBayTab === 'head' || activeBayTab === 'rig' || activeBayTab === 'module'
@@ -381,10 +578,38 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width - 0.5;
     const relY = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({ x: -relY * 7, y: relX * 9 });
+    setTilt({ x: -relY * 3.5, y: relX * 4.5 });
+    setPointerTarget({
+      x: Math.max(-1, Math.min(1, relX * 2)),
+      y: Math.max(-1, Math.min(1, relY * 2)),
+    });
+  };
+
+  const handlePetGotchi = () => {
+    const lines = PET_REACTION_LINES[activeCompanion];
+    const line = lines[petCount % lines.length];
+    setPetCount((c) => c + 1);
+    triggerMotion('pet', 850, line);
   };
 
   const actorProfile = GOTCHI_AI_ACTORS[activeCompanion];
+  const activeHatLens = cyberBondState.activeHatLens[activeCompanion] ?? 'purple-mentor';
+  const activeLensMeta = HAT_LENS_META[activeHatLens];
+  const activeMemories = cyberBondState.bondMemories[activeCompanion] ?? [];
+  const activeCompletedDrills = cyberBondState.completedDrillIds[activeCompanion] ?? [];
+  const activeCodex = cyberBondState.learnedCodex[activeCompanion] ?? [];
+  const activeCyberIq = cyberBondState.cyberIq[activeCompanion] ?? { red: 30, blue: 30, ethical: 30 };
+  const activeBondTier = evaluateBondTier({
+    bondScore: activeVitals.bond,
+    memoryCount: activeMemories.length,
+    completedDrillCount: activeCompletedDrills.length,
+  });
+  const activeOverallIq = computeOverallCyberIq(
+    activeCyberIq,
+    activeBondTier.tier,
+    activeCodex.length
+  );
+  const activeConversation = cyberBondState.conversationHistory[activeCompanion] ?? [];
 
   const handleAskCompanionDirect = async (promptText: string) => {
     const cleaned = promptText.trim();
@@ -439,6 +664,26 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     }
 
     try {
+      const squadContext = buildCompanionSquadContext({
+        leadCompanionId: activeCompanion,
+        promptText: cleaned,
+        squadState: gotchiSquadState,
+      });
+      const bondContext = {
+        ...buildCompanionIntelligenceContext({
+          companionId: activeCompanion,
+          bondState: cyberBondState,
+          vitals: activeVitals,
+        }),
+        squadContext,
+      };
+      onRecordConversationTurn(activeCompanion, {
+        id: `op-${Date.now()}`,
+        role: 'operator',
+        hatLens: activeHatLens,
+        text: cleaned,
+        timestamp: new Date().toISOString(),
+      });
       const resp = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -446,8 +691,10 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           prompt: cleaned,
           companion: activeCompanion,
           targetLanguage: cockpitShellTarget,
-          routingMode: 'auto',
+          routingMode: aiBrainTier === 'upgraded' ? 'auto' : 'local-only',
+          aiBrainTier,
           sensitiveData: false,
+          bondContext,
         }),
       });
       const { data } = await safeReadJsonResponse<Record<string, any>>(resp);
@@ -468,6 +715,13 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           setReactionText(
             `${profile.name}: Cloud AI credits depleted — top up in AI Studio (ai.studio/projects) or run local :8080.`
           );
+        } else if (
+          data?.code === 'GEMINI_BILLING_ACCOUNT_ISSUE' ||
+          data?.code === 'GEMINI_KEY_INVALID'
+        ) {
+          setReactionText(
+            `${profile.name}: Check Gemini API key or billing in Settings > Secrets — Offline Script Studio & local :8080 remain ready.`
+          );
         } else {
           setReactionText(`${profile.name}: AI model standing by — check Script Studio or USB Vault.`);
         }
@@ -475,14 +729,42 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       }
 
       const engineLabel = data?.routeInfo?.engineLabel || 'Hybrid AI Router';
+      const replyTitle = data.title || `${profile.name} Defensive Answer`;
+      const replyExplanation = data.explanation || '';
+      const replyCode = typeof data.code === 'string' ? data.code : '';
+      const replyShell = data.shell || cockpitShellTarget;
+      const consultedList = squadContext.recruitedForPrompt.map((r) => ({
+        name: r.name,
+        reason: r.reason,
+        tools: r.tools,
+      }));
       setAiReply({
         actorName: profile.name,
-        title: data.title || `${profile.name} Defensive Answer`,
-        explanation: data.explanation || '',
-        code: typeof data.code === 'string' ? data.code : '',
+        title: replyTitle,
+        explanation: replyExplanation,
+        code: replyCode,
         engineLabel,
-        shellLabel: data.shell || cockpitShellTarget,
+        shellLabel: replyShell,
         prompt: cleaned,
+        consultedSpecialists: consultedList.length > 0 ? consultedList : undefined,
+      });
+      if (squadContext.recruitedForPrompt.length > 0) {
+        onConsultSquadInChat(
+          activeCompanion,
+          squadContext.recruitedForPrompt.map((r) => r.companionId),
+          cleaned
+        );
+      }
+      onRecordConversationTurn(activeCompanion, {
+        id: `pet-${Date.now()}`,
+        role: 'companion',
+        hatLens: activeHatLens,
+        title: replyTitle,
+        text: replyExplanation || replyTitle,
+        code: replyCode || undefined,
+        shellLabel: replyShell,
+        engineLabel,
+        timestamp: new Date().toISOString(),
       });
       setReactionText(
         data.explanation
@@ -518,11 +800,6 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     setQuickPrompt('');
   };
 
-  const motionClass =
-    motionState === 'idle'
-      ? `animate-gotchi-idle-${activeCompanion}`
-      : `animate-gotchi-${motionState}`;
-
   const stageGlowStyle =
     evolution.current.stage >= 5
       ? 'shadow-[0_0_55px_-12px_rgba(230,92,46,0.45)] border-[var(--cp-accent)]'
@@ -530,59 +807,67 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       ? 'shadow-[0_0_40px_-14px_rgba(20,184,166,0.35)] border-[var(--cp-secondary)]'
       : 'border-[var(--cp-border)]';
 
-  return (
-    <section aria-label="Aussie Cyberpunk Companion Cockpit" className="cockpit-section space-y-7">
-      {/* Cockpit Header & Species Switcher */}
-      <div className="cockpit-hero-bar flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[var(--cp-border)] pb-6">
-        <div className="space-y-1.5">
-          <p className="text-xs font-mono text-[var(--cp-accent)]">
-            Outback Tactical Cockpit · Stage {evolution.current.stage} of 6 · Mood: {mood}
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#F8FAFC] text-balance">
-            {profile.name} — {evolution.current.title}
-          </h1>
-          <p className="cockpit-tagline text-sm text-[var(--cp-muted)] max-w-2xl leading-relaxed">{profile.tagline}</p>
-        </div>
+  const liveDialogueLine =
+    reactionText ||
+    (cyberBondState.operatorCallsign &&
+    cyberBondState.operatorCallsign !== 'Operator' &&
+    idleSpeechIndex % 2 === 0
+      ? `Hey ${cyberBondState.operatorCallsign}! ${profile.idleLines[idleSpeechIndex % profile.idleLines.length]}`
+      : profile.idleLines[idleSpeechIndex % profile.idleLines.length]);
 
-        <div
-          role="tablist"
-          aria-label="Select active companion"
-          data-testid="gotchi-selector-tablist"
-          className="grid grid-cols-2 sm:grid-cols-3 gap-1 p-1 bg-[#11161D] border border-[#24303D] rounded-lg w-full lg:w-auto shrink-0"
-        >
-          {COMPANION_PROFILES.map((item) => {
-            const selected = item.id === activeCompanion;
-            const itemStage = unlockedStages[item.id] ?? 1;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                data-testid={`select-gotchi-${item.id}`}
-                aria-selected={selected}
-                title={`${item.name} — ${item.role}`}
-                onClick={() => {
-                  onSelectCompanion(item.id);
-                  setReactionText('');
-                  setEvolutionBanner('');
-                }}
-                className={`px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap text-center focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                  selected
-                    ? ''
-                    : 'text-[#9FB0C3] hover:text-white hover:bg-[#19222D]'
-                }`}
-                style={
-                  selected
-                    ? { backgroundColor: 'var(--cp-accent)', color: 'var(--cp-accent-fg)' }
-                    : undefined
-                }
-              >
-                {item.name} · S{itemStage}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+  const pi5AvatarBudget = computePi5AvatarBudget(
+    pi5ProfileId,
+    pi5Telemetry?.cpuTempC ?? null,
+    reducedMotion
+  );
+  const activeAvatarState = deriveDynamicGotchiAvatarState({
+    companionId: activeCompanion,
+    mood,
+    action: motionState,
+    energy: activeVitals.energy,
+    happiness: activeVitals.happiness,
+    bond: activeVitals.bond,
+    stage: evolution.current.stage,
+    xp,
+    currentStageMinXp: evolution.current.minXp,
+    nextStageMinXp: evolution.next?.minXp ?? null,
+    cpuTempC: pi5Telemetry?.cpuTempC ?? null,
+    profileId: pi5ProfileId,
+  });
+
+  const handlePulseScanReaction = () => {
+    setMotionState('skill');
+    setReactionText(
+      `${profile.name} runs a rapid Pi 5 telemetry & spectrum sweep — ${activeAvatarState.xpProgressPercent}% toward next evolution.`
+    );
+    window.setTimeout(() => {
+      setMotionState((curr) => (curr === 'skill' ? 'idle' : curr));
+    }, 2400);
+  };
+
+  return (
+    <section aria-label="Aussie Cyberpunk Companion Cockpit" className="cockpit-section space-y-6">
+      {/* Raspberry Pi 5 Standalone Dashboard Header, Telemetry Strip & 6-Gotchi Dynamic Avatar Roster */}
+      <Pi5DashboardHeader
+        activeCompanion={activeCompanion}
+        onSelectCompanion={(id) => {
+          onSelectCompanion(id);
+          setReactionText('');
+          setEvolutionBanner('');
+        }}
+        companionXp={companionXp}
+        unlockedStages={unlockedStages}
+        vitals={vitals}
+        appearances={appearances}
+        activeMotionState={motionState}
+        capturesCount={captures.length}
+        pi5ProfileId={pi5ProfileId}
+        onSelectPi5Profile={setPi5ProfileId}
+        onTelemetryUpdate={handlePi5TelemetryUpdate}
+        onOpenPi5Studio={onOpenPi5Studio}
+        reducedMotion={reducedMotion}
+        onOpenToolsHub={onOpenToolsHub}
+      />
 
       {evolutionBanner && (
         <div
@@ -607,24 +892,16 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         {/* Left: Animated 3D Tamagotchi / Kaiju Pedestal & Care Deck */}
         <div className="lg:col-span-5 bg-[#11161D] border border-[#24303D] rounded-xl overflow-hidden">
-          {/* Live Character Bay */}
+          {/* Live Character Bay — 100% clear, unobstructed portrait brought to life */}
           <div
             className={`studio-stage-3d relative bg-[#0B0F14] aspect-square overflow-hidden flex items-center justify-center border-b transition-all duration-300 ${stageGlowStyle}`}
             onMouseMove={handleMouseMove}
-            onMouseLeave={() => setTilt({ x: 0, y: 0 })}
+            onMouseLeave={() => {
+              setTilt({ x: 0, y: 0 });
+              setPointerTarget({ x: 0, y: 0 });
+            }}
             data-testid="companion-3d-stage"
           >
-            {/* Subtle Cockpit Corner Framing Brackets */}
-            <div className="pointer-events-none absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-[#E65C2E]/60 z-10" />
-            <div className="pointer-events-none absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-[#14B8A6]/60 z-10" />
-
-            {/* Top Speech Dialogue Strip */}
-            <div className="absolute top-3 inset-x-10 z-10 flex justify-center pointer-events-none">
-              <div className="bg-[#090C10]/85 backdrop-blur-xs border border-[#2A3746] rounded-lg px-3.5 py-1.5 text-[11px] font-mono text-[#E2E8F0] text-center max-w-full truncate">
-                {reactionText || profile.idleLines[idleSpeechIndex % profile.idleLines.length]}
-              </div>
-            </div>
-
             <div
               className="studio-figure-card w-full h-full relative"
               style={{
@@ -632,15 +909,20 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               }}
             >
               {!imageErrorMap[evolution.activeImage] ? (
-                <img
-                  src={evolution.activeImage}
-                  alt={`${profile.name} Stage ${evolution.current.stage} ${evolution.current.title} 3D render`}
-                  referrerPolicy="no-referrer"
-                  onError={() =>
+                <LivingGotchiCanvas
+                  companionId={activeCompanion}
+                  companionName={profile.name}
+                  stageTitle={evolution.current.title}
+                  imageSrc={evolution.activeImage}
+                  imageFilter={buildGotchiImageFilter(activeAppearance)}
+                  action={motionState}
+                  mood={mood}
+                  pointerTarget={pointerTarget}
+                  frameCapFps={pi5AvatarBudget.targetFps}
+                  onPet={handlePetGotchi}
+                  onImageError={() =>
                     setImageErrorMap((prev) => ({ ...prev, [evolution.activeImage]: true }))
                   }
-                  style={{ filter: buildGotchiImageFilter(activeAppearance) }}
-                  className={`w-full h-full object-cover select-none transition-[filter] duration-300 ${motionClass}`}
                 />
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#1A232E] to-[#0B0F14] text-slate-200">
@@ -656,29 +938,67 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                 appearance={activeAppearance}
                 equippedHeadTier={equippedHeadTier}
               />
+            </div>
+          </div>
 
-              {/* Scrim for high-contrast character status */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-5 pt-14 pb-4">
-                <div className="flex items-end justify-between gap-3 text-white">
-                  <div className="min-w-0">
-                    <p className="text-xs font-mono text-[var(--cp-secondary)] tabular-nums">
-                      Stage {evolution.current.stage} of 6 · Level {levelInfo.level}
-                    </p>
-                    <p className="text-base font-display font-semibold tracking-tight">
-                      {evolution.current.title}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-300 leading-snug">
-                      {activeToneSpec.label} · {activeHairSpec.label}
-                      {activeAppearance.headwear !== 'none' ? ` · ${activeHeadSpec.label}` : ''}
-                    </p>
-                  </div>
-                  <div className="text-right font-mono text-xs text-slate-200 tabular-nums shrink-0">
-                    <div>{xp} XP</div>
-                    <div className="text-[#FDBA74]">Rating {stats.powerRating}</div>
-                  </div>
-                </div>
+          {/* Below-Stage Character Readout & Live Dialogue (zero overlay on portrait) */}
+          <div
+            className="px-5 pt-4 pb-3.5 border-b border-[#1E2936] space-y-2.5 bg-[#0E131A]"
+            data-testid="companion-below-stage-readout"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-mono text-[var(--cp-secondary)] tabular-nums">
+                  Stage {evolution.current.stage} of 6 · Level {levelInfo.level}
+                </p>
+                <p className="text-base font-display font-semibold tracking-tight text-[#F8FAFC] truncate">
+                  {evolution.current.title}
+                </p>
+                <p className="text-[11px] font-mono text-[#8A9DB2] leading-snug truncate">
+                  {activeToneSpec.label} · {activeHairSpec.label}
+                  {activeAppearance.headwear !== 'none' ? ` · ${activeHeadSpec.label}` : ''}
+                </p>
+              </div>
+              <div className="text-right font-mono text-xs text-[#E2E8F0] tabular-nums shrink-0">
+                <div>{xp} XP</div>
+                <div className="text-[#FDBA74]">Rating {stats.powerRating}</div>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2632] pt-2.5">
+              <span
+                className="text-[11px] font-mono tabular-nums"
+                style={{ color: activeAvatarState.ringColor }}
+                data-testid="active-avatar-expression"
+              >
+                Expression: {activeAvatarState.expressionLabel} · {pi5AvatarBudget.targetFps} FPS
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="avatar-quick-pat-btn"
+                  onClick={handlePetGotchi}
+                  className="px-2 py-1 rounded-md text-[11px] font-medium bg-[#17202B] hover:bg-[#223041] border border-[#2A3748] text-[#E2E8F0] transition-colors"
+                >
+                  Pat
+                </button>
+                <button
+                  type="button"
+                  data-testid="avatar-quick-scan-btn"
+                  onClick={handlePulseScanReaction}
+                  className="px-2 py-1 rounded-md text-[11px] font-medium bg-[#17202B] hover:bg-[#223041] border border-[#2A3748] text-[#5EEAD4] transition-colors"
+                >
+                  Pulse Scan
+                </button>
+              </div>
+            </div>
+
+            <p
+              className="text-xs text-[#CBD5E1] leading-relaxed border-t border-[#1C2632] pt-2"
+              data-testid="companion-speech-line"
+            >
+              “{liveDialogueLine}”
+            </p>
           </div>
 
           {/* Tamagotchi Vitals & Care Controls */}
@@ -847,6 +1167,34 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       </li>
                     ))}
                   </ul>
+                  <div className="pt-2 border-t border-[#1D2733]">
+                    <button
+                      type="button"
+                      data-testid="evolution-ctf-ep-row"
+                      onClick={() => {
+                        setRequestedAcademyTab({ tab: 'ctf', nonce: Date.now() });
+                        academyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="w-full text-left px-1.5 py-1.5 rounded hover:bg-[#161E28] transition-colors space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#FDE68A]">
+                          <Sparkles className="w-3 h-3 text-[#F59E0B] shrink-0" aria-hidden="true" />
+                          {readiness.ctfSurgeReady
+                            ? 'CTF Evolution Surge Ready!'
+                            : 'Monthly CTF Evolution Points (Alt Path)'}
+                        </span>
+                        <span className="font-mono tabular-nums text-[#5EEAD4]">
+                          {readiness.evolutionPoints} / {readiness.requiredEvolutionPoints} EP
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[#8A9DB2] pl-4.5">
+                        {readiness.ctfSurgeReady
+                          ? 'XP, Bond & CTF Evolution Points met — trigger Evolution Trial now!'
+                          : 'Solve Monthly CTFs to earn XP + EP and fast-track evolution →'}
+                      </p>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -939,60 +1287,160 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           </div>
         </div>
 
-        {/* Right: Actionable Field Operations Arena, Plain-English Prompt Deck & Modular Gear Bay */}
+        {/* Right: Cyber Pet Bond & Intelligence Studio, Live AI Actor Console, Field Ops & Gear Bay */}
         <div className="lg:col-span-7 space-y-6">
-          <div ref={operationsRef}>
-            <FieldOperationRunner
-              profile={profile}
-              activeCompanion={activeCompanion}
-              stage={evolution.current.stage}
-              stageTitle={evolution.current.title}
-              powerRating={stats.powerRating}
-              vitals={activeVitals}
-              domainXp={activeDomainXp}
-              skillMastery={skillMastery}
-              lastSkillId={lastSkillIds[activeCompanion]}
-              currentStreak={operationStreaks[activeCompanion]}
-              cooldowns={cooldowns}
-              nowMs={nowMs}
-              captures={captures}
-              checklist={checklist}
-              events={events}
-              operationReceipts={operationReceipts}
-              onOperationStateChange={(active, message) => {
-                setMotionState(active ? 'skill' : 'idle');
-                if (message) setReactionText(message);
-              }}
-              onCommitOperationTally={(payload) => {
-                onCommitOperationTally(payload);
-                setNowMs(Date.now());
+          <div ref={academyRef}>
+          <CyberBondAcademyPanel
+            profile={profile}
+            activeCompanion={activeCompanion}
+            vitals={activeVitals}
+            bondState={cyberBondState}
+            cooldowns={cooldowns}
+            nowMs={nowMs}
+            onUpdateCallsign={(callsign) => {
+              onUpdateCallsign(callsign);
+              setReactionText(`${profile.name}: Callsign locked — great to sync with you, ${callsign}!`);
+            }}
+            onSelectHatLens={(companionId, lens) => {
+              onSelectHatLens(companionId, lens);
+              setReactionText(
+                `${profile.name} switched neural focus to ${HAT_LENS_META[lens].shortLabel}.`
+              );
+            }}
+            onRunBondRitual={(companionId, ritualId) => {
+              const res = onRunBondRitual(companionId, ritualId);
+              setNowMs(Date.now());
+              if (res.ok) {
+                triggerMotion(ritualId === 'favorite-treat' ? 'feed' : 'play', 850, res.message);
+              } else {
+                setReactionText(res.message);
+              }
+              return res;
+            }}
+            onAddMemory={(companionId, text, category) => {
+              const res = onAddMemory(companionId, text, category);
+              if (res.ok) {
                 triggerMotion(
                   'play',
-                  800,
-                  `Grade ${payload.receipt.grade} on ${payload.receipt.skillName}: +${payload.receipt.totalXp} XP delivered!`
+                  750,
+                  `${profile.name} stored your memory note (+2 Bond)!`
                 );
-              }}
-            />
+              }
+              return res;
+            }}
+            onRemoveMemory={onRemoveMemory}
+            onSubmitDrill={(companionId, drill, selectedOptionId) => {
+              const res = onSubmitCyberDrill(companionId, drill, selectedOptionId);
+              triggerMotion(
+                res.correct ? 'play' : 'skill',
+                900,
+                res.correct
+                  ? `${profile.name} mastered ${drill.mitreOrOwaspRef}: +${res.iqEarned} IQ, +${res.bondEarned} Bond!`
+                  : `${profile.name} logged your Purple Team review (+${res.iqEarned} IQ).`
+              );
+              return res;
+            }}
+            onAskCompanionTopic={(prompt) => {
+              aiConsoleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              void handleAskCompanionDirect(prompt);
+            }}
+            ctfState={monthlyCtfState}
+            onSubmitCtfFlag={(companionId, challenge, submittedFlag) => {
+              const res = onSubmitCtfFlag(companionId, challenge, submittedFlag);
+              if (res.ok && !res.alreadySolved) {
+                triggerMotion(
+                  'play',
+                  950,
+                  `${profile.name} captured ${challenge.category} flag: +${res.xpAwarded} XP & +${res.epAwarded} EP!`
+                );
+              }
+              return res;
+            }}
+            onRevealCtfHint={onRevealCtfHint}
+            requestedSubTab={requestedAcademyTab}
+            squadState={gotchiSquadState}
+            onChangePreferredSquadCap={onChangePreferredSquadCap}
+            onDeploySquadOperation={(plan, title) => {
+              const res = onDeploySquadOperation(plan, title);
+              triggerMotion(
+                'play',
+                950,
+                `${profile.name} completed ${plan.squadMembers.length}-Gotchi op: +${res.receipt.xpPerMember} XP & +${res.receipt.epPerMember} EP each!`
+              );
+              return res;
+            }}
+            onAskSquadInChat={(prompt) => {
+              aiConsoleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              void handleAskCompanionDirect(prompt);
+            }}
+          />
           </div>
 
-          {/* Live Gotchi AI Actor Console — Platygotchi, Koalagotchi & Gatorgotchi as AI Faces */}
+          {/* Live Gotchi AI Actor Console — Bonded Red/Blue/Ethical Cybersecurity Partner */}
           <div
+            ref={aiConsoleRef}
             data-testid="cockpit-gotchi-ai-console"
             className="bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-4"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-display font-semibold text-[#F8FAFC]">
-                  Speak Directly to {profile.name} · {actorProfile.actorTitle}
+                  Speak Directly to {profile.name} · {activeLensMeta.shortLabel}
                 </h2>
                 <p className="text-xs text-[#9FB0C3] mt-0.5">
-                  {profile.name} is the live face and voice for your Hybrid AI (Dual Standby Gemma 4 E4B ↔ Qwen 3.5 27B/14B + Frontier Cloud).
+                  Bonded Tier {activeBondTier.tier} ({activeBondTier.title}) · Cyber IQ{' '}
+                  <span className="font-mono tabular-nums text-[#FDBA74]">{activeOverallIq}</span> ·
+                  Synced with {activeMemories.length} personal memories &amp; {activeCodex.length} Codex modules.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#5EEAD4] whitespace-nowrap">
                 <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
-                {actorProfile.preferredStandbySlot} ↔ Cloud
+                {aiBrainTier === 'stock'
+                  ? 'Stock PlatyPiOS · $0 Local'
+                  : 'Big Brain Pro · Pay-to-Play'}
               </span>
+            </div>
+
+            {/* Stock PlatyPiOS ($0) vs Upgraded Big Brain (Pay-to-Play) Mode Selector */}
+            <div
+              data-testid="cockpit-ai-tier-selector"
+              role="radiogroup"
+              aria-label="Choose Stock PlatyPiOS AI or Upgraded Big Brain Agents"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+            >
+              {(['stock', 'upgraded'] as const).map((tierId) => {
+                const spec = AI_BRAIN_TIER_SPECS[tierId];
+                const selected = aiBrainTier === tierId;
+                return (
+                  <button
+                    key={tierId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`cockpit-ai-tier-${tierId}`}
+                    onClick={() => setAiBrainTier(tierId)}
+                    className={`text-left rounded-lg border p-3 transition-colors space-y-1 ${
+                      selected
+                        ? tierId === 'stock'
+                          ? 'border-[#14B8A6] bg-[#0B1C1B]/65'
+                          : 'border-[#E65C2E] bg-[#1C120D]/70'
+                        : 'border-[#222D3A] bg-[#0B0F14] hover:border-[#334155]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#F8FAFC]">{spec.name}</span>
+                      <span
+                        className={`text-[10px] font-mono font-semibold ${
+                          tierId === 'stock' ? 'text-[#4ADE80]' : 'text-[#FDBA74]'
+                        }`}
+                      >
+                        {spec.priceLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#9FB0C3] leading-snug">{spec.engines}</p>
+                  </button>
+                );
+              })}
             </div>
 
             <div
@@ -1002,11 +1450,14 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               <div className="flex flex-wrap items-center gap-2 text-[#CBD5E1]">
                 <Coins className="w-3.5 h-3.5 text-[#FDBA74]" aria-hidden="true" />
                 <span>
-                  Free Monthly Big AI:{' '}
+                  {aiBrainTier === 'stock' ? 'Stock AI Cost:' : 'Free Monthly Big AI:'}{' '}
                   <strong className="font-mono text-[#5EEAD4] tabular-nums">
-                    {aiWallet ? `${aiWallet.freeCoinsRemaining}/${aiWallet.monthlyFreeLimit}` : '500/500'}
-                  </strong>{' '}
-                  coins
+                    {aiBrainTier === 'stock'
+                      ? '$0 (Local / Playbooks)'
+                      : aiWallet
+                      ? `${aiWallet.freeCoinsRemaining}/${aiWallet.monthlyFreeLimit} coins`
+                      : '500/500 coins'}
+                  </strong>
                 </span>
                 <span className="text-[#475569]">·</span>
                 <span>
@@ -1023,7 +1474,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-[#F8FAFC] transition-colors whitespace-nowrap"
               >
                 <Store className="w-3 h-3 text-[#5EEAD4]" aria-hidden="true" />
-                Buy / Redeem AI Tokens
+                {aiBrainTier === 'upgraded' ? 'Top Up Big Brain Tokens' : 'Upgrade / Buy Tokens'}
               </button>
             </div>
 
@@ -1144,6 +1595,23 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       </span>
                     </div>
                   </div>
+                  {aiReply.consultedSpecialists && aiReply.consultedSpecialists.length > 0 && (
+                    <div
+                      data-testid="cockpit-squad-assist-banner"
+                      className="rounded-md bg-[#111923] border border-[#2C3F54] px-3 py-2 text-[11px] text-[#CBD5E1] space-y-0.5"
+                    >
+                      <p className="font-mono text-[#5EEAD4]">
+                        Squad Specialist Consult: {aiReply.actorName} teamed up with{' '}
+                        {aiReply.consultedSpecialists.map((s) => s.name).join(' + ')} (+4% Pairwise
+                        Synergy)
+                      </p>
+                      <p className="text-[10px] text-[#9FB0C3]">
+                        {aiReply.consultedSpecialists
+                          .map((s) => `${s.name}: ${s.tools.join(', ')}`)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  )}
                   {aiReply.explanation && (
                     <p className="text-xs text-[#CBD5E1] leading-relaxed">{aiReply.explanation}</p>
                   )}
@@ -1252,9 +1720,48 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               );
             })()}
 
+            {activeConversation.length > 0 && (
+              <div
+                data-testid="companion-conversation-thread"
+                className="rounded-lg bg-[#090D12] border border-[#222D3A] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-[#8A9DB2]">
+                    Recent Bonded Thread ({activeConversation.length} turns · remembers context)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onClearConversationHistory(activeCompanion)}
+                    className="text-[11px] text-[#8A9DB2] hover:text-[#FDBA74] transition-colors"
+                  >
+                    Clear Thread
+                  </button>
+                </div>
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {activeConversation.slice(-6).map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`text-xs rounded-md px-3 py-2 leading-relaxed ${
+                        turn.role === 'operator'
+                          ? 'bg-[#141D28] text-[#E2E8F0] ml-4'
+                          : 'bg-[#0E1A1E] text-[#CBD5E1] mr-4 border border-[#14B8A6]/25'
+                      }`}
+                    >
+                      <span className="font-mono text-[10px] text-[#5EEAD4] block mb-0.5">
+                        {turn.role === 'operator'
+                          ? cyberBondState.operatorCallsign || 'Operator'
+                          : `${profile.name} · ${HAT_LENS_META[turn.hatLens].shortLabel}`}
+                      </span>
+                      {turn.text}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
-              <span className="text-xs text-[#8A9DB2]">Try:</span>
-              {profile.samplePrompts.map((sample) => (
+              <span className="text-xs text-[#8A9DB2]">Try ({activeLensMeta.shortLabel}):</span>
+              {activeLensMeta.starterPrompts.map((sample) => (
                 <button
                   key={sample}
                   type="button"
@@ -1270,6 +1777,40 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               <span>Latest activity: {recentLog}</span>
               <span className="font-mono tabular-nums text-[#9FB0C3]">{actorProfile.specialtyBadge}</span>
             </div>
+          </div>
+
+          <div ref={operationsRef}>
+            <FieldOperationRunner
+              profile={profile}
+              activeCompanion={activeCompanion}
+              stage={evolution.current.stage}
+              stageTitle={evolution.current.title}
+              powerRating={stats.powerRating}
+              vitals={activeVitals}
+              domainXp={activeDomainXp}
+              skillMastery={skillMastery}
+              lastSkillId={lastSkillIds[activeCompanion]}
+              currentStreak={operationStreaks[activeCompanion]}
+              cooldowns={cooldowns}
+              nowMs={nowMs}
+              captures={captures}
+              checklist={checklist}
+              events={events}
+              operationReceipts={operationReceipts}
+              onOperationStateChange={(active, message) => {
+                setMotionState(active ? 'skill' : 'idle');
+                if (message) setReactionText(message);
+              }}
+              onCommitOperationTally={(payload) => {
+                onCommitOperationTally(payload);
+                setNowMs(Date.now());
+                triggerMotion(
+                  'play',
+                  800,
+                  `Grade ${payload.receipt.grade} on ${payload.receipt.skillName}: +${payload.receipt.totalXp} XP delivered!`
+                );
+              }}
+            />
           </div>
 
           {/* Modular Gear, Skin/Tone & Cyber-Style Bay */}

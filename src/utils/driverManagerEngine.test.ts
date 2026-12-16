@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildDriverInstallScript,
+  diagnoseDetectedHardwareLines,
+  EXTERNAL_ADAPTER_DRIVERS,
+  isValidSafeHttpsUrl,
+  lookupExternalAdapterDrivers,
+  SAFE_MODULE_NAME_REGEX,
+  SAFE_PKG_NAME_REGEX,
+} from './driverManagerEngine.ts';
+import { probeHostHardwareAndDrivers, verifyAndInstallDriverOnHost } from './driverManagerServer.ts';
+
+test('All catalog driver entries have valid HTTPS URLs and safe allowlisted package/module names', () => {
+  assert.ok(EXTERNAL_ADAPTER_DRIVERS.length >= 14);
+  for (const driver of EXTERNAL_ADAPTER_DRIVERS) {
+    for (const spec of Object.values(driver.osSpecs)) {
+      assert.ok(isValidSafeHttpsUrl(spec.officialUrl), `Expected HTTPS URL for ${driver.id}/${spec.os}`);
+      for (const mod of spec.kernelModules) {
+        assert.ok(SAFE_MODULE_NAME_REGEX.test(mod), `Unsafe module name ${mod} in ${driver.id}`);
+      }
+      if (spec.os === 'kali-debian' || spec.os === 'arch-blackarch') {
+        for (const pkg of spec.packages) {
+          assert.ok(SAFE_PKG_NAME_REGEX.test(pkg), `Unsafe Linux package name ${pkg} in ${driver.id}`);
+        }
+      }
+    }
+  }
+});
+
+test('lookupExternalAdapterDrivers resolves USB VID:PID, Windows PnP IDs, chipsets, and adapter names', () => {
+  const alfa = lookupExternalAdapterDrivers({ query: '0bda:8812' });
+  assert.equal(alfa[0]?.id, 'rtl8812au-8821au');
+
+  const winId = lookupExternalAdapterDrivers({ query: 'USB\\VID_10C4&PID_EA60\\0001' });
+  assert.equal(winId[0]?.id, 'cp210x-serial');
+
+  const sdr = lookupExternalAdapterDrivers({ query: 'RTL-SDR V4', category: 'sdr-rf' });
+  assert.equal(sdr[0]?.id, 'rtlsdr-v3-v4');
+
+  const bt = lookupExternalAdapterDrivers({ query: 'TP-Link UB500', category: 'bluetooth' });
+  assert.equal(bt[0]?.id, 'bt-rtl8761b-csr8510');
+});
+
+test('diagnoseDetectedHardwareLines flags missing vs loaded kernel drivers accurately', () => {
+  const lsusbSample = [
+    'Bus 001 Device 004: ID 0cf3:9271 Qualcomm Atheros Communications AR9271 802.11n',
+    'Bus 001 Device 005: ID 0bda:8812 Realtek Semiconductor Corp. RTL8812AU 802.11a/b/g/n/ac',
+    'Bus 001 Device 006: ID 0bda:2838 Realtek Semiconductor Corp. RTL2838 DVB-T',
+  ];
+
+  const report = diagnoseDetectedHardwareLines({
+    usbLines: lsusbSample,
+    loadedModules: ['ath9k_htc', 'cfg80211'],
+  });
+
+  assert.equal(report.length, 3);
+  const ar = report.find((d) => d.driverId === 'ar9271-ath9k');
+  const rtl = report.find((d) => d.driverId === 'rtl8812au-8821au');
+  const sdr = report.find((d) => d.driverId === 'rtlsdr-v3-v4');
+
+  assert.equal(ar?.status, 'installed');
+  assert.equal(rtl?.status, 'missing-driver');
+  assert.equal(sdr?.status, 'needs-verify');
+});
+
+test('buildDriverInstallScript and server verify/probe endpoints work safely', async () => {
+  const rtl = EXTERNAL_ADAPTER_DRIVERS.find((d) => d.id === 'rtl8812au-8821au')!;
+  const linuxScript = buildDriverInstallScript(rtl, 'kali-debian');
+  assert.ok(linuxScript.filename.endsWith('.sh'));
+  assert.ok(linuxScript.content.includes('realtek-rtl88xxau-dkms'));
+
+  const winScript = buildDriverInstallScript(rtl, 'windows');
+  assert.ok(winScript.filename.endsWith('.ps1'));
+  assert.ok(winScript.content.includes('pnputil'));
+
+  const probe = await probeHostHardwareAndDrivers();
+  assert.ok(typeof probe.platform === 'string' && probe.platform.length > 0);
+  assert.ok(Array.isArray(probe.detectedUsbLines));
+
+  const badInstall = await verifyAndInstallDriverOnHost({
+    driverId: 'nonexistent; rm -rf /',
+    targetOs: 'kali-debian',
+    executeOnHost: false,
+  });
+  assert.equal(badInstall.ok, false);
+
+  const validCheck = await verifyAndInstallDriverOnHost({
+    driverId: 'cp210x-serial',
+    targetOs: 'kali-debian',
+    executeOnHost: false,
+  });
+  assert.equal(validCheck.ok, true);
+  assert.ok(validCheck.scriptFilename.includes('cp210x'));
+});

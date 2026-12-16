@@ -17,6 +17,7 @@ import {
 import { decodeHexToUtf8AndDecimal } from './workbenchLogic.ts';
 import { validateWiresharkDisplayFilter } from './wiresharkNpcapLogic.ts';
 import { scanScriptSafety } from './scriptStudioLogic.ts';
+import { STAGE_EVOLUTION_POINTS_THRESHOLD } from './monthlyCtfEngine.ts';
 
 export type SkillDomainTrack = 'analysis' | 'wireless' | 'defense';
 
@@ -150,6 +151,9 @@ export interface DeepEvolutionReadiness {
   canEvolve: boolean;
   checks: DeepEvolutionGate[];
   completedPercent: number;
+  evolutionPoints: number;
+  requiredEvolutionPoints: number;
+  ctfSurgeReady: boolean;
 }
 
 export const INITIAL_DOMAIN_XP: Record<CompanionId, DomainXpMap> = {
@@ -2295,12 +2299,22 @@ export function evaluateDeepEvolutionReadiness(params: {
   highGradeOpsCount: number;
   domainXp: DomainXpMap;
   equippedTier2GearCount: number;
+  evolutionPoints?: number;
 }): DeepEvolutionReadiness {
   const nextStage =
     params.profile.evolutionStages.find((s) => s.stage === params.currentStage + 1) ?? null;
+  const evolutionPoints = Math.max(0, Math.floor(params.evolutionPoints ?? 0));
 
   if (!nextStage) {
-    return { nextStage: null, canEvolve: false, checks: [], completedPercent: 100 };
+    return {
+      nextStage: null,
+      canEvolve: false,
+      checks: [],
+      completedPercent: 100,
+      evolutionPoints,
+      requiredEvolutionPoints: 0,
+      ctfSurgeReady: false,
+    };
   }
 
   const primaryTrack: SkillDomainTrack =
@@ -2377,11 +2391,21 @@ export function evaluateDeepEvolutionReadiness(params: {
 
   const metCount = checks.filter((c) => c.met).length;
   const completedPercent = Math.round((metCount / checks.length) * 100);
+  const requiredEvolutionPoints = STAGE_EVOLUTION_POINTS_THRESHOLD[nextStage.stage] ?? 60;
+  const classicReady = checks.every((c) => c.met);
+  const ctfSurgeReady =
+    !classicReady &&
+    params.xp >= nextStage.minXp &&
+    params.bond >= nextStage.minBond &&
+    evolutionPoints >= requiredEvolutionPoints;
 
   return {
     nextStage,
-    canEvolve: checks.every((c) => c.met),
+    canEvolve: classicReady || ctfSurgeReady,
     checks,
-    completedPercent,
+    completedPercent: ctfSurgeReady ? 100 : completedPercent,
+    evolutionPoints,
+    requiredEvolutionPoints,
+    ctfSurgeReady,
   };
 }

@@ -42,10 +42,18 @@ import {
   heltecFrameToFusedDetection,
   heltecGpsToFusedGps,
 } from '../utils/sensorFusionEngine';
+import {
+  DEFAULT_T114_ADAPTER_STATE,
+  normalizeT114AdapterState,
+  PLATYPI_T114_ADAPTER_STORAGE_KEY,
+  T114_UF2_FIRMWARE_CATALOG,
+  type T114ExternalBleAdapterState,
+} from '../utils/t114Uf2FlasherEngine';
 
 interface HeltecT114BlePanelProps {
   onLoadHexPayload: (hexPayload: string, sourceLabel: string) => void;
   onCaptureCollected?: (capture: CaptureRecord, templateKey: string) => number;
+  onOpenDriversFlasher?: () => void;
   activeFusedGps?: FusedGpsFix | null;
   fusedDetectionCount?: number;
   onFusedBleFrame?: (detection: FusedRfDetection) => void;
@@ -89,6 +97,7 @@ function formatSpacedHex(hex: string): string {
 export const HeltecT114BlePanel: React.FC<HeltecT114BlePanelProps> = ({
   onLoadHexPayload,
   onCaptureCollected,
+  onOpenDriversFlasher,
   activeFusedGps = null,
   fusedDetectionCount = 0,
   onFusedBleFrame,
@@ -122,6 +131,22 @@ export const HeltecT114BlePanel: React.FC<HeltecT114BlePanelProps> = ({
   ]);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
+  const [boundAdapter, setBoundAdapter] = useState<T114ExternalBleAdapterState>(() => {
+    if (typeof window === 'undefined') return { ...DEFAULT_T114_ADAPTER_STATE };
+    try {
+      const raw = window.localStorage.getItem(PLATYPI_T114_ADAPTER_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_T114_ADAPTER_STATE };
+      return normalizeT114AdapterState(JSON.parse(raw) as Partial<T114ExternalBleAdapterState>);
+    } catch {
+      return { ...DEFAULT_T114_ADAPTER_STATE };
+    }
+  });
+
+  useEffect(() => {
+    if (boundAdapter.bound) {
+      setProfileId(T114_UF2_FIRMWARE_CATALOG[boundAdapter.activeFlavor].linkedProfileId);
+    }
+  }, [boundAdapter.bound, boundAdapter.activeFlavor]);
 
   const serialPortRef = useRef<SerialPortLike | null>(null);
   const serialReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
@@ -693,6 +718,16 @@ export const HeltecT114BlePanel: React.FC<HeltecT114BlePanelProps> = ({
             <Cpu className="w-3.5 h-3.5 text-[#14B8A6]" aria-hidden="true" />
             Probe USB
           </button>
+          {onOpenDriversFlasher && (
+            <button
+              type="button"
+              data-testid="t114-open-drivers-uf2-btn"
+              onClick={onOpenDriversFlasher}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#334155] bg-[#161E28] hover:border-[#14B8A6] text-[#5EEAD4] whitespace-nowrap"
+            >
+              <span>UF2 Flasher (Drivers)</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -722,12 +757,18 @@ export const HeltecT114BlePanel: React.FC<HeltecT114BlePanelProps> = ({
                 ? 'USB-C LIVE'
                 : bleCompanionConnected
                   ? 'BLE COMPANION'
-                  : isSweeping
-                    ? 'LAB SWEEP'
-                    : 'READY'}
+                  : boundAdapter?.bound
+                    ? `OS BOUND (${boundAdapter.activeFlavor === 'naughty-platypus' ? 'NP' : 'PLATYPUS'})`
+                    : isSweeping
+                      ? 'LAB SWEEP'
+                      : 'READY'}
             </span>
           </div>
-          <p className="text-[#CBD5E1] font-mono text-[11px] truncate">{connectedHardwareLabel}</p>
+          <p className="text-[#CBD5E1] font-mono text-[11px] truncate">
+            {boundAdapter?.bound && !serialConnected && !bleCompanionConnected
+              ? `External BLE Adapter Bound · ${boundAdapter.devicePath} (${boundAdapter.transport})`
+              : connectedHardwareLabel}
+          </p>
         </div>
 
         <div

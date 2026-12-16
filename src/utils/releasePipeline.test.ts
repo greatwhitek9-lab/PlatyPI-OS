@@ -7,6 +7,10 @@ import { execFileSync } from 'node:child_process';
 import {
   buildAllReleaseFiles,
   buildOfflineWebViewAssetsSync,
+  buildPi5BootfsBundleZipSync,
+  buildPi5BundledFlashInstallerSync,
+  buildPi5FlagshipKitZipBufferSync,
+  buildPi5OneShotInstallerBufferSync,
   computeReleaseSourceFingerprint,
   DEFAULT_ANDROID_OFFLINE_ENTRY_URL,
   ensureFreshReleaseFiles,
@@ -14,7 +18,11 @@ import {
   LAUNCH_PLATYPI_WIN_BAT,
   loadOrCreateReleaseSigningIdentity,
   PLATYPI_VENTOY_MASTER_PKG_FILENAME,
+  provisionFlashDriveDirectorySync,
+  provisionPi5AlongsideBootfsSync,
+  provisionPi5BootfsDirectorySync,
 } from './releasePipeline.ts';
+import { PI5_PRESETS } from './pi5ImageBuilderLogic.ts';
 import {
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   PLATYPI_RPI_SD_KIT_FILENAME,
@@ -259,6 +267,274 @@ describe('releasePipeline', () => {
       indexHtml.includes('wiresharkInstalled: false') && indexHtml.includes('findings: []'),
       'Offline shim must include schema-complete responses for Wireshark status and Wi-Fi adapter findings'
     );
+  });
+
+  it('provisions a complete ready-to-go flash drive directory directly with verifiers, ventoyignore, and live snapshot', () => {
+    const repoRoot = process.cwd();
+    const tmpUsbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-test-usb-'));
+    try {
+      const mockSnapshot = JSON.stringify({
+        version: '3.0',
+        exportedAt: new Date().toISOString(),
+        activeCompanion: 'platygotchi',
+        companionXp: { platygotchi: 100 },
+        captures: [{ id: 'cap-1', title: 'Test Wi-Fi beacon' }],
+      });
+
+      const res = provisionFlashDriveDirectorySync({
+        rootDir: repoRoot,
+        targetDir: tmpUsbDir,
+        includePiSdKit: true,
+        includeAndroidKit: true,
+        includeOfflineApk: true,
+        includeWiresharkDrivers: true,
+        includeVentoyIgnoreConfig: true,
+        workspaceSnapshotJson: mockSnapshot,
+        captureExports: [
+          { filename: 'deauth_sample.pcapng', content: 'PCAP_TEST_DATA_FRAME' },
+        ],
+      });
+
+      assert.ok(res.filesWritten >= 15, `Expected >=15 files written, got ${res.filesWritten}`);
+      assert.ok(res.totalBytes > 10_000, `Expected >10KB written, got ${res.totalBytes}`);
+      assert.ok(res.verifiedChecksums > 0, `Expected verified checksums > 0, got ${res.verifiedChecksums}`);
+      assert.deepEqual(res.checksumMismatches, [], 'Expected zero checksum mismatches');
+      assert.equal(res.snapshotWritten, true, 'Expected workspace snapshot to be written');
+      assert.equal(res.capturesWritten, 1, 'Expected 1 capture file written');
+
+      // Check root launchers
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'PlatyPi.exe')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'Launch-PlatyPi.sh')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'Launch-PlatyPi.bat')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'PlatyPi.apk')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'platypi_usb_snapshot.json')));
+
+      // Check verification and Ventoy helpers
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'VERIFY-FLASH-DRIVE.bat')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'verify-flash-drive.sh')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'ventoy', 'ventoy.json')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'platypi_system', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'downloads', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'wireshark', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'images', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'captures', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'captures', 'deauth_sample.pcapng')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, '.platypi-flash-receipt.json')));
+
+      // Check Wireshark helpers
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'wireshark', 'install_wireshark_npcap_win.bat')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'wireshark', 'install_wireshark_pi5.sh')));
+
+      // Validate POSIX executable bit on shell scripts if not Windows
+      if (process.platform !== 'win32') {
+        const statSh = fs.statSync(path.join(tmpUsbDir, 'Launch-PlatyPi.sh'));
+        assert.ok((statSh.mode & 0o111) !== 0, 'Launch-PlatyPi.sh must have executable bit set');
+        const statVerify = fs.statSync(path.join(tmpUsbDir, 'verify-flash-drive.sh'));
+        assert.ok((statVerify.mode & 0o111) !== 0, 'verify-flash-drive.sh must have executable bit set');
+      }
+
+      // Receipt validation
+      const receipt = JSON.parse(
+        fs.readFileSync(path.join(tmpUsbDir, '.platypi-flash-receipt.json'), 'utf8')
+      );
+      assert.equal(receipt.schema, 'platypi.flash-drive-receipt.v1');
+      assert.equal(receipt.snapshotWritten, true);
+      assert.equal(receipt.capturesWritten, 1);
+    } finally {
+      fs.rmSync(tmpUsbDir, { recursive: true, force: true });
+    }
+  });
+
+  it('merges Quick Flash and Bare-Metal OS assets in Kit ZIP and converts a standard-flashed Pi 5 bootfs directory idempotently', () => {
+    const repoRoot = process.cwd();
+    const config = { ...PI5_PRESETS['pi5-field'].defaultConfig, hostname: 'field-pi5' };
+    const kit = buildPi5FlagshipKitZipBufferSync({
+      rootDir: repoRoot,
+      config,
+      sshConfig: { sshUser: 'fieldop', sshPort: 2222 },
+    });
+
+    const tmpZipDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-pi5-kit-'));
+    const tmpBootfs = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-bootfs-'));
+    try {
+      const zipPath = path.join(tmpZipDir, kit.filename);
+      fs.writeFileSync(zipPath, kit.buffer);
+      const listing = execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).split('\n');
+      for (const expected of [
+        'build-platypi-standalone-os.sh',
+        '.github/workflows/build-platypi-standalone-os.yml',
+        'firstrun.sh',
+        'platypi-firstrun.sh',
+        'platypi_os/50-platypi-os.conf',
+        'platypi_os/platypi-ctl',
+        'platypi_os/platypi-resize-rootfs.sh',
+        'platypi_os/platypi-firewall-port80.sh',
+        'platypi_os/platypi-kiosk.sh',
+        'platypi_os/client-ssh-config.txt',
+      ]) {
+        assert.ok(listing.includes(expected), `Merged Pi 5 kit missing ${expected}`);
+      }
+
+      // Simulate a standard Raspberry Pi OS / Debian bootfs drive before conversion
+      const origCfg = 'arm_64bit=1\ndtoverlay=vc4-kms-v3d-pi5\n';
+      const origCmd = 'console=serial0,115200 root=PARTUUID=12345678-02 rootfstype=ext4 rootwait quiet splash\n';
+      fs.writeFileSync(path.join(tmpBootfs, 'config.txt'), origCfg, 'utf8');
+      fs.writeFileSync(path.join(tmpBootfs, 'cmdline.txt'), origCmd, 'utf8');
+
+      const res1 = provisionPi5BootfsDirectorySync({
+        rootDir: repoRoot,
+        targetDir: tmpBootfs,
+        config,
+        sshConfig: { sshUser: 'fieldop', sshPort: 2222 },
+      });
+      assert.deepEqual(res1.checksumMismatches, []);
+      assert.equal(fs.readFileSync(path.join(tmpBootfs, 'config.txt.platypi-bak'), 'utf8'), origCfg);
+      assert.equal(fs.readFileSync(path.join(tmpBootfs, 'cmdline.txt.platypi-bak'), 'utf8'), origCmd);
+
+      const convertedCfg = fs.readFileSync(path.join(tmpBootfs, 'config.txt'), 'utf8');
+      assert.match(convertedCfg, /PlatyPi OS Flagship — Raspberry Pi 5 Hardware Profile/);
+      assert.match(convertedCfg, /dtoverlay=dwc2,dr_mode=peripheral/);
+
+      const convertedCmd = fs.readFileSync(path.join(tmpBootfs, 'cmdline.txt'), 'utf8');
+      assert.match(convertedCmd, /modules-load=dwc2,g_ether/);
+      assert.match(convertedCmd, /systemd\.run=\/boot\/firmware\/platypi-firstrun\.sh/);
+      assert.ok(fs.existsSync(path.join(tmpBootfs, 'platypi_os', '50-platypi-os.conf')));
+
+      // Running converter a second time must be idempotent without duplicating snippets
+      provisionPi5BootfsDirectorySync({
+        rootDir: repoRoot,
+        targetDir: tmpBootfs,
+        config,
+        sshConfig: { sshUser: 'fieldop', sshPort: 2222 },
+      });
+      const cfgMatches = fs
+        .readFileSync(path.join(tmpBootfs, 'config.txt'), 'utf8')
+        .match(/PlatyPi OS Flagship — Raspberry Pi 5 Hardware Profile/g);
+      assert.equal(cfgMatches?.length, 1, 'config.txt snippet must not be appended twice');
+    } finally {
+      fs.rmSync(tmpZipDir, { recursive: true, force: true });
+      fs.rmSync(tmpBootfs, { recursive: true, force: true });
+    }
+  });
+
+  it('builds self-contained PlatyPi-Pi5-OneShot.sh installer carrying full runtime, udev rules, snapshot, and captures', () => {
+    const repoRoot = process.cwd();
+    const built = buildPi5OneShotInstallerBufferSync({
+      rootDir: repoRoot,
+      config: {
+        enableHotspotAndUsbGadget: true,
+        includeWorkspaceSnapshot: true,
+        includeCapturesFolder: true,
+      },
+      workspaceSnapshotJson: JSON.stringify({ version: '3.0', activeCompanion: 'platygotchi' }),
+      captureExports: [{ filename: 'field_scan.json', content: '{"ok":true}' }],
+    });
+
+    assert.equal(built.filename, 'PlatyPi-Pi5-OneShot.sh');
+    const text = built.buffer.toString('utf8');
+    const markerIdx = text.indexOf('__PLATYPI_PAYLOAD_BEGIN__\n');
+    assert.ok(markerIdx > 0, 'Payload marker must be present in one-shot installer');
+
+    const scriptOnly = text.slice(0, markerIdx);
+    const payloadZipBuf = Buffer.from(
+      text.slice(markerIdx + '__PLATYPI_PAYLOAD_BEGIN__\n'.length).replace(/\s+/g, ''),
+      'base64'
+    );
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-oneshot-pkg-'));
+    try {
+      const shPath = path.join(tmpDir, built.filename);
+      const zipPath = path.join(tmpDir, 'payload.zip');
+      fs.writeFileSync(shPath, scriptOnly, 'utf8');
+      fs.writeFileSync(zipPath, payloadZipBuf);
+      execFileSync('bash', ['-n', shPath], { stdio: 'pipe' });
+
+      const listing = execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).split('\n');
+      assert.ok(listing.includes('platypi_system/portable-server.mjs'));
+      assert.ok(listing.includes('platypi_system/dist/index.html'));
+      assert.ok(listing.includes('platypi_system/platypi_usb_snapshot.json'));
+      assert.ok(listing.includes('platypi_system/captures/field_scan.json'));
+      assert.ok(listing.includes('platypi_os/99-platypi-t114.rules'));
+      assert.ok(listing.includes('platypi_os/platypi-pi5-network.sh'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds Custom Pi 5 OS Imager (PlatyPi-Pi5-Imager.sh) with Kali & Parrot repos, bootfs bundle zip, and provisions bootfs non-destructively', () => {
+    const repoRoot = process.cwd();
+    const bundledFlash = buildPi5BundledFlashInstallerSync({ rootDir: repoRoot });
+    assert.equal(bundledFlash.filename, 'PlatyPi-Pi5-Imager.sh');
+    const flashText = bundledFlash.buffer.toString('utf8');
+    const markerIdx = flashText.indexOf('__PLATYPI_PAYLOAD_BEGIN__\n');
+    assert.ok(markerIdx > 0, 'Custom Pi 5 Imager must carry embedded payload marker');
+    assert.match(flashText, /platypi-kali\.list/);
+    assert.match(flashText, /platypi-parrot\.list/);
+    assert.match(flashText, /Pin-Priority: 100/);
+
+    const bootfsZip = buildPi5BootfsBundleZipSync({ rootDir: repoRoot });
+    assert.equal(bootfsZip.filename, 'PlatyPi-PiOS-Bootfs-Bundle.zip');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-bundled-bootfs-'));
+    const mockBootfs = path.join(tmpDir, 'bootfs');
+    fs.mkdirSync(mockBootfs, { recursive: true });
+    try {
+      const shPath = path.join(tmpDir, bundledFlash.filename);
+      fs.writeFileSync(shPath, flashText.slice(0, markerIdx), 'utf8');
+      execFileSync('bash', ['-n', shPath], { stdio: 'pipe' });
+
+      const payloadZip = path.join(tmpDir, 'flash-payload.zip');
+      fs.writeFileSync(
+        payloadZip,
+        Buffer.from(
+          flashText.slice(markerIdx + '__PLATYPI_PAYLOAD_BEGIN__\n'.length).replace(/\s+/g, ''),
+          'base64'
+        )
+      );
+      const payloadListing = execFileSync('unzip', ['-Z1', payloadZip], { encoding: 'utf8' }).split('\n');
+      assert.ok(payloadListing.includes('platypi_system/portable-server.mjs'));
+      assert.ok(payloadListing.includes('platypi_system/dist/index.html'));
+
+      const bootfsZipPath = path.join(tmpDir, bootfsZip.filename);
+      fs.writeFileSync(bootfsZipPath, bootfsZip.buffer);
+      const zipListing = execFileSync('unzip', ['-Z1', bootfsZipPath], { encoding: 'utf8' }).split('\n');
+      for (const expected of [
+        'PlatyPi-Pi5-OneShot.sh',
+        'platypi-firstrun.sh',
+        'inject-bootfs.sh',
+        'inject-bootfs.ps1',
+        'README-FIRSTBOOT.txt',
+      ]) {
+        assert.ok(zipListing.includes(expected), `Bootfs bundle zip missing ${expected}`);
+      }
+
+      // Mock freshly flashed Raspberry Pi OS bootfs with Imager's firstrun.sh untouched
+      const origCfg = 'arm_64bit=1\ndtoverlay=vc4-kms-v3d-pi5\n';
+      const origCmd = 'console=serial0,115200 root=PARTUUID=abcdef01-02 rootfstype=ext4 rootwait quiet splash\n';
+      fs.writeFileSync(path.join(mockBootfs, 'config.txt'), origCfg, 'utf8');
+      fs.writeFileSync(path.join(mockBootfs, 'cmdline.txt'), origCmd, 'utf8');
+      fs.writeFileSync(path.join(mockBootfs, 'firstrun.sh'), '#!/bin/bash\necho imager\n', 'utf8');
+
+      const receipt = provisionPi5AlongsideBootfsSync({
+        rootDir: repoRoot,
+        targetDir: mockBootfs,
+        config: { configureTouchDisplay2: true },
+      });
+      assert.deepEqual(receipt.checksumMismatches, []);
+      assert.ok(fs.existsSync(path.join(mockBootfs, 'PlatyPi-Pi5-OneShot.sh')));
+      assert.ok(fs.existsSync(path.join(mockBootfs, 'platypi-firstrun.sh')));
+      assert.equal(
+        fs.readFileSync(path.join(mockBootfs, 'firstrun.sh'), 'utf8'),
+        '#!/bin/bash\necho imager\n',
+        'Existing Pi Imager firstrun.sh must stay untouched'
+      );
+      assert.match(fs.readFileSync(path.join(mockBootfs, 'config.txt'), 'utf8'), /display_auto_detect=1/);
+      const armedCmd = fs.readFileSync(path.join(mockBootfs, 'cmdline.txt'), 'utf8');
+      assert.match(armedCmd, /systemd\.run=\/boot\/firmware\/platypi-firstrun\.sh/);
+      assert.doesNotMatch(armedCmd, /AllowUsers/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

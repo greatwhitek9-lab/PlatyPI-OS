@@ -16,7 +16,7 @@
  *    saves the true verified binary immediately without touching the network again.
  */
 
-export const DOWNLOAD_CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MiB per authenticated chunk
+export const DOWNLOAD_CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MiB per authenticated chunk (matches server cap; 14 MB APK finishes in 1 parallel wave)
 export const DOWNLOAD_CHUNK_CONCURRENCY = 4;
 
 export interface DownloadProgressInfo {
@@ -40,6 +40,8 @@ export interface VerifiedDownloadItem {
   totalBytes: number;
   percent: number;
   objectUrl: string | null;
+  zipFallbackObjectUrl?: string | null;
+  zipFallbackFilename?: string | null;
   mimeType: string;
   verifiedMagic: boolean;
   savedAutomatically: boolean;
@@ -76,19 +78,27 @@ export function subscribeVerifiedDownloads(listener: DownloadStoreListener): () 
   };
 }
 
-function upsertVerifiedDownload(item: VerifiedDownloadItem): void {
-  const previous = verifiedDownloadStore.get(item.id);
-  if (
-    previous?.objectUrl &&
-    previous.objectUrl !== item.objectUrl &&
-    typeof URL !== 'undefined' &&
-    typeof URL.revokeObjectURL === 'function'
-  ) {
+function safeRevokeObjectUrl(url: string | null | undefined): void {
+  if (!url) return;
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
     try {
-      URL.revokeObjectURL(previous.objectUrl);
+      URL.revokeObjectURL(url);
     } catch {
       // Ignore revoke errors
     }
+  }
+}
+
+function upsertVerifiedDownload(item: VerifiedDownloadItem): void {
+  const previous = verifiedDownloadStore.get(item.id);
+  if (previous?.objectUrl && previous.objectUrl !== item.objectUrl) {
+    safeRevokeObjectUrl(previous.objectUrl);
+  }
+  if (
+    previous?.zipFallbackObjectUrl &&
+    previous.zipFallbackObjectUrl !== item.zipFallbackObjectUrl
+  ) {
+    safeRevokeObjectUrl(previous.zipFallbackObjectUrl);
   }
   verifiedDownloadStore.set(item.id, item);
   emitDownloadStore();
@@ -97,37 +107,187 @@ function upsertVerifiedDownload(item: VerifiedDownloadItem): void {
 export function dismissVerifiedDownload(idOrFilename: string): void {
   const existing = verifiedDownloadStore.get(idOrFilename);
   if (!existing) return;
-  if (
-    existing.objectUrl &&
-    typeof URL !== 'undefined' &&
-    typeof URL.revokeObjectURL === 'function'
-  ) {
-    try {
-      URL.revokeObjectURL(existing.objectUrl);
-    } catch {
-      // Ignore revoke errors
-    }
-  }
+  safeRevokeObjectUrl(existing.objectUrl);
+  safeRevokeObjectUrl(existing.zipFallbackObjectUrl);
   verifiedDownloadStore.delete(idOrFilename);
   emitDownloadStore();
 }
 
 export function clearVerifiedDownloadsStoreForTests(): void {
   for (const item of verifiedDownloadStore.values()) {
-    if (
-      item.objectUrl &&
-      typeof URL !== 'undefined' &&
-      typeof URL.revokeObjectURL === 'function'
-    ) {
-      try {
-        URL.revokeObjectURL(item.objectUrl);
-      } catch {
-        // Ignore revoke errors
-      }
-    }
+    safeRevokeObjectUrl(item.objectUrl);
+    safeRevokeObjectUrl(item.zipFallbackObjectUrl);
   }
   verifiedDownloadStore.clear();
   emitDownloadStore();
+}
+
+const CLIENT_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeClientCrc32(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc = CLIENT_CRC_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Pure browser-native PKZIP STORE (method 0) archive builder with zero Node dependencies.
+ * Used to wrap an already-downloaded, already-verified .apk into an extractable .zip in ~15ms
+ * when a preview iframe or browser blocks direct .apk downloads.
+ */
+export function buildClientStoreZip(
+  entries: Array<{ path: string; bytes: Uint8Array }>
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const prepared = entries.map((entry) => {
+    const cleanPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const nameBytes = encoder.encode(cleanPath);
+    const crc = computeClientCrc32(entry.bytes);
+    return { nameBytes, data: entry.bytes, crc };
+  });
+
+  let localTotal = 0;
+  let centralTotal = 0;
+  for (const item of prepared) {
+    localTotal += 30 + item.nameBytes.length + item.data.length;
+    centralTotal += 46 + item.nameBytes.length;
+  }
+
+  const out = new Uint8Array(localTotal + centralTotal + 22);
+  const view = new DataView(out.buffer);
+  const dosTime = 0x0000;
+  const dosDate = 0x5821; // 2024-01-01
+  const localOffsets: number[] = [];
+
+  let cursor = 0;
+  for (const item of prepared) {
+    localOffsets.push(cursor);
+    view.setUint32(cursor, 0x04034b50, true); // Local file header signature
+    view.setUint16(cursor + 4, 20, true); // Version needed
+    view.setUint16(cursor + 6, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(cursor + 8, 0, true); // Compression method: 0 (STORE)
+    view.setUint16(cursor + 10, dosTime, true);
+    view.setUint16(cursor + 12, dosDate, true);
+    view.setUint32(cursor + 14, item.crc, true);
+    view.setUint32(cursor + 18, item.data.length, true);
+    view.setUint32(cursor + 22, item.data.length, true);
+    view.setUint16(cursor + 26, item.nameBytes.length, true);
+    view.setUint16(cursor + 28, 0, true);
+    cursor += 30;
+    out.set(item.nameBytes, cursor);
+    cursor += item.nameBytes.length;
+    out.set(item.data, cursor);
+    cursor += item.data.length;
+  }
+
+  const centralOffset = cursor;
+  for (let i = 0; i < prepared.length; i++) {
+    const item = prepared[i];
+    view.setUint32(cursor, 0x02014b50, true); // Central directory signature
+    view.setUint16(cursor + 4, 20, true);
+    view.setUint16(cursor + 6, 20, true);
+    view.setUint16(cursor + 8, 0x0800, true);
+    view.setUint16(cursor + 10, 0, true);
+    view.setUint16(cursor + 12, dosTime, true);
+    view.setUint16(cursor + 14, dosDate, true);
+    view.setUint32(cursor + 16, item.crc, true);
+    view.setUint32(cursor + 20, item.data.length, true);
+    view.setUint32(cursor + 24, item.data.length, true);
+    view.setUint16(cursor + 28, item.nameBytes.length, true);
+    view.setUint16(cursor + 30, 0, true);
+    view.setUint16(cursor + 32, 0, true);
+    view.setUint16(cursor + 34, 0, true);
+    view.setUint16(cursor + 36, 0, true);
+    view.setUint32(cursor + 38, 0, true);
+    view.setUint32(cursor + 42, localOffsets[i], true);
+    cursor += 46;
+    out.set(item.nameBytes, cursor);
+    cursor += item.nameBytes.length;
+  }
+
+  // End of Central Directory (EOCD)
+  view.setUint32(cursor, 0x06054b50, true);
+  view.setUint16(cursor + 4, 0, true);
+  view.setUint16(cursor + 6, 0, true);
+  view.setUint16(cursor + 8, prepared.length, true);
+  view.setUint16(cursor + 10, prepared.length, true);
+  view.setUint32(cursor + 12, centralTotal, true);
+  view.setUint32(cursor + 16, centralOffset, true);
+  view.setUint16(cursor + 20, 0, true);
+  return out;
+}
+
+function buildApkZipFallback(
+  filename: string,
+  chunks: Uint8Array[]
+): { zipUrl: string; zipFilename: string } | null {
+  if (!filename.toLowerCase().endsWith('.apk')) return null;
+  try {
+    const totalLen = chunks.reduce((sum, part) => sum + part.length, 0);
+    const mergedApk = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const part of chunks) {
+      mergedApk.set(part, offset);
+      offset += part.length;
+    }
+    const readmeBytes = new TextEncoder().encode(
+      [
+        'PlatyPi OS for Android — Verified Signed APK Package',
+        '====================================================',
+        '',
+        '1. Extract PlatyPi.apk from this ZIP archive onto your Android phone or USB drive.',
+        '2. Tap PlatyPi.apk in Files / My Files to install.',
+        '3. If Android asks to allow unknown apps from your file manager, tap Settings -> Allow -> Back -> Install.',
+        '4. Open PlatyPi (100% local offline Android app — works in Airplane Mode).',
+        '',
+      ].join('\n')
+    );
+    const zipBytes = buildClientStoreZip([
+      { path: filename, bytes: mergedApk },
+      { path: 'INSTALL-ANDROID.txt', bytes: readmeBytes },
+    ]);
+    const zipBlob = new Blob([zipBytes as BlobPart], { type: 'application/zip' });
+    const zipFilename = filename.replace(/\.apk$/i, '-APK.zip');
+    return {
+      zipUrl: URL.createObjectURL(zipBlob),
+      zipFilename,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveVerifiedDownloadNow(idOrFilename: string, asZipFallback = false): boolean {
+  const item = verifiedDownloadStore.get(idOrFilename);
+  if (!item || item.status !== 'ready') return false;
+  const href = asZipFallback ? item.zipFallbackObjectUrl : item.objectUrl;
+  const targetName = asZipFallback ? item.zipFallbackFilename : item.filename;
+  if (!href || !targetName || typeof document === 'undefined' || !document.body) return false;
+  const anchor = document.createElement('a');
+  anchor.href = href;
+  anchor.download = targetName;
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  window.setTimeout(() => {
+    if (anchor.parentNode) {
+      anchor.parentNode.removeChild(anchor);
+    }
+  }, 1_000);
+  return true;
 }
 
 export function sanitizeDownloadFilename(rawName: string, fallback = 'platypi_download.bin'): string {
@@ -283,6 +443,66 @@ export function validateDownloadedHeader(
   return { ok: true };
 }
 
+function readUInt32LE(bytes: Uint8Array, offset: number): number {
+  return (
+    (bytes[offset] |
+      (bytes[offset + 1] << 8) |
+      (bytes[offset + 2] << 16) |
+      (bytes[offset + 3] << 24)) >>>
+    0
+  );
+}
+
+/**
+ * Verifies that completed `.zip` / `.apk` transfers end with a valid PKZIP End-of-Central-Directory
+ * record (`PK\x05\x06`) with coherent central directory bounds (blocking truncated streams).
+ */
+export function validateCompletedArchiveTrailer(
+  filename: string,
+  tailBytes: Uint8Array,
+  totalBytes: number
+): { ok: true } | { ok: false; error: string } {
+  const lower = filename.toLowerCase();
+  if (!lower.endsWith('.zip') && !lower.endsWith('.apk')) {
+    return { ok: true };
+  }
+  if (totalBytes < 22 || tailBytes.length < 22) {
+    return {
+      ok: false,
+      error: `Downloaded ${filename} is truncated (${totalBytes} bytes) and cannot unzip.`,
+    };
+  }
+  if (looksLikeHtmlPayload(tailBytes)) {
+    return {
+      ok: false,
+      error: `Downloaded ${filename} ended with HTML/cookie proxy content instead of PKZIP central directory.`,
+    };
+  }
+  const minScanStart = Math.max(0, tailBytes.length - 65557);
+  for (let i = tailBytes.length - 22; i >= minScanStart; i--) {
+    if (
+      tailBytes[i] === 0x50 &&
+      tailBytes[i + 1] === 0x4b &&
+      tailBytes[i + 2] === 0x05 &&
+      tailBytes[i + 3] === 0x06
+    ) {
+      const commentLen = tailBytes[i + 20] | (tailBytes[i + 21] << 8);
+      if (i + 22 + commentLen <= tailBytes.length) {
+        const cdSize = readUInt32LE(tailBytes, i + 12);
+        const cdOffset = readUInt32LE(tailBytes, i + 16);
+        const eocdAbsOffset = totalBytes - (tailBytes.length - i);
+        if (cdOffset + cdSize <= eocdAbsOffset || (cdSize === 0xffffffff && cdOffset === 0xffffffff)) {
+          return { ok: true };
+        }
+      }
+    }
+  }
+  return {
+    ok: false,
+    error: `Downloaded ${filename} is missing a valid PKZIP End-of-Central-Directory record and cannot unzip cleanly. Retry the download.`,
+  };
+}
+
 export function inferMimeTypeForFilename(filename: string, serverContentType?: string | null): string {
   if (serverContentType && !/\btext\/html\b/i.test(serverContentType)) {
     return serverContentType;
@@ -339,13 +559,14 @@ export function triggerBlobDownload(
   const objectUrl = existingObjectUrl ?? URL.createObjectURL(blob);
   const hadActiveGesture = hasActiveUserGesture();
 
+  // Always attempt programmatic save so desktop/mobile browsers save immediately even if a
+  // multi-chunk transfer lasted longer than 5s; VerifiedDownloadDock + inline controls still
+  // expose a 0ms gesture-backed <a href="blob:..." download> fallback if a cross-origin iframe
+  // suppresses automatic downloads.
   if (typeof document !== 'undefined' && document.body) {
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
     anchor.download = safeFilename;
-    if (blob.type) {
-      anchor.type = blob.type;
-    }
     anchor.rel = 'noopener';
     anchor.style.display = 'none';
     document.body.appendChild(anchor);
@@ -394,14 +615,40 @@ export function downloadBinaryFile(
   return { filename: res.filename, bytes: res.bytes };
 }
 
+const PROXY_AUTH_REDIRECT_ERROR =
+  'Preview session cookie expired or proxy redirected the request — reload the page (or open in a new tab) and click Download again.';
+
+function formatFetchNetworkError(err: unknown, fallback: string): string {
+  const msg = err instanceof Error ? err.message : fallback;
+  if (/failed to fetch|load failed|networkerror/i.test(msg)) {
+    return 'Network transfer interrupted (preview connection reset or session expired). Reload the page if needed and retry Download.';
+  }
+  return msg || fallback;
+}
+
+async function fetchWithProxyCheck(
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'manual',
+    ...init,
+  });
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+    throw new Error(PROXY_AUTH_REDIRECT_ERROR);
+  }
+  return res;
+}
+
 async function fetchChunkWithRetry(chunkUrl: string): Promise<Uint8Array> {
   let lastError: Error | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const res = await fetch(chunkUrl, {
+      const res = await fetchWithProxyCheck(chunkUrl, {
         method: 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
+        headers: { Accept: 'application/octet-stream, */*' },
       });
       if (!res.ok) {
         throw new Error(`Chunk request returned HTTP ${res.status}.`);
@@ -416,13 +663,169 @@ async function fetchChunkWithRetry(chunkUrl: string): Promise<Uint8Array> {
       }
       return buf;
     } catch (err: unknown) {
-      lastError = err instanceof Error ? err : new Error('Chunk transfer failed.');
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      if (err instanceof Error && err.message === PROXY_AUTH_REDIRECT_ERROR) {
+        throw err;
+      }
+      lastError = new Error(formatFetchNetworkError(err, 'Chunk transfer failed.'));
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
       }
     }
   }
   throw lastError ?? new Error('Chunk transfer failed.');
+}
+
+interface EndpointMetadata {
+  filename: string;
+  totalBytes: number;
+  contentType: string | null;
+  supportsChunks: boolean;
+  directPayload?: Uint8Array;
+}
+
+async function probeEndpointMetadata(
+  endpoint: string,
+  safeFallback: string
+): Promise<{ ok: true; meta: EndpointMetadata } | { ok: false; error: string; networkFailure?: boolean }> {
+  // Prefer tiny JSON GET ?meta=1 (completely immune to HTTP HEAD stripping/timeouts on Cloud Run proxies)
+  const metaUrl = appendQueryParams(endpoint, { meta: '1' });
+  let metaNetworkErr: string | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const metaRes = await fetchWithProxyCheck(metaUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (metaRes.ok) {
+        const ctype = metaRes.headers.get('content-type') || '';
+        if (/\bapplication\/json\b/i.test(ctype)) {
+          const parsed = (await metaRes.json().catch(() => null)) as {
+            meta?: boolean;
+            filename?: string;
+            bytes?: number;
+            contentType?: string;
+            chunkSupport?: boolean;
+          } | null;
+          if (parsed && parsed.meta === true && Number.isFinite(Number(parsed.bytes))) {
+            const filename = sanitizeDownloadFilename(parsed.filename || safeFallback, safeFallback);
+            return {
+              ok: true,
+              meta: {
+                filename,
+                totalBytes: Number(parsed.bytes),
+                contentType: parsed.contentType || null,
+                supportsChunks: parsed.chunkSupport !== false,
+              },
+            };
+          }
+        } else {
+          // Server/mock ignored ?meta=1 and returned the actual binary directly
+          const filename = extractFilenameFromDisposition(
+            metaRes.headers.get('content-disposition'),
+            safeFallback
+          );
+          if (
+            /\btext\/html\b/i.test(ctype) &&
+            !filename.toLowerCase().endsWith('.html') &&
+            !filename.toLowerCase().endsWith('.htm')
+          ) {
+            return {
+              ok: false,
+              error: `Preview proxy returned an HTML/cookie response instead of ${filename}. Refresh the preview page and use the Download button inside the app.`,
+            };
+          }
+          const directBytes = new Uint8Array(await metaRes.arrayBuffer());
+          return {
+            ok: true,
+            meta: {
+              filename,
+              totalBytes: directBytes.length,
+              contentType: ctype || null,
+              supportsChunks: false,
+              directPayload: directBytes,
+            },
+          };
+        }
+      } else if (metaRes.status === 404 || metaRes.status === 400 || metaRes.status === 405 || metaRes.status === 501) {
+        // Endpoint doesn't support ?meta=1; try HEAD fallback below
+        break;
+      } else if (metaRes.status >= 500 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      } else {
+        return {
+          ok: false,
+          error: `Server returned HTTP ${metaRes.status} while preparing ${safeFallback}.`,
+        };
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === PROXY_AUTH_REDIRECT_ERROR) {
+        return { ok: false, error: err.message };
+      }
+      metaNetworkErr = formatFetchNetworkError(err, `Network error probing ${safeFallback}.`);
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+  }
+
+  // Fallback HEAD probe for external endpoints or HEAD-based mocks
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const headRes = await fetchWithProxyCheck(endpoint, { method: 'HEAD' });
+      if (!headRes.ok) {
+        return {
+          ok: false,
+          error: `Server returned HTTP ${headRes.status} while preparing ${safeFallback}.`,
+        };
+      }
+      const headContentType = headRes.headers.get('content-type');
+      const filename = extractFilenameFromDisposition(
+        headRes.headers.get('content-disposition'),
+        safeFallback
+      );
+      if (
+        headContentType &&
+        /\btext\/html\b/i.test(headContentType) &&
+        !filename.toLowerCase().endsWith('.html') &&
+        !filename.toLowerCase().endsWith('.htm')
+      ) {
+        return {
+          ok: false,
+          error: `Preview proxy returned an HTML/cookie response instead of ${filename}. Refresh the preview page and use the Download button inside the app.`,
+        };
+      }
+      const totalBytes = Number(
+        headRes.headers.get('x-platypi-total-bytes') ??
+          headRes.headers.get('content-length') ??
+          0
+      );
+      const supportsChunks = headRes.headers.get('x-platypi-chunk-support') === '1';
+      return {
+        ok: true,
+        meta: {
+          filename,
+          totalBytes,
+          contentType: headContentType,
+          supportsChunks,
+        },
+      };
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === PROXY_AUTH_REDIRECT_ERROR) {
+        return { ok: false, error: err.message };
+      }
+      metaNetworkErr = formatFetchNetworkError(err, `Network error probing ${safeFallback}.`);
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    error: metaNetworkErr ?? `Network error preparing ${safeFallback}. Reload the preview and retry.`,
+    networkFailure: true,
+  };
 }
 
 export async function downloadFromEndpoint(
@@ -435,8 +838,10 @@ export async function downloadFromEndpoint(
     256 * 1024,
     Math.min(options?.chunkSizeBytes ?? DOWNLOAD_CHUNK_SIZE_BYTES, DOWNLOAD_CHUNK_SIZE_BYTES)
   );
-  const concurrency = Math.max(1, Math.min(options?.concurrency ?? DOWNLOAD_CHUNK_CONCURRENCY, 6));
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? DOWNLOAD_CHUNK_CONCURRENCY, 4));
   const storeId = safeFallback;
+  const lowerFallback = safeFallback.toLowerCase();
+  const isStrictArchive = lowerFallback.endsWith('.zip') || lowerFallback.endsWith('.apk');
 
   upsertVerifiedDownload({
     id: storeId,
@@ -456,22 +861,15 @@ export async function downloadFromEndpoint(
   });
 
   try {
-    // 1. Probe metadata via authenticated same-origin HEAD (skipped in offline file:// APK shim)
-    if (!isOfflineFileRuntime()) {
-      let headRes: Response | null = null;
-      try {
-        headRes = await fetch(endpoint, {
-          method: 'HEAD',
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-      } catch {
-        headRes = null;
-      }
+    let directPayload: Uint8Array | undefined;
+    let directFilename = safeFallback;
+    let directContentType: string | null = null;
 
-      if (headRes) {
-        if (!headRes.ok) {
-          const error = `Server returned HTTP ${headRes.status} while preparing ${safeFallback}.`;
+    // 1. Probe metadata via GET ?meta=1 (with HEAD fallback), skipped in offline file:// APK shim
+    if (!isOfflineFileRuntime()) {
+      const probe = await probeEndpointMetadata(endpoint, safeFallback);
+      if (!probe.ok) {
+        if (!probe.networkFailure || isStrictArchive) {
           upsertVerifiedDownload({
             id: storeId,
             filename: safeFallback,
@@ -485,49 +883,16 @@ export async function downloadFromEndpoint(
             verifiedMagic: false,
             savedAutomatically: false,
             savedViaFilePicker: false,
-            error,
+            error: probe.error,
             updatedAt: Date.now(),
           });
-          return { ok: false, error };
+          return { ok: false, error: probe.error };
         }
-
-        const headContentType = headRes.headers.get('content-type');
-        const filename = extractFilenameFromDisposition(
-          headRes.headers.get('content-disposition'),
-          safeFallback
-        );
-        if (
-          headContentType &&
-          /\btext\/html\b/i.test(headContentType) &&
-          !filename.toLowerCase().endsWith('.html') &&
-          !filename.toLowerCase().endsWith('.htm')
-        ) {
-          const error = `Preview proxy returned an HTML/cookie response instead of ${filename}. Refresh the preview page and use the Download button inside the app.`;
-          upsertVerifiedDownload({
-            id: storeId,
-            filename,
-            endpoint,
-            status: 'error',
-            loadedBytes: 0,
-            totalBytes: 0,
-            percent: 0,
-            objectUrl: null,
-            mimeType: inferMimeTypeForFilename(filename),
-            verifiedMagic: false,
-            savedAutomatically: false,
-            savedViaFilePicker: false,
-            error,
-            updatedAt: Date.now(),
-          });
-          return { ok: false, error };
-        }
-
-        const totalBytes = Number(
-          headRes.headers.get('x-platypi-total-bytes') ??
-            headRes.headers.get('content-length') ??
-            0
-        );
-        const supportsChunks = headRes.headers.get('x-platypi-chunk-support') === '1';
+      } else {
+        const { filename, totalBytes, contentType, supportsChunks } = probe.meta;
+        directPayload = probe.meta.directPayload;
+        directFilename = filename;
+        directContentType = contentType;
 
         // 2. Use authenticated chunked transfer for files > chunkSize when supported
         if (supportsChunks && Number.isFinite(totalBytes) && totalBytes > chunkSize) {
@@ -540,7 +905,7 @@ export async function downloadFromEndpoint(
             });
           }
 
-          const mimeType = inferMimeTypeForFilename(filename, headContentType);
+          const mimeType = inferMimeTypeForFilename(filename, contentType);
           const reportProgress = (loaded: number) => {
             const percent = Math.min(100, Math.round((loaded / totalBytes) * 100));
             options?.onProgress?.({ loadedBytes: loaded, totalBytes, percent });
@@ -564,12 +929,11 @@ export async function downloadFromEndpoint(
 
           reportProgress(0);
 
-          // Fetch & validate chunk 0 immediately so corrupt/HTML proxy responses fail fast
           const firstPlan = chunkPlans[0];
           const firstChunk = await fetchChunkWithRetry(
             appendQueryParams(endpoint, { chunkOffset: firstPlan.offset, chunkLength: firstPlan.length })
           );
-          const headerCheck = validateDownloadedHeader(filename, firstChunk, totalBytes, headContentType);
+          const headerCheck = validateDownloadedHeader(filename, firstChunk, totalBytes, contentType);
           if (!headerCheck.ok) {
             upsertVerifiedDownload({
               id: storeId,
@@ -632,8 +996,44 @@ export async function downloadFromEndpoint(
             return { ok: false, error };
           }
 
-          const blob = new Blob(chunks as BlobPart[], { type: mimeType });
+          const lastChunk = chunks[chunks.length - 1];
+          const trailerSample =
+            lastChunk.length >= 65557 || chunks.length === 1
+              ? lastChunk
+              : (() => {
+                  const prevChunk = chunks[chunks.length - 2];
+                  const combined = new Uint8Array(prevChunk.length + lastChunk.length);
+                  combined.set(prevChunk, 0);
+                  combined.set(lastChunk, prevChunk.length);
+                  return combined;
+                })();
+          const trailerCheck = validateCompletedArchiveTrailer(filename, trailerSample, receivedTotal);
+          if (!trailerCheck.ok) {
+            upsertVerifiedDownload({
+              id: storeId,
+              filename,
+              endpoint,
+              status: 'error',
+              loadedBytes: receivedTotal,
+              totalBytes,
+              percent: 100,
+              objectUrl: null,
+              mimeType,
+              verifiedMagic: false,
+              savedAutomatically: false,
+              savedViaFilePicker: false,
+              error: trailerCheck.error,
+              updatedAt: Date.now(),
+            });
+            return trailerCheck;
+          }
+
+          const blobMimeType = filename.toLowerCase().endsWith('.apk')
+            ? 'application/octet-stream'
+            : mimeType;
+          const blob = new Blob(chunks as BlobPart[], { type: blobMimeType });
           const objectUrl = URL.createObjectURL(blob);
+          const zipFallback = buildApkZipFallback(filename, chunks);
           const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
           upsertVerifiedDownload({
             id: storeId,
@@ -644,6 +1044,8 @@ export async function downloadFromEndpoint(
             totalBytes: blob.size,
             percent: 100,
             objectUrl,
+            zipFallbackObjectUrl: zipFallback?.zipUrl ?? null,
+            zipFallbackFilename: zipFallback?.zipFilename ?? null,
             mimeType,
             verifiedMagic: true,
             savedAutomatically: triggerRes.hadActiveGesture,
@@ -661,39 +1063,42 @@ export async function downloadFromEndpoint(
       }
     }
 
-    // 3. Single authenticated same-origin fetch for <= chunkSize files or offline APK shim
-    const res = await fetch(endpoint, {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      const error = `Server returned HTTP ${res.status} while preparing ${safeFallback}.`;
-      upsertVerifiedDownload({
-        id: storeId,
-        filename: safeFallback,
-        endpoint,
-        status: 'error',
-        loadedBytes: 0,
-        totalBytes: 0,
-        percent: 0,
-        objectUrl: null,
-        mimeType: inferMimeTypeForFilename(safeFallback),
-        verifiedMagic: false,
-        savedAutomatically: false,
-        savedViaFilePicker: false,
-        error,
-        updatedAt: Date.now(),
-      });
-      return { ok: false, error };
+    // 3. Use direct payload if ?meta=1 returned binary directly, otherwise single authenticated GET
+    let bytes: Uint8Array;
+    let filename = directFilename;
+    let contentType = directContentType;
+    if (directPayload) {
+      bytes = directPayload;
+    } else {
+      const res = await fetchWithProxyCheck(endpoint, { method: 'GET' });
+      if (!res.ok) {
+        const error = `Server returned HTTP ${res.status} while preparing ${safeFallback}.`;
+        upsertVerifiedDownload({
+          id: storeId,
+          filename: safeFallback,
+          endpoint,
+          status: 'error',
+          loadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          objectUrl: null,
+          mimeType: inferMimeTypeForFilename(safeFallback),
+          verifiedMagic: false,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error,
+          updatedAt: Date.now(),
+        });
+        return { ok: false, error };
+      }
+      contentType = res.headers.get('content-type');
+      filename = extractFilenameFromDisposition(
+        res.headers.get('content-disposition'),
+        safeFallback
+      );
+      bytes = new Uint8Array(await res.arrayBuffer());
     }
 
-    const contentType = res.headers.get('content-type');
-    const filename = extractFilenameFromDisposition(
-      res.headers.get('content-disposition'),
-      safeFallback
-    );
-    const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.length === 0) {
       const error = `Server returned an empty payload for ${filename}.`;
       upsertVerifiedDownload({
@@ -736,10 +1141,197 @@ export async function downloadFromEndpoint(
       return headerCheck;
     }
 
+    const trailerCheck = validateCompletedArchiveTrailer(filename, bytes, bytes.length);
+    if (!trailerCheck.ok) {
+      upsertVerifiedDownload({
+        id: storeId,
+        filename,
+        endpoint,
+        status: 'error',
+        loadedBytes: bytes.length,
+        totalBytes: bytes.length,
+        percent: 100,
+        objectUrl: null,
+        mimeType: inferMimeTypeForFilename(filename),
+        verifiedMagic: false,
+        savedAutomatically: false,
+        savedViaFilePicker: false,
+        error: trailerCheck.error,
+        updatedAt: Date.now(),
+      });
+      return trailerCheck;
+    }
+
     const mimeType = inferMimeTypeForFilename(filename, contentType);
     options?.onProgress?.({ loadedBytes: bytes.length, totalBytes: bytes.length, percent: 100 });
 
-    const blob = new Blob([bytes], { type: mimeType });
+    const blobMimeType = filename.toLowerCase().endsWith('.apk')
+      ? 'application/octet-stream'
+      : mimeType;
+    const blob = new Blob([bytes as BlobPart], { type: blobMimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    const zipFallback = buildApkZipFallback(filename, [bytes]);
+    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
+    upsertVerifiedDownload({
+      id: storeId,
+      filename: triggerRes.filename,
+      endpoint,
+      status: 'ready',
+      loadedBytes: blob.size,
+      totalBytes: blob.size,
+      percent: 100,
+      objectUrl,
+      zipFallbackObjectUrl: zipFallback?.zipUrl ?? null,
+      zipFallbackFilename: zipFallback?.zipFilename ?? null,
+      mimeType,
+      verifiedMagic: true,
+      savedAutomatically: triggerRes.hadActiveGesture,
+      savedViaFilePicker: false,
+      error: null,
+      updatedAt: Date.now(),
+    });
+    return {
+      ok: true,
+      filename: triggerRes.filename,
+      bytes: blob.size,
+      needsManualSave: !triggerRes.hadActiveGesture,
+    };
+  } catch (err: unknown) {
+    const msg = formatFetchNetworkError(err, 'Network error during download.');
+    upsertVerifiedDownload({
+      id: storeId,
+      filename: safeFallback,
+      endpoint,
+      status: 'error',
+      loadedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      objectUrl: null,
+      mimeType: inferMimeTypeForFilename(safeFallback),
+      verifiedMagic: false,
+      savedAutomatically: false,
+      savedViaFilePicker: false,
+      error: msg,
+      updatedAt: Date.now(),
+    });
+    return { ok: false, error: msg };
+  }
+}
+
+export async function downloadFromPostEndpoint(
+  endpoint: string,
+  fallbackFilename: string,
+  jsonBody: unknown
+): Promise<{ ok: true; filename: string; bytes: number; needsManualSave?: boolean } | { ok: false; error: string }> {
+  const safeFallback = sanitizeDownloadFilename(fallbackFilename);
+  const storeId = safeFallback;
+  const fallbackMime = inferMimeTypeForFilename(safeFallback);
+
+  upsertVerifiedDownload({
+    id: storeId,
+    filename: safeFallback,
+    endpoint,
+    status: 'downloading',
+    loadedBytes: 0,
+    totalBytes: 0,
+    percent: 10,
+    objectUrl: null,
+    mimeType: fallbackMime,
+    verifiedMagic: false,
+    savedAutomatically: false,
+    savedViaFilePicker: false,
+    error: null,
+    updatedAt: Date.now(),
+  });
+
+  try {
+    const res = await fetchWithProxyCheck(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/zip, application/octet-stream, */*',
+      },
+      body: JSON.stringify(jsonBody),
+    });
+
+    if (!res.ok) {
+      let error = `Server returned HTTP ${res.status} while building ${safeFallback}.`;
+      try {
+        const errJson = (await res.json()) as { error?: string } | null;
+        if (errJson?.error) error = errJson.error;
+      } catch {
+        // Keep HTTP error message
+      }
+      upsertVerifiedDownload({
+        id: storeId,
+        filename: safeFallback,
+        endpoint,
+        status: 'error',
+        loadedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        objectUrl: null,
+        mimeType: fallbackMime,
+        verifiedMagic: false,
+        savedAutomatically: false,
+        savedViaFilePicker: false,
+        error,
+        updatedAt: Date.now(),
+      });
+      return { ok: false, error };
+    }
+
+    const contentType = res.headers.get('content-type');
+    const filename = extractFilenameFromDisposition(
+      res.headers.get('content-disposition'),
+      safeFallback
+    );
+    const bytes = new Uint8Array(await res.arrayBuffer());
+
+    const headerCheck = validateDownloadedHeader(filename, bytes, bytes.length, contentType);
+    if (!headerCheck.ok) {
+      upsertVerifiedDownload({
+        id: storeId,
+        filename,
+        endpoint,
+        status: 'error',
+        loadedBytes: 0,
+        totalBytes: bytes.length,
+        percent: 0,
+        objectUrl: null,
+        mimeType: inferMimeTypeForFilename(filename),
+        verifiedMagic: false,
+        savedAutomatically: false,
+        savedViaFilePicker: false,
+        error: headerCheck.error,
+        updatedAt: Date.now(),
+      });
+      return headerCheck;
+    }
+
+    const trailerCheck = validateCompletedArchiveTrailer(filename, bytes, bytes.length);
+    if (!trailerCheck.ok) {
+      upsertVerifiedDownload({
+        id: storeId,
+        filename,
+        endpoint,
+        status: 'error',
+        loadedBytes: bytes.length,
+        totalBytes: bytes.length,
+        percent: 100,
+        objectUrl: null,
+        mimeType: inferMimeTypeForFilename(filename),
+        verifiedMagic: false,
+        savedAutomatically: false,
+        savedViaFilePicker: false,
+        error: trailerCheck.error,
+        updatedAt: Date.now(),
+      });
+      return trailerCheck;
+    }
+
+    const mimeType = inferMimeTypeForFilename(filename, contentType);
+    const blob = new Blob([bytes as BlobPart], { type: mimeType });
     const objectUrl = URL.createObjectURL(blob);
     const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
     upsertVerifiedDownload({
@@ -765,7 +1357,7 @@ export async function downloadFromEndpoint(
       needsManualSave: !triggerRes.hadActiveGesture,
     };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Network error during download.';
+    const msg = formatFetchNetworkError(err, `Network error downloading ${safeFallback}.`);
     upsertVerifiedDownload({
       id: storeId,
       filename: safeFallback,
@@ -775,7 +1367,7 @@ export async function downloadFromEndpoint(
       totalBytes: 0,
       percent: 0,
       objectUrl: null,
-      mimeType: inferMimeTypeForFilename(safeFallback),
+      mimeType: fallbackMime,
       verifiedMagic: false,
       savedAutomatically: false,
       savedViaFilePicker: false,

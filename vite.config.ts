@@ -26,7 +26,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'PlatyPi — Portable Defensive Companion Workspace',
           short_name: 'PlatyPi',
-          description: 'Portable defensive security learning desktop with E-Ink companions, packet inspection, BLE GATT telemetry, and hybrid local AI.',
+          description: 'Portable offline-ready defensive security OS with six living cyber companions, real-time RF/Radar telemetry, PCAP/BLE labs, and multi-OS flash drive kits.',
           theme_color: '#090C10',
           background_color: '#090C10',
           display: 'standalone',
@@ -119,6 +119,37 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/three/') || id.includes('\\three\\')) return 'vendor-three';
+            if (
+              id.includes('/recharts/') ||
+              id.includes('\\recharts\\') ||
+              id.includes('/d3-') ||
+              id.includes('\\d3-') ||
+              id.includes('victory-vendor')
+            ) {
+              return 'vendor-recharts';
+            }
+            if (id.includes('/lucide-react/') || id.includes('\\lucide-react\\')) return 'vendor-icons';
+            if (
+              id.includes('/react/') ||
+              id.includes('\\react\\') ||
+              id.includes('/react-dom/') ||
+              id.includes('\\react-dom\\') ||
+              id.includes('/scheduler/') ||
+              id.includes('\\scheduler\\')
+            ) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

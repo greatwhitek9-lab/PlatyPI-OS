@@ -22,6 +22,10 @@ import {
   Terminal,
 } from 'lucide-react';
 import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
+import {
+  AI_BRAIN_TIER_SPECS,
+  type AiBrainTier,
+} from '../utils/aiCostSaverLogic';
 import { safeReadJsonResponse } from '../utils/geminiErrorLogic';
 import {
   buildInstallModelsPi5Sh,
@@ -46,10 +50,22 @@ import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownlo
 
 export interface RouterStatusState {
   llamaCppUrl: string;
+  ollamaUrl?: string;
   hybridRouterUrl: string;
   localLlamaOnline: boolean;
+  localOllamaOnline?: boolean;
+  ollamaModel?: string | null;
   usbPythonRouterOnline: boolean;
   cloudConfigured: boolean;
+  defaultCloudModel?: string;
+  costStats?: {
+    cacheEntries: number;
+    cacheHits: number;
+    localFreeCalls: number;
+    offlinePlaybookCalls: number;
+    cloudCalls: number;
+    estimatedCloudCallsAvoided: number;
+  };
   probing: boolean;
   hostOs?: string;
   hostArch?: string;
@@ -65,6 +81,8 @@ export interface StandbyVaultState {
 }
 
 interface HybridRouterPanelProps {
+  aiBrainTier: AiBrainTier;
+  onChangeAiBrainTier: (tier: AiBrainTier) => void;
   routingMode: HybridRoutingMode;
   onChangeRoutingMode: (mode: HybridRoutingMode) => void;
   sensitiveData: boolean;
@@ -84,9 +102,9 @@ type SetupDrawerTab = 'install' | 'pi5' | 'win' | 'cli';
 type RouterDownloadFile = 'python' | 'litellm' | 'pi5' | 'win' | 'install-win' | 'install-pi5' | 'bins';
 
 const ROUTING_MODES: Array<{ id: HybridRoutingMode; label: string }> = [
-  { id: 'auto', label: 'Auto Hybrid' },
-  { id: 'local-only', label: 'Local Only (:8080)' },
-  { id: 'cloud-heavy', label: 'Cloud Heavy' },
+  { id: 'local-only', label: 'Stock Local ($0)' },
+  { id: 'auto', label: 'Local-First Hybrid' },
+  { id: 'cloud-heavy', label: 'Cloud Big Brain' },
 ];
 
 const DOWNLOAD_FILENAMES: Record<RouterDownloadFile, string> = {
@@ -100,6 +118,8 @@ const DOWNLOAD_FILENAMES: Record<RouterDownloadFile, string> = {
 };
 
 export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
+  aiBrainTier,
+  onChangeAiBrainTier,
   routingMode,
   onChangeRoutingMode,
   sensitiveData,
@@ -272,15 +292,19 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
           <p className="text-[11px] font-mono text-[#8A9DB2]">
             llama.cpp :8080{' '}
             <span className={status.localLlamaOnline ? 'text-[#4ADE80]' : 'text-[#94A3B8]'}>
-              [{status.localLlamaOnline ? 'AWAKE' : 'STANDBY'}]
+              [{status.localLlamaOnline ? 'AWAKE · $0' : 'STANDBY'}]
             </span>{' '}
-            · USB Router :4000{' '}
-            <span className={status.usbPythonRouterOnline ? 'text-[#4ADE80]' : 'text-[#94A3B8]'}>
-              [{status.usbPythonRouterOnline ? 'ONLINE' : 'STANDBY'}]
+            · Ollama :11434{' '}
+            <span className={status.localOllamaOnline ? 'text-[#4ADE80]' : 'text-[#94A3B8]'}>
+              [{status.localOllamaOnline ? `${status.ollamaModel || 'READY'} · $0` : 'STANDBY'}]
             </span>{' '}
-            · Frontier Cloud{' '}
+            · Cache Saves{' '}
+            <span className="text-[#5EEAD4]">
+              [{status.costStats?.estimatedCloudCallsAvoided ?? 0} $0 calls]
+            </span>{' '}
+            · Cloud{' '}
             <span className={status.cloudConfigured ? 'text-[#5EEAD4]' : 'text-[#F59E0B]'}>
-              [{status.cloudConfigured ? 'READY' : 'NO KEY'}]
+              [{status.cloudConfigured ? status.defaultCloudModel || 'gemini-3.5-flash-lite' : 'NO KEY'}]
             </span>
             {hostLabel && (
               <>
@@ -690,6 +714,48 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
         )}
       </div>
 
+      {/* Stock PlatyPiOS AI ($0 Included) vs Upgraded Big Brain (Pay-to-Play) Selector */}
+      <div
+        data-testid="studio-ai-tier-selector"
+        role="radiogroup"
+        aria-label="Choose Stock PlatyPiOS AI or Upgraded Big Brain Agents"
+        className="grid grid-cols-1 md:grid-cols-2 gap-3"
+      >
+        {(['stock', 'upgraded'] as const).map((tierId) => {
+          const spec = AI_BRAIN_TIER_SPECS[tierId];
+          const selected = aiBrainTier === tierId;
+          return (
+            <button
+              key={tierId}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              data-testid={`studio-ai-tier-${tierId}`}
+              onClick={() => onChangeAiBrainTier(tierId)}
+              className={`text-left rounded-lg border p-3.5 transition-colors space-y-1.5 ${
+                selected
+                  ? tierId === 'stock'
+                    ? 'border-[#14B8A6] bg-[#0B1C1B]/65'
+                    : 'border-[#E65C2E] bg-[#1C120D]/70'
+                  : 'border-[#222D3A] bg-[#0B0F14] hover:border-[#334155]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F8FAFC]">{spec.name}</span>
+                <span
+                  className={`text-[10px] font-mono font-semibold ${
+                    tierId === 'stock' ? 'text-[#4ADE80]' : 'text-[#FDBA74]'
+                  }`}
+                >
+                  {spec.badge}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#9FB0C3] leading-relaxed">{spec.summary}</p>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Big AI Monthly Free Coin Quota + Urban Poacher Tech Token Pool */}
       <div
         data-testid="hybrid-coin-quota-strip"
@@ -713,9 +779,10 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-[#8A9DB2]">
-            Cloud Big AI: {aiWallet?.standardCloudCost ?? 15} coins std / {aiWallet?.heavyCloudCost ?? 35} coins{' '}
-            <code className="font-mono">--big</code> · Local :8080 &amp; Offline Studio:{' '}
-            <span className="text-[#4ADE80] font-semibold">0 Coins Forever</span>.
+            Stock PlatyPiOS AI (llama.cpp :8080, Ollama :11434, Cache &amp; 6-Gotchi Playbooks):{' '}
+            <span className="text-[#4ADE80] font-semibold">$0 Forever</span> · Upgraded Big Brain:{' '}
+            {aiWallet?.standardCloudCost ?? 15} coins std / {aiWallet?.heavyCloudCost ?? 35} coins{' '}
+            <code className="font-mono">--big</code>.
           </p>
         </div>
 

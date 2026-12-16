@@ -1,5 +1,6 @@
 export type GeminiUpstreamErrorCode =
   | 'GEMINI_PREPAYMENT_DEPLETED'
+  | 'GEMINI_BILLING_ACCOUNT_ISSUE'
   | 'GEMINI_KEY_INVALID'
   | 'GEMINI_QUOTA_EXCEEDED'
   | 'GEMINI_MODEL_NOT_FOUND'
@@ -92,6 +93,23 @@ export function classifyGeminiUpstreamError(
       userMessage:
         `${contextLabel}: Cloud AI prepayment credits are depleted on this project. Manage billing in AI Studio (https://ai.studio/projects) or switch Hybrid Router to Local llama.cpp (:8080) / Offline tools.`,
       logSummary: `${contextLabel}: upstream 402 prepayment credits depleted`,
+    };
+  }
+
+  // 403 Billing account payment or verification hold (distinct from malformed/missing key)
+  if (
+    /billing account has a payment or verification issue|aistudio\.google\.com\/billing|troubleshooting#project-unavailable/i.test(
+      combined
+    )
+  ) {
+    return {
+      httpStatus: 403,
+      code: 'GEMINI_BILLING_ACCOUNT_ISSUE',
+      retryable: false,
+      isAccountOrBillingState: true,
+      userMessage:
+        `${contextLabel}: The attached Gemini API key's billing account has a payment or verification issue. Check billing at https://aistudio.google.com/billing or select another API key in Settings > Secrets. Local llama.cpp (:8080) and Script Studio offline recipes remain ready.`,
+      logSummary: `${contextLabel}: upstream 403 billing payment/verification issue`,
     };
   }
 

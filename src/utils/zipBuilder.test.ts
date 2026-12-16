@@ -95,3 +95,23 @@ test('buildZipArchive supports STORE (method 0) when compress is false and round
   const storedSlice = archive.subarray(30 + nameLen, 30 + nameLen + compSize);
   assert.deepEqual(storedSlice, rawPayload);
 });
+
+test('buildZipArchive deduplicates normalized paths case-insensitively keeping the latest entry', () => {
+  const archive = buildZipArchive([
+    { path: 'PlatyPi/README.txt', content: 'old-version' },
+    { path: '/platypi/readme.txt', content: 'new-version' },
+    { path: 'platypi\\other.txt', content: 'second-file' },
+  ]);
+
+  const eocdOffset = archive.length - 22;
+  assert.equal(archive.readUInt32LE(eocdOffset), 0x06054b50);
+  // 2 unique case-insensitive entries, not 3
+  assert.equal(archive.readUInt16LE(eocdOffset + 10), 2);
+
+  const compSize = archive.readUInt32LE(18);
+  const nameLen = archive.readUInt16LE(26);
+  const dataStart = 30 + nameLen;
+  const inflated = zlib.inflateRawSync(archive.subarray(dataStart, dataStart + compSize));
+  assert.equal(inflated.toString('utf8'), 'new-version');
+});
+

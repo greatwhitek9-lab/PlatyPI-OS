@@ -17,6 +17,7 @@ import {
   Radar,
   Radio,
   RefreshCw,
+  Satellite,
   Wifi,
 } from 'lucide-react';
 import {
@@ -60,14 +61,22 @@ import {
 } from '../utils/sensorFusionEngine';
 import { downloadTextFile } from '../utils/browserDownload';
 import { RadarSkymapViewport } from './RadarSkymapViewport';
+import { RadarTelemetryChartsPanel } from './RadarTelemetryChartsPanel';
 import { SpectrumAnalyzerPanel } from './SpectrumAnalyzerPanel';
 import { PassiveWardrivePanel } from './PassiveWardrivePanel';
 import { MeshtasticMeshPanel } from './MeshtasticMeshPanel';
 import { WardriveRelaySummary } from '../utils/meshtasticMeshLogic';
+import type { CaptureRecord } from '../data/seedData';
+import type { LiveSatelliteTrack, SatelliteGroupFilter } from '../utils/satelliteTrackerEngine';
+import {
+  resolveHardwareDomainMatrix,
+  type HostLocationFix,
+} from '../utils/hostHardwareFallback';
 
 type RadarSubSection = '3d-spatial' | 'spectrum' | 'wardrive' | 'meshtastic';
 
 interface RadarSkymapLabProps {
+  captures?: CaptureRecord[];
   continuousEnabled?: boolean;
   continuousRecords?: ContinuousWifiRecord[];
   continuousSweepCount?: number;
@@ -95,6 +104,7 @@ interface RadarSkymapLabProps {
 const LOCAL_SENSOR_AREA_ID: AreaId = 'sydney-harbour';
 
 export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
+  captures = [],
   continuousEnabled = false,
   continuousRecords = [],
   continuousSweepCount = 0,
@@ -140,17 +150,27 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
   const [liveRfDetections, setLiveRfDetections] = useState<LiveRfDetection[]>([]);
   const [liveAreaAircraft, setLiveAreaAircraft] = useState<LiveAircraftRecord[]>([]);
   const [liveGlobalAircraft, setLiveGlobalAircraft] = useState<LiveAircraftRecord[]>([]);
+  const [liveSatellites, setLiveSatellites] = useState<LiveSatelliteTrack[]>([]);
+  const [satelliteGroup, setSatelliteGroup] = useState<SatelliteGroupFilter>('all');
+  const [localGnssCount, setLocalGnssCount] = useState<number>(0);
+  const [flightFeedSource, setFlightFeedSource] = useState<string>('airplanes.live');
+  const [satFeedSource, setSatFeedSource] = useState<string>('celestrak-gp');
   const [meshRelayedSightings, setMeshRelayedSightings] = useState<WardriveRelaySummary[]>([]);
+  const [skyListTab, setSkyListTab] = useState<'all' | 'flights' | 'satellites'>('all');
 
   const [wifiScanStatus, setWifiScanStatus] = useState<string>(
-    'Monitoring local wireless signals across all attached radios (zero emulated devices).'
+    'Auto-monitoring local wireless signals across attached peripherals or host built-in radios.'
   );
   const [airspaceStatus, setAirspaceStatus] = useState<string>(
-    'Detect your GPS or enter your coordinates to monitor live ADS-B helicopters & aircraft around you.'
+    'Resolving host location automatically for live ADS-B flight & satellite tracking.'
+  );
+  const [satelliteStatus, setSatelliteStatus] = useState<string>(
+    'Propagating live CelesTrak orbital & local GNSS satellite telemetry.'
   );
   const [scanningWifi, setScanningWifi] = useState(false);
   const [scanningFusion, setScanningFusion] = useState(false);
   const [pollingAirspace, setPollingAirspace] = useState(false);
+  const [pollingSatellites, setPollingSatellites] = useState(false);
   const [reportCopied, setReportCopied] = useState(false);
 
   const [selectedEntity, setSelectedEntity] = useState<SelectedSkymapEntity | null>(null);
@@ -282,6 +302,41 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
   // ZERO hardcoded global antenna stations plotted outside/independent of true received data
   const visibleAntennas = useMemo(() => [], []);
 
+  const aboveHorizonSatellites = useMemo(
+    () => liveSatellites.filter((sat) => sat.elevationDeg >= 0),
+    [liveSatellites]
+  );
+
+  const domainHardwareMatrix = useMemo(
+    () =>
+      resolveHardwareDomainMatrix({
+        osAdapters: detectedOsAdapters,
+        hasWebBleActive: allFusedDetections.some((d) => d.source === 'web-bluetooth'),
+        hasSdrExternal: /dump1090|rtl-sdr|hackrf/i.test(flightFeedSource),
+        wifiCount: allFusedDetections.filter((d) => d.transport === 'WIFI').length,
+        bleCount: allFusedDetections.filter((d) => d.transport === 'BLE').length,
+        gpsSource: activeFusedGps?.label ?? (userLocation.lat !== null ? userLocation.label : null),
+        hasCoordinates: userLocation.lat !== null && userLocation.lon !== null,
+        flightCount: filteredAreaAircraft.length,
+        flightSource: flightFeedSource,
+        satelliteCount: liveSatellites.length,
+        satelliteSource: satFeedSource,
+        localGnssCount,
+      }),
+    [
+      detectedOsAdapters,
+      allFusedDetections,
+      flightFeedSource,
+      activeFusedGps,
+      userLocation.lat,
+      userLocation.label,
+      filteredAreaAircraft.length,
+      liveSatellites.length,
+      satFeedSource,
+      localGnssCount,
+    ]
+  );
+
   const pollLiveAreaAirspace = useCallback(
     async (lat: number, lon: number, radius: number) => {
       setPollingAirspace(true);
@@ -290,6 +345,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
           `/api/live/airspace?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&radiusNm=${encodeURIComponent(radius)}`
         );
         const data = (await res.json()) as {
+          source?: string;
           aircraft?: LiveAircraftRecord[];
           note?: string;
         };
@@ -297,6 +353,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         const list = (Array.isArray(data.aircraft) ? data.aircraft : []).filter(
           (ac) => ac.distanceM <= maxDistanceM
         );
+        if (data.source) setFlightFeedSource(data.source);
         setLiveAreaAircraft(list);
         setLiveGlobalAircraft(list);
         setAirspaceStatus(
@@ -309,6 +366,37 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         setAirspaceStatus('Live ADS-B endpoint unreachable (0 aircraft shown — zero simulation).');
       } finally {
         setPollingAirspace(false);
+      }
+    },
+    []
+  );
+
+  const pollLiveSatellites = useCallback(
+    async (lat: number, lon: number, group: SatelliteGroupFilter = 'all') => {
+      setPollingSatellites(true);
+      try {
+        const res = await fetch(
+          `/api/live/satellites?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&group=${encodeURIComponent(group)}`
+        );
+        const data = (await res.json()) as {
+          source?: string;
+          satellites?: LiveSatelliteTrack[];
+          localGnssCount?: number;
+          aboveHorizonCount?: number;
+          note?: string;
+        };
+        const list = Array.isArray(data.satellites) ? data.satellites : [];
+        if (data.source) setSatFeedSource(data.source);
+        setLocalGnssCount(Number(data.localGnssCount) || 0);
+        setLiveSatellites(list);
+        setSatelliteStatus(
+          data.note ||
+            `Resolved ${list.length} live satellites (${list.filter((s) => s.elevationDeg >= 0).length} above horizon).`
+        );
+      } catch {
+        setSatelliteStatus('Satellite orbital feed temporarily unreachable.');
+      } finally {
+        setPollingSatellites(false);
       }
     },
     []
@@ -531,16 +619,39 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         });
         void pollLiveAreaAirspace(next.lat, next.lon, radiusNm);
         void pollLiveGlobalAirspace(next.lat, next.lon, radiusNm);
+        void pollLiveSatellites(next.lat, next.lon, satelliteGroup);
       }
     },
-    [onUpdateFusedGps, pollLiveAreaAirspace, pollLiveGlobalAirspace, radiusNm]
+    [onUpdateFusedGps, pollLiveAreaAirspace, pollLiveGlobalAirspace, pollLiveSatellites, radiusNm, satelliteGroup]
   );
+
+  const resolveHostBuiltInLocation = useCallback(async () => {
+    try {
+      const res = await fetch('/api/live/host-location');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        fix?: HostLocationFix | null;
+      };
+      if (data.fix && Number.isFinite(data.fix.lat) && Number.isFinite(data.fix.lon)) {
+        applyUserCoordinates(
+          data.fix.lat,
+          data.fix.lon,
+          'gps',
+          data.fix.label,
+          data.fix.accuracyM
+        );
+        return true;
+      }
+    } catch {
+      // Ignore host-location route error
+    }
+    return false;
+  }, [applyUserCoordinates]);
 
   const handleUseMyRealGps = useCallback(() => {
     if (!('geolocation' in navigator)) {
-      setAirspaceStatus(
-        'Browser geolocation unavailable here; type your latitude & longitude and click Set My Location.'
-      );
+      setAirspaceStatus('Browser geolocation unavailable; resolving host built-in GPS / network location...');
+      void resolveHostBuiltInLocation();
       return;
     }
     setAirspaceStatus('Requesting your device GPS coordinates...');
@@ -556,12 +667,13 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       },
       () => {
         setAirspaceStatus(
-          'Browser GPS unavailable or blocked; type your latitude & longitude above or stream Heltec T114 v2 L76K GNSS.'
+          'Browser GPS unavailable; falling back to host built-in location stack...'
         );
+        void resolveHostBuiltInLocation();
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 6000 }
     );
-  }, [applyUserCoordinates]);
+  }, [applyUserCoordinates, resolveHostBuiltInLocation]);
 
   const handleApplyManualCoords = () => {
     const parsedLat = Number(latInput);
@@ -580,25 +692,50 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
     applyUserCoordinates(parsedLat, parsedLon, 'manual', 'Manual Coordinates');
   };
 
-  // On mount: scan nearby local Wi-Fi adapter and poll airspace ONLY if a real area is selected (never global random data)
+  const handleAutoCollectAllBuiltIn = useCallback(async () => {
+    void runLiveFusionScan();
+    void runLiveHostWifiScan();
+    if (userLocation.lat !== null && userLocation.lon !== null) {
+      await Promise.all([
+        pollLiveAreaAirspace(userLocation.lat, userLocation.lon, radiusNm),
+        pollLiveSatellites(userLocation.lat, userLocation.lon, satelliteGroup),
+      ]);
+    } else {
+      await resolveHostBuiltInLocation();
+    }
+  }, [
+    pollLiveAreaAirspace,
+    pollLiveSatellites,
+    radiusNm,
+    resolveHostBuiltInLocation,
+    runLiveFusionScan,
+    runLiveHostWifiScan,
+    satelliteGroup,
+    userLocation.lat,
+    userLocation.lon,
+  ]);
+
+  // On mount: automatically fuse built-in/peripheral Wi-Fi + BLE and resolve coordinates -> flights + satellites
   useEffect(() => {
+    void runLiveFusionScan();
     void runLiveHostWifiScan();
 
     if (userLocation.lat !== null && userLocation.lon !== null) {
       void pollLiveAreaAirspace(userLocation.lat, userLocation.lon, radiusNm);
       void pollLiveGlobalAirspace(userLocation.lat, userLocation.lon, radiusNm);
+      void pollLiveSatellites(userLocation.lat, userLocation.lon, satelliteGroup);
     } else if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           applyUserCoordinates(pos.coords.latitude, pos.coords.longitude, 'gps', 'My Live GPS');
         },
         () => {
-          setAirspaceStatus(
-            'Select your area (click "Use My Real GPS" or enter Lat/Lon + Radius) to receive and plot true live data strictly for that area.'
-          );
+          void resolveHostBuiltInLocation();
         },
-        { enableHighAccuracy: false, timeout: 5000 }
+        { enableHighAccuracy: false, timeout: 3500 }
       );
+    } else {
+      void resolveHostBuiltInLocation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -613,6 +750,14 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       userLocation.lon !== null
     ) {
       void pollLiveGlobalAirspace(userLocation.lat, userLocation.lon, radiusNm);
+    }
+    if (
+      (nextMode === 'drone-heli' || nextMode === 'global-skymap') &&
+      liveSatellites.length === 0 &&
+      userLocation.lat !== null &&
+      userLocation.lon !== null
+    ) {
+      void pollLiveSatellites(userLocation.lat, userLocation.lon, satelliteGroup);
     }
     onEarnGuardedXp?.(
       `radar:mode:${nextMode}`,
@@ -809,32 +954,91 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
 
                 <button
                   type="button"
+                  data-testid="radar-auto-collect-all"
+                  disabled={scanningFusion || pollingAirspace || pollingSatellites}
+                  onClick={() => void handleAutoCollectAllBuiltIn()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-[#1B1330] hover:bg-[#261B42] border border-[#8B5CF6]/60 text-[#DDD6FE] disabled:opacity-50"
+                >
+                  <Satellite className="w-3.5 h-3.5 text-[#A78BFA]" aria-hidden="true" />
+                  {pollingSatellites ? 'Collecting All...' : 'Auto-Collect Built-In / All'}
+                </button>
+
+                <button
+                  type="button"
                   disabled={pollingAirspace || userLocation.lat === null || userLocation.lon === null}
                   onClick={() => {
                     if (userLocation.lat !== null && userLocation.lon !== null) {
                       void pollLiveAreaAirspace(userLocation.lat, userLocation.lon, radiusNm);
+                      void pollLiveSatellites(userLocation.lat, userLocation.lon, satelliteGroup);
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-[#161E28] hover:bg-[#1E2A38] border border-[#334155] text-[#F59E0B] disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${pollingAirspace ? 'animate-spin' : ''}`}
+                    className={`w-3.5 h-3.5 ${pollingAirspace || pollingSatellites ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
-                  {pollingAirspace ? 'Polling ADS-B...' : 'Poll Local Airspace'}
+                  {pollingAirspace || pollingSatellites ? 'Syncing Sky...' : 'Poll Flights & Sats'}
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono text-[11px]">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono text-[11px]">
               <p className="px-3 py-1.5 rounded bg-[#0B0F14] border border-[#222D3A] text-[#CBD5E1]">
-                Local Wireless Monitor:{' '}
+                Wi-Fi / BLE Radio:{' '}
                 <span className="text-[#14B8A6]">{wifiScanStatus}</span>
               </p>
               <p className="px-3 py-1.5 rounded bg-[#0B0F14] border border-[#222D3A] text-[#CBD5E1]">
-                Local Airspace (ADS-B):{' '}
+                Airspace (ADS-B):{' '}
                 <span className="text-[#F59E0B]">{airspaceStatus}</span>
               </p>
+              <p className="px-3 py-1.5 rounded bg-[#0B0F14] border border-[#222D3A] text-[#CBD5E1]">
+                Satellites &amp; GNSS:{' '}
+                <span className="text-[#A78BFA]">{satelliteStatus}</span>
+              </p>
+            </div>
+
+            {/* 5-Domain Host Built-In vs External Peripheral Hardware Resolution Matrix */}
+            <div
+              data-testid="host-builtin-domain-matrix"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1"
+            >
+              {domainHardwareMatrix.map((entry) => (
+                <div
+                  key={entry.domain}
+                  className="p-2.5 rounded-lg bg-[#0B0F14] border border-[#222D3A] space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-[#F8FAFC]">
+                      {entry.title}
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold ${
+                        entry.mode === 'external-peripheral'
+                          ? 'text-[#5EEAD4]'
+                          : entry.mode === 'host-builtin'
+                            ? 'text-[#38BDF8]'
+                            : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      {entry.mode === 'external-peripheral'
+                        ? 'EXTERNAL'
+                        : entry.mode === 'host-builtin'
+                          ? 'HOST BUILT-IN'
+                          : 'STANDBY'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#CBD5E1]">
+                    <span className="truncate" title={entry.activeSourceLabel}>
+                      {entry.activeSourceLabel}
+                    </span>
+                    <strong className="shrink-0 tabular-nums text-[#F8FAFC]">{entry.resolvedCount}</strong>
+                  </div>
+                  <p className="text-[10px] text-[#8A9DB2] truncate" title={entry.detail}>
+                    {entry.detail}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -956,6 +1160,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
             skyContacts={visibleSkyContacts}
             aircraftTracks={visibleAircraft}
             antennaSites={visibleAntennas}
+            satellites={liveSatellites}
             selectedEntity={selectedEntity}
             onSelectEntity={setSelectedEntity}
             onChangeMode={handleModeSwitch}
@@ -966,6 +1171,19 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
             onChangeSkyFilter={setSkyFilter}
             globalFilter={globalFilter}
             onChangeGlobalFilter={setGlobalFilter}
+          />
+
+          {/* Real-Time Recharts Packet Capture Density & Signal Frequency Strength Telemetry */}
+          <RadarTelemetryChartsPanel
+            fusedDetections={allFusedDetections}
+            areaAircraft={filteredAreaAircraft}
+            captures={captures}
+            continuousEnabled={continuousEnabled}
+            continuousSweepCount={continuousSweepCount}
+            satelliteCount={aboveHorizonSatellites.length}
+            onTriggerSampleSweep={() => {
+              void runLiveHostWifiScan();
+            }}
           />
 
           {/* Live Wireless Signal Report Strip Around the User */}
@@ -1120,7 +1338,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                 </div>
               )}
 
-              {selectedEntity?.mode === 'drone-heli' && (
+              {selectedEntity?.mode === 'drone-heli' && !('kind' in selectedEntity) && (
                 <div className="space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F8FAFC]">
@@ -1167,6 +1385,55 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                       </div>
                     );
                   })()}
+                </div>
+              )}
+
+              {selectedEntity && 'kind' in selectedEntity && selectedEntity.kind === 'satellite' && (
+                <div className="space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F8FAFC]">
+                      <Satellite className="w-4 h-4 text-[#A78BFA]" aria-hidden="true" />
+                      {selectedEntity.contact.name}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-[#38BDF8]">
+                      NORAD {selectedEntity.contact.noradId} · {selectedEntity.contact.category}
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-2.5 font-mono text-[11px]">
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Azimuth / Elevation</dt>
+                      <dd className="text-[#38BDF8] mt-0.5 tabular-nums">
+                        {selectedEntity.contact.azimuthDeg}° Az · {selectedEntity.contact.elevationDeg}° El
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Slant Range / Altitude</dt>
+                      <dd className="text-[#F8FAFC] mt-0.5 tabular-nums">
+                        {selectedEntity.contact.slantRangeKm} km · Alt {selectedEntity.contact.altitudeKm} km
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Downlink &amp; Doppler</dt>
+                      <dd className="text-[#14B8A6] mt-0.5">
+                        {selectedEntity.contact.downlinkLabel} ({selectedEntity.contact.dopplerKhz >= 0 ? '+' : ''}{selectedEntity.contact.dopplerKhz} kHz)
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Orbital Speed / Sub-Point</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5 tabular-nums">
+                        {selectedEntity.contact.speedKms} km/s · {selectedEntity.contact.lat.toFixed(2)}, {selectedEntity.contact.lon.toFixed(2)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="p-3 rounded-lg bg-[#0B0F14] border border-[#222D3A] space-y-0.5">
+                    <p className="font-mono text-[11px] text-[#A78BFA]">
+                      Source: {selectedEntity.contact.source}
+                      {selectedEntity.contact.snrDb ? ` · SNR ${selectedEntity.contact.snrDb} dB` : ''}
+                    </p>
+                    <p className="text-[11px] text-[#9FB0C3]">
+                      {selectedEntity.contact.interpretation}
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -1244,15 +1511,56 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
 
             {/* Interactive Real-Signal Contact Directory */}
             <div className="lg:col-span-7 bg-[#11161D] border border-[#24303D] rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-display font-semibold text-[#F8FAFC]">
                   {viewMode === 'rf-radar'
                     ? `Live Wireless Signals Around You (${visibleRfContacts.length})`
                     : viewMode === 'drone-heli'
-                      ? `Live Selected-Area Helicopters, Aircraft & ADS-B UAS (${visibleSkyContacts.length})`
-                      : `Live Selected-Area Earth Skymap Flights (${visibleAircraft.length})`}
+                      ? `Live Area Flights (${visibleSkyContacts.length}) & Overhead Satellites (${aboveHorizonSatellites.length})`
+                      : `Live Selected-Area Flights (${visibleAircraft.length}) & Satellites (${liveSatellites.length})`}
                 </h2>
-                <span className="text-[11px] font-mono text-[#4ADE80]">Selected Area · True Signals Only</span>
+                {viewMode !== 'rf-radar' ? (
+                  <div className="flex flex-wrap items-center gap-1 bg-[#0B0F14] border border-[#222D3A] p-0.5 rounded-lg text-[11px] font-mono">
+                    {(
+                      [
+                        ['all', 'Flights + Sats'],
+                        ['flights', 'Flights'],
+                        ['satellites', 'Satellites'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setSkyListTab(id)}
+                        className={`px-2 py-0.5 rounded font-semibold ${
+                          skyListTab === id ? 'bg-[#E65C2E] text-white' : 'text-[#8A9DB2] hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <select
+                      aria-label="Satellite constellation filter"
+                      value={satelliteGroup}
+                      onChange={(e) => {
+                        const nextGroup = e.target.value as SatelliteGroupFilter;
+                        setSatelliteGroup(nextGroup);
+                        if (userLocation.lat !== null && userLocation.lon !== null) {
+                          void pollLiveSatellites(userLocation.lat, userLocation.lon, nextGroup);
+                        }
+                      }}
+                      className="ml-1 px-1.5 py-0.5 rounded bg-[#11161D] border border-[#2C3A4B] text-[#A78BFA]"
+                    >
+                      <option value="all">All Sats</option>
+                      <option value="gnss">GNSS / GPS</option>
+                      <option value="weather">Weather NOAA</option>
+                      <option value="stations">ISS / Stations</option>
+                      <option value="amateur">Amateur / CubeSat</option>
+                    </select>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-mono text-[#4ADE80]">Selected Area · True Signals Only</span>
+                )}
               </div>
 
               <div className="max-h-72 overflow-y-auto divide-y divide-[#1A222D] border border-[#222D3A] rounded-lg bg-[#0B0F14]">
@@ -1260,10 +1568,10 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                   (visibleRfContacts.length === 0 ? (
                     <div className="p-6 text-center text-xs text-[#8A9DB2] space-y-1">
                       <p className="font-semibold text-[#CBD5E1]">
-                        0 live local wireless signals detected in this host context yet.
+                        0 live local Wi-Fi/BLE beacons exposed in this browser/sandbox context yet.
                       </p>
                       <p>
-                        Turn ON Continuous Radar Monitor or run PlatyPi locally on your Windows/Linux/Pi 5 device with Wi-Fi, BLE, or Heltec T114 connected to plot every nearby wireless signal around you here.
+                        Host GPS, ADS-B Flights, and Orbital Satellites are collected automatically via host built-in fallback. Run locally on Windows/Linux/macOS/Pi/Android or tap Scan Live BLE / Connect Heltec T114 to add nearby RF beacons.
                       </p>
                     </div>
                   ) : (
@@ -1316,7 +1624,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                                 ? `${c.distanceM} m · ${c.azimuthDeg}°`
                                 : c.rssiMeasured === false
                                   ? 'No GPS fix'
-                                  : `~${c.distanceM} m (no bearing)`}
+                                  : `~${c.distanceM} m (RSSI ring)`}
                             </p>
                           </div>
                         </button>
@@ -1324,105 +1632,197 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                     })
                   ))}
 
-                {viewMode === 'drone-heli' &&
-                  (visibleSkyContacts.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#8A9DB2] space-y-1">
-                      <p className="font-semibold text-[#CBD5E1]">
-                        {userLocation.lat === null
-                          ? 'Set your GPS or Lat/Lon above to monitor live helicopters & aircraft around you.'
-                          : `0 live aircraft or helicopters currently reported inside ${radiusNm} NM of your location.`}
-                      </p>
-                      <p>
-                        Click Use My Real GPS or enter your coordinates and click Poll Local Airspace (or connect RTL-SDR dump1090). No emulated helicopters are generated.
-                      </p>
-                    </div>
-                  ) : (
-                    visibleSkyContacts.map((c) => {
-                      const active =
-                        selectedEntity?.mode === 'drone-heli' && selectedEntity.contact.id === c.id;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => setSelectedEntity({ mode: 'drone-heli', contact: c })}
-                          className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
-                            active ? 'bg-[#162632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold truncate">
-                              <span className="font-mono text-[10px] mr-2 text-[#E65C2E]">
-                                {c.kind === 'drone' ? 'UAS' : 'LIVE ADS-B'}
-                              </span>
-                              {c.callsign} · {c.model}
-                            </p>
-                            <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
-                              {c.operatorOrSquadron}
-                            </p>
-                          </div>
-                          <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
-                            <p className="text-[#F59E0B]">{c.altitudeFt} ft</p>
-                            <p className="text-[#8A9DB2]">{c.speedKnots} kt</p>
-                          </div>
-                        </button>
-                      );
-                    })
-                  ))}
+                {viewMode === 'drone-heli' && (
+                  <>
+                    {skyListTab !== 'satellites' &&
+                      visibleSkyContacts.map((c) => {
+                        const active =
+                          selectedEntity?.mode === 'drone-heli' &&
+                          !('kind' in selectedEntity) &&
+                          selectedEntity.contact.id === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setSelectedEntity({ mode: 'drone-heli', contact: c })}
+                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
+                              active ? 'bg-[#162632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold truncate">
+                                <span className="font-mono text-[10px] mr-2 text-[#E65C2E]">
+                                  {c.kind === 'drone' ? 'UAS' : 'LIVE ADS-B'}
+                                </span>
+                                {c.callsign} · {c.model}
+                              </p>
+                              <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
+                                {c.operatorOrSquadron}
+                              </p>
+                            </div>
+                            <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
+                              <p className="text-[#F59E0B]">{c.altitudeFt} ft</p>
+                              <p className="text-[#8A9DB2]">{c.speedKnots} kt</p>
+                            </div>
+                          </button>
+                        );
+                      })}
 
-                {viewMode === 'global-skymap' &&
-                  (visibleAircraft.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#8A9DB2] space-y-1">
-                      <p className="font-semibold text-[#CBD5E1]">
-                        {userLocation.lat === null
-                          ? 'Select an area (GPS or Lat/Lon + Radius) to receive and plot live ADS-B aircraft for that area.'
-                          : `0 live ADS-B aircraft currently reported inside ${radiusNm} NM of your selected area.`}
-                      </p>
-                      <p>
-                        Zero hardcoded global stations or out-of-area flights are plotted. Every marker reflects true live telemetry from your selected area only.
-                      </p>
-                    </div>
-                  ) : (
-                    visibleAircraft.map((ac) => {
-                      const active =
-                        selectedEntity?.mode === 'global-skymap' &&
-                        selectedEntity.kind === 'aircraft' &&
-                        selectedEntity.contact.id === ac.id;
-                      return (
-                        <button
-                          key={ac.id}
-                          type="button"
-                          onClick={() =>
-                            setSelectedEntity({
-                              mode: 'global-skymap',
-                              kind: 'aircraft',
-                              contact: ac,
-                            })
-                          }
-                          className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
-                            active ? 'bg-[#162632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold truncate">
-                              <span className="font-mono text-[10px] mr-2 text-[#14B8A6]">
-                                LIVE FLIGHT
-                              </span>
-                              {ac.callsign} · {ac.aircraftType}
-                            </p>
-                            <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
-                              {ac.originCity} · {ac.destCode}
-                            </p>
-                          </div>
-                          <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
-                            <p className="text-[#F59E0B]">
-                              FL{Math.round(ac.cruiseAltitudeFt / 100)}
-                            </p>
-                            <p className="text-[#8A9DB2]">{ac.groundSpeedKnots} kt</p>
-                          </div>
-                        </button>
-                      );
-                    })
-                  ))}
+                    {skyListTab !== 'flights' &&
+                      aboveHorizonSatellites.map((sat) => {
+                        const active =
+                          selectedEntity &&
+                          'kind' in selectedEntity &&
+                          selectedEntity.kind === 'satellite' &&
+                          selectedEntity.contact.id === sat.id;
+                        return (
+                          <button
+                            key={sat.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedEntity({
+                                mode: 'drone-heli',
+                                kind: 'satellite',
+                                contact: sat,
+                              })
+                            }
+                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
+                              active ? 'bg-[#1A1632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold truncate">
+                                <span className="font-mono text-[10px] mr-2 text-[#A78BFA]">
+                                  SAT · {sat.category.toUpperCase()}
+                                </span>
+                                {sat.name}
+                              </p>
+                              <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
+                                {sat.downlinkLabel} · {sat.interpretation}
+                              </p>
+                            </div>
+                            <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
+                              <p className="text-[#38BDF8]">{sat.elevationDeg}° El · {sat.azimuthDeg}° Az</p>
+                              <p className="text-[#8A9DB2]">{sat.slantRangeKm} km</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                    {visibleSkyContacts.length === 0 && aboveHorizonSatellites.length === 0 && (
+                      <div className="p-6 text-center text-xs text-[#8A9DB2] space-y-1">
+                        <p className="font-semibold text-[#CBD5E1]">
+                          Awaiting live area flight or overhead satellite resolution.
+                        </p>
+                        <p>
+                          Click Auto-Collect Built-In / All above to resolve host location and fetch live ADS-B flights + CelesTrak orbital passes.
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {viewMode === 'global-skymap' && (
+                  <>
+                    {skyListTab !== 'satellites' &&
+                      visibleAircraft.map((ac) => {
+                        const active =
+                          selectedEntity?.mode === 'global-skymap' &&
+                          selectedEntity.kind === 'aircraft' &&
+                          selectedEntity.contact.id === ac.id;
+                        return (
+                          <button
+                            key={ac.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedEntity({
+                                mode: 'global-skymap',
+                                kind: 'aircraft',
+                                contact: ac,
+                              })
+                            }
+                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
+                              active ? 'bg-[#162632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold truncate">
+                                <span className="font-mono text-[10px] mr-2 text-[#14B8A6]">
+                                  LIVE FLIGHT
+                                </span>
+                                {ac.callsign} · {ac.aircraftType}
+                              </p>
+                              <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
+                                {ac.originCity} · {ac.destCode}
+                              </p>
+                            </div>
+                            <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
+                              <p className="text-[#F59E0B]">
+                                FL{Math.round(ac.cruiseAltitudeFt / 100)}
+                              </p>
+                              <p className="text-[#8A9DB2]">{ac.groundSpeedKnots} kt</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                    {skyListTab !== 'flights' &&
+                      liveSatellites.map((sat) => {
+                        const active =
+                          selectedEntity &&
+                          'kind' in selectedEntity &&
+                          selectedEntity.kind === 'satellite' &&
+                          selectedEntity.contact.id === sat.id;
+                        return (
+                          <button
+                            key={sat.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedEntity({
+                                mode: 'global-skymap',
+                                kind: 'satellite',
+                                contact: sat,
+                              })
+                            }
+                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
+                              active ? 'bg-[#1A1632] text-white' : 'hover:bg-[#121A24] text-[#CBD5E1]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold truncate">
+                                <span className="font-mono text-[10px] mr-2 text-[#A78BFA]">
+                                  ORBITAL · {sat.category.toUpperCase()}
+                                </span>
+                                {sat.name}
+                              </p>
+                              <p className="font-mono text-[10px] text-[#8A9DB2] truncate">
+                                Alt {sat.altitudeKm} km · {sat.downlinkLabel}
+                              </p>
+                            </div>
+                            <div className="text-right font-mono text-[11px] shrink-0 tabular-nums">
+                              <p className={sat.elevationDeg >= 0 ? 'text-[#38BDF8]' : 'text-[#64748B]'}>
+                                {sat.elevationDeg >= 0 ? `${sat.elevationDeg}° El` : 'Below Horizon'}
+                              </p>
+                              <p className="text-[#8A9DB2]">{sat.speedKms} km/s</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                    {visibleAircraft.length === 0 && liveSatellites.length === 0 && (
+                      <div className="p-6 text-center text-xs text-[#8A9DB2] space-y-1">
+                        <p className="font-semibold text-[#CBD5E1]">
+                          {userLocation.lat === null
+                            ? 'Resolving host location automatically...'
+                            : `0 flights or satellites loaded for ${radiusNm} NM area right now.`}
+                        </p>
+                        <p>
+                          Click Auto-Collect Built-In / All to query real ADS-B and orbital feeds.
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           </div>

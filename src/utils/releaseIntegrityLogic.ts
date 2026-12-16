@@ -20,7 +20,7 @@ export interface SignedArtifactEntry {
   os: string;
   bytes: number;
   sha256: string;
-  kind?: 'apk' | 'installer' | 'usb-bundle' | 'pi-sd-kit' | 'launcher' | 'manifest' | 'ventoy-master';
+  kind?: 'apk' | 'apk-kit' | 'installer' | 'usb-bundle' | 'pi-sd-kit' | 'launcher' | 'manifest' | 'ventoy-master';
 }
 
 export interface ModelCompatibilityEntry {
@@ -118,13 +118,11 @@ export interface AtomicUpdateState {
 }
 
 export const PLATYPI_SUPPORTED_HARDWARE: string[] = [
-  'Raspberry Pi 5 (4 GB / 8 GB / 16 GB) + 5" & 7" Pi Touch Display 2',
-  'Raspberry Pi 4 Model B (4 GB / 8 GB)',
-  'Windows 10 / 11 (x64) — Portable USB & Permanent Install',
-  'Apple macOS (Apple Silicon M1–M4 & Intel x64)',
-  'Kali Linux / Parrot OS / Ubuntu / Debian (x64 & arm64)',
-  'Android 10+ Standalone Offline APK (100% Local WebView Bundle)',
-  'External USB Wi-Fi (MT7612U / RTL8812AU / AR9271), BLE 5.x, HackRF One, RTL-SDR, Heltec T114 v2',
+  'Raspberry Pi 5 (4 GB / 8 GB / 16 GB) — microSD, USB 3.0 SSD, and PCIe NVMe HAT+ (Gen 3)',
+  'Raspberry Pi Touch Display 2 (5" & 7" DSI) + Micro-HDMI Desktop + Headless Appliance Mode',
+  'Built-in Pi 5 Wi-Fi Hotspot (10.42.0.1:3000) & USB-C Ethernet Gadget (10.55.0.1:3000) for any laptop/phone browser',
+  'Android 10+ Companion App (PlatyPi.apk — Standalone Offline & Pi 5 Paired Modes)',
+  'External USB Wi-Fi (MT7612U / RTL8812AU / AR9271), BLE 5.x, HackRF One, RTL-SDR, GPS/GNSS, Heltec T114 v2',
 ];
 
 /**

@@ -64,14 +64,25 @@ export class TabErrorBoundary extends React.Component<
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={this.handleReset}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[#E65C2E] hover:bg-[#D14D20] text-white transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Retry Tab
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={this.handleReset}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[#E65C2E] hover:bg-[#D14D20] text-white transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              Retry Tab
+            </button>
+            {/dynamically imported module|loading chunk/i.test(this.state.errorMessage) && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold border border-[#334155] text-[#E2E8F0] hover:bg-[#1E293B] transition-colors"
+              >
+                Reload Workspace
+              </button>
+            )}
+          </div>
         </section>
       );
     }

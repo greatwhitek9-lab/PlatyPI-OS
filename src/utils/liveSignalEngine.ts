@@ -379,17 +379,17 @@ export interface LiveAircraftRecord {
   squawk: string;
   distanceM: number;
   bearingDeg: number;
-  source: 'airplanes.live' | 'opensky' | 'local-dump1090';
+  source: 'adsb.lol' | 'adsb.fi' | 'airplanes.live' | 'opensky' | 'local-dump1090';
 }
 
 /**
- * Parses real airplanes.live / dump1090 / readsb JSON aircraft arrays into LiveAircraftRecord[].
+ * Parses real adsb.lol / adsb.fi / airplanes.live / dump1090 / readsb JSON aircraft arrays into LiveAircraftRecord[].
  */
 export function parseAdsbAircraftList(
   acList: unknown[],
   originLat: number,
   originLon: number,
-  source: 'airplanes.live' | 'local-dump1090'
+  source: 'adsb.lol' | 'adsb.fi' | 'airplanes.live' | 'local-dump1090'
 ): LiveAircraftRecord[] {
   const out: LiveAircraftRecord[] = [];
   for (const raw of acList) {

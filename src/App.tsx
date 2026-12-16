@@ -25,6 +25,32 @@ import { TabErrorBoundary } from './components/TabErrorBoundary';
 import { SystemControlCenter } from './components/SystemControlCenter';
 import { FirstBootWizardModal } from './components/FirstBootWizardModal';
 import {
+  PlatyPiToolsAndA11yModal,
+  type ToolsAndA11yModalTab,
+} from './components/PlatyPiToolsAndA11yModal';
+import { CyberRangeMultiplayerLab } from './components/CyberRangeMultiplayerLab';
+import { KaliTerminalLab, type PendingKaliCliCommand } from './components/KaliTerminalLab';
+import { TorBrowserLab } from './components/TorBrowserLab';
+import { DriverManagerLab } from './components/DriverManagerLab';
+import { ToolsArsenalLab } from './components/ToolsArsenalLab';
+import { Pi5SshLinkModal } from './components/Pi5SshLinkModal';
+import {
+  buildOrderedProbeCandidates,
+  buildPi5SshCommand,
+  buildSimulatedPi5OnlinePresence,
+  DEFAULT_PI5_SSH_LINK_CONFIG,
+  normalizePi5SshLinkConfig,
+  PLATYPI_PI5_LINK_STORAGE_KEY,
+  shouldShowPi5LinkPopup,
+  type PhoneLinkMode,
+  type Pi5OnlinePresence,
+  type Pi5SshLinkConfig,
+} from './utils/pi5SshLinkEngine';
+import {
+  createFullToolAccessPolicy,
+  type PlatyPiToolSpec,
+} from './utils/platypiToolsAndA11y';
+import {
   buildSupportDiagnosticsReport,
   PLATYPI_OS_VERSION,
   type InstallationVerificationReport,
@@ -34,6 +60,7 @@ import type { CuratedProfileId, InstallModeId } from './utils/modelVaultLogic';
 import {
   DEFAULT_A11Y_PREFERENCES,
   DEFAULT_PERMISSION_POLICY,
+  normalizeAccessibilityPreferences,
   PLATYPI_ACCESSIBILITY_STORAGE_KEY,
   PLATYPI_FEATURE_FLAGS_STORAGE_KEY,
   PLATYPI_ONBOARDING_STORAGE_KEY,
@@ -95,6 +122,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
 import { RadarSkymapLab } from './components/RadarSkymapLab';
 import { WardriveKeysLab } from './components/WardriveKeysLab';
+import { FlashDriveBuilderPanel } from './components/FlashDriveBuilderPanel';
 import {
   CONTINUOUS_WIFI_STORAGE_KEY,
   ContinuousWifiConfig,
@@ -135,15 +163,59 @@ import {
   type TouchModePreference,
 } from './utils/touchControlLogic';
 import { TouchControlDock } from './components/TouchControlDock';
+import {
+  addCompanionMemory,
+  applyBondRitual,
+  BOND_RITUALS,
+  type BondRitualId,
+  checkBondRitualEligibility,
+  type CompanionChatTurn,
+  createInitialCyberBondState,
+  CYBER_BOND_STORAGE_KEY,
+  type CyberBondWorkspaceState,
+  type CyberHatLens,
+  type CyberIntelligenceDrill,
+  evaluateBondTier,
+  evaluateCyberDrillSubmission,
+  type MemoryCategory,
+  normalizeCyberBondState,
+} from './utils/cyberBondEngine';
+import {
+  createInitialMonthlyCtfState,
+  getMonthlyCtfSeason,
+  type MonthlyCtfChallenge,
+  type MonthlyCtfWorkspaceState,
+  normalizeMonthlyCtfState,
+  PLATYPI_MONTHLY_CTF_STORAGE_KEY,
+  verifyCtfFlagSubmission,
+} from './utils/monthlyCtfEngine';
+import {
+  createInitialGotchiSquadState,
+  getCompanionDisplayName,
+  GOTCHI_SQUAD_STORAGE_KEY,
+  type GotchiSquadWorkspaceState,
+  makeGotchiPairKey,
+  normalizeGotchiSquadState,
+  recordSquadCollaboration,
+  type SquadAssemblyPlan,
+  type SquadMissionReceipt,
+  type SquadSizeCap,
+} from './utils/gotchiSquadEngine';
 
 type NavTab =
   | 'studio'
+  | 'tools'
   | 'radar'
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'arena'
+  | 'terminal'
+  | 'tor'
+  | 'drivers'
   | 'assistant'
   | 'api-keys'
+  | 'flash-drive'
   | 'control-center'
   | 'guide';
 
@@ -151,12 +223,18 @@ const STORAGE_KEY = 'platypi_portable_state_v3';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
   { id: 'studio', label: 'Cockpit' },
-  { id: 'radar', label: 'Radar & Sky' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'radar', label: 'Radar' },
   { id: 'captures', label: 'Captures' },
   { id: 'ble-audio', label: 'Audio & BLE' },
-  { id: 'defense', label: 'OSINT & Defense' },
-  { id: 'assistant', label: 'Script Studio' },
+  { id: 'defense', label: 'Defense' },
+  { id: 'arena', label: 'PvP Arena' },
+  { id: 'terminal', label: 'Kali CLI' },
+  { id: 'tor', label: 'Tor' },
+  { id: 'drivers', label: 'Drivers' },
+  { id: 'assistant', label: 'Scripts' },
   { id: 'api-keys', label: 'API Keys' },
+  { id: 'flash-drive', label: 'Pi 5 OS' },
   { id: 'control-center', label: 'Control' },
   { id: 'guide', label: 'Guide' },
 ];
@@ -238,6 +316,12 @@ export default function App() {
   const [lastVerification, setLastVerification] = useState<InstallationVerificationReport | null>(null);
   const [diagCopied, setDiagCopied] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [pendingKaliCommand, setPendingKaliCommand] = useState<PendingKaliCliCommand | null>(null);
+  const [toolsModalTab, setToolsModalTab] = useState<ToolsAndA11yModalTab>('tools');
+  const [srAnnouncement, setSrAnnouncement] = useState('');
+  const srTimerRef = useRef<number | null>(null);
+  const lastSrMessageRef = useRef<string>('');
 
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy>(() => {
     try {
@@ -260,7 +344,7 @@ export default function App() {
   const [a11yPrefs, setA11yPrefs] = useState<AccessibilityPreferences>(() => {
     try {
       const raw = window.localStorage.getItem(PLATYPI_ACCESSIBILITY_STORAGE_KEY);
-      if (raw) return { ...DEFAULT_A11Y_PREFERENCES, ...JSON.parse(raw) };
+      if (raw) return normalizeAccessibilityPreferences(JSON.parse(raw));
     } catch {
       // ignore
     }
@@ -358,6 +442,42 @@ export default function App() {
   const [vitals, setVitals] = useState<Record<CompanionId, CompanionVitals>>(
     mergeCompanionRecord(INITIAL_VITALS, restored?.vitals)
   );
+  const [cyberBondState, setCyberBondState] = useState<CyberBondWorkspaceState>(() => {
+    if (restored?.cyberBondState) {
+      return normalizeCyberBondState(restored.cyberBondState);
+    }
+    try {
+      const raw = window.localStorage.getItem(CYBER_BOND_STORAGE_KEY);
+      if (raw) return normalizeCyberBondState(JSON.parse(raw));
+    } catch {
+      // Ignore storage access errors
+    }
+    return createInitialCyberBondState();
+  });
+  const [monthlyCtfState, setMonthlyCtfState] = useState<MonthlyCtfWorkspaceState>(() => {
+    if (restored?.monthlyCtfState) {
+      return normalizeMonthlyCtfState(restored.monthlyCtfState);
+    }
+    try {
+      const raw = window.localStorage.getItem(PLATYPI_MONTHLY_CTF_STORAGE_KEY);
+      if (raw) return normalizeMonthlyCtfState(JSON.parse(raw));
+    } catch {
+      // Ignore storage access errors
+    }
+    return createInitialMonthlyCtfState();
+  });
+  const [gotchiSquadState, setGotchiSquadState] = useState<GotchiSquadWorkspaceState>(() => {
+    if (restored?.gotchiSquadState) {
+      return normalizeGotchiSquadState(restored.gotchiSquadState);
+    }
+    try {
+      const raw = window.localStorage.getItem(GOTCHI_SQUAD_STORAGE_KEY);
+      if (raw) return normalizeGotchiSquadState(JSON.parse(raw));
+    } catch {
+      // Ignore storage access errors
+    }
+    return createInitialGotchiSquadState();
+  });
   const [skillRuns, setSkillRuns] = useState<SkillRunRecord[]>(restored?.skillRuns ?? []);
   const [successfulSkillCounts, setSuccessfulSkillCounts] = useState<Record<CompanionId, number>>(
     mergeCompanionRecord(DEFAULT_SUCCESSFUL_SKILL_COUNTS, restored?.successfulSkillCounts)
@@ -576,7 +696,100 @@ export default function App() {
     document.documentElement.setAttribute('data-touch-size', touchProfile.panelSize);
     document.documentElement.setAttribute('data-contrast', a11yPrefs.highContrast ? 'high' : 'normal');
     document.documentElement.setAttribute('data-reduced-motion', a11yPrefs.reducedMotion ? 'on' : 'off');
+    document.documentElement.setAttribute('data-text-scale', a11yPrefs.textScale);
+    document.documentElement.setAttribute(
+      'data-readable-spacing',
+      a11yPrefs.readableSpacing ? 'on' : 'off'
+    );
+    document.documentElement.setAttribute(
+      'data-strong-focus',
+      a11yPrefs.strongFocus ? 'on' : 'off'
+    );
   }, [isTouchModeActive, touchProfile.panelSize, a11yPrefs]);
+
+  useEffect(() => {
+    return () => {
+      if (srTimerRef.current !== null) {
+        window.clearTimeout(srTimerRef.current);
+      }
+    };
+  }, []);
+
+  const announceToScreenReader = useCallback(
+    (message: string) => {
+      if (!a11yPrefs.screenReaderAnnouncements) return;
+      if (srTimerRef.current !== null) {
+        window.clearTimeout(srTimerRef.current);
+        srTimerRef.current = null;
+      }
+      if (message === lastSrMessageRef.current) {
+        setSrAnnouncement('');
+        srTimerRef.current = window.setTimeout(() => {
+          setSrAnnouncement(message);
+          srTimerRef.current = null;
+        }, 20);
+      } else {
+        lastSrMessageRef.current = message;
+        setSrAnnouncement(message);
+      }
+    },
+    [a11yPrefs.screenReaderAnnouncements]
+  );
+
+  const openToolsHubModal = useCallback(
+    (tab: ToolsAndA11yModalTab = 'tools') => {
+      setToolsModalTab(tab);
+      setToolsModalOpen(true);
+      announceToScreenReader(
+        tab === 'tools'
+          ? 'Opened PlatyPiOS All Tools Launcher.'
+          : 'Opened PlatyPiOS Accessibility and Keyboard Settings.'
+      );
+    },
+    [announceToScreenReader]
+  );
+
+  // Global keyboard accessibility shortcuts: Ctrl/Cmd+K (Tools), Alt+A (Accessibility), Alt+1..9 (Workspaces)
+  useEffect(() => {
+    const quickTabs: NavTab[] = [
+      'studio',
+      'tools',
+      'radar',
+      'captures',
+      'ble-audio',
+      'defense',
+      'arena',
+      'terminal',
+      'flash-drive',
+    ];
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openToolsHubModal('tools');
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        openToolsHubModal('accessibility');
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key >= '1' && e.key <= '9') {
+        const target = quickTabs[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          setActiveTab(target);
+          const label = NAV_ITEMS.find((n) => n.id === target)?.label ?? target;
+          announceToScreenReader(`Switched workspace to ${label}.`);
+        }
+        return;
+      }
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [openToolsHubModal, announceToScreenReader, mobileMenuOpen]);
 
   // Fetch signed release manifest once on boot for visible version badge & diagnostics
   useEffect(() => {
@@ -620,14 +833,272 @@ export default function App() {
     }
   }, []);
 
-  const handleUpdateA11yPrefs = useCallback((next: AccessibilityPreferences) => {
-    setA11yPrefs(next);
-    try {
-      window.localStorage.setItem(PLATYPI_ACCESSIBILITY_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
+  const handleEnableFullToolAccess = useCallback(() => {
+    const unlocked = createFullToolAccessPolicy(permissionPolicy.requireConfirmForMutations);
+    handleUpdatePermissions(unlocked);
+    if (safeMode) {
+      handleToggleSafeMode(false);
     }
+    setRecentLog('Full PlatyPiOS tool access enabled across all 6 capabilities.');
+    announceToScreenReader('Full PlatyPiOS tool access enabled across all 6 capabilities.');
+  }, [
+    permissionPolicy.requireConfirmForMutations,
+    safeMode,
+    handleUpdatePermissions,
+    handleToggleSafeMode,
+    announceToScreenReader,
+  ]);
+
+  const handleLaunchToolFromHub = useCallback(
+    (tool: PlatyPiToolSpec, openInTerminal = false) => {
+      const destination: NavTab = openInTerminal ? 'terminal' : tool.tabId;
+      if ((openInTerminal || tool.tabId === 'terminal') && tool.cliStarterCommand) {
+        setPendingKaliCommand({
+          command: tool.cliStarterCommand,
+          label: tool.name,
+          nonce: Date.now(),
+        });
+      }
+      setActiveTab(destination);
+      setToolsModalOpen(false);
+      announceToScreenReader(
+        openInTerminal || tool.tabId === 'terminal'
+          ? `Opened Kali CLI for ${tool.name}.`
+          : `Opened ${tool.name}.`
+      );
+      window.setTimeout(() => {
+        document.getElementById('main-content')?.focus();
+      }, 40);
+    },
+    [announceToScreenReader]
+  );
+
+  const handleRecordToolDeploymentReward = useCallback(
+    (payload: {
+      toolName: string;
+      mode: 'manual' | 'assisted' | 'full-gotchi';
+      deployedGotchis: CompanionId[];
+      xpPerGotchi: number;
+      bondDelta: number;
+      summary: string;
+    }) => {
+      if (payload.deployedGotchis.length > 0) {
+        if (payload.xpPerGotchi > 0) {
+          setCompanionXp((prev) => {
+            const next = { ...prev };
+            for (const cid of payload.deployedGotchis) {
+              next[cid] = (next[cid] ?? 0) + payload.xpPerGotchi;
+            }
+            return next;
+          });
+        }
+        if (payload.bondDelta > 0) {
+          setVitals((prev) => {
+            const next = { ...prev };
+            for (const cid of payload.deployedGotchis) {
+              const current = next[cid];
+              if (current) {
+                next[cid] = {
+                  ...current,
+                  bond: Math.min(100, Math.max(0, current.bond + payload.bondDelta)),
+                };
+              }
+            }
+            return next;
+          });
+        }
+      }
+      setRecentLog(payload.summary);
+      announceToScreenReader(payload.summary);
+    },
+    [announceToScreenReader]
+  );
+
+  // Unified Android APK mode: 100% standalone on phone Wi-Fi by default + auto pop-up when Pi 5 comes online with SSH
+  const [phoneLinkMode, setPhoneLinkMode] = useState<PhoneLinkMode>('standalone-wifi');
+  const [pi5SshConfig, setPi5SshConfig] = useState<Pi5SshLinkConfig>(() => {
+    try {
+      const raw = window.localStorage.getItem(PLATYPI_PI5_LINK_STORAGE_KEY);
+      return raw ? normalizePi5SshLinkConfig(JSON.parse(raw)) : { ...DEFAULT_PI5_SSH_LINK_CONFIG };
+    } catch {
+      return { ...DEFAULT_PI5_SSH_LINK_CONFIG };
+    }
+  });
+  const [pi5OnlinePresence, setPi5OnlinePresence] = useState<Pi5OnlinePresence | null>(null);
+  const [pi5SshPopupOpen, setPi5SshPopupOpen] = useState(false);
+  const [pi5PopupDismissedHost, setPi5PopupDismissedHost] = useState<string | null>(null);
+  const [isProbingPi5Ssh, setIsProbingPi5Ssh] = useState(false);
+
+  const handleUpdatePi5SshConfig = useCallback((patch: Partial<Pi5SshLinkConfig>) => {
+    setPi5SshConfig((prev) => {
+      const merged = normalizePi5SshLinkConfig({ ...prev, ...patch });
+      try {
+        window.localStorage.setItem(PLATYPI_PI5_LINK_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // ignore storage errors
+      }
+      return merged;
+    });
   }, []);
+
+  const probePi5OnlineAndSsh = useCallback(
+    async (opts?: { forcePopup?: boolean; manualScan?: boolean }) => {
+      setIsProbingPi5Ssh(true);
+      try {
+        const candidates = buildOrderedProbeCandidates(pi5SshConfig);
+        const hostsToCheck = opts?.manualScan ? candidates : candidates.slice(0, 2);
+        let bestFound: Pi5OnlinePresence | null = null;
+
+        for (const candidate of hostsToCheck) {
+          try {
+            const resp = await fetch('/api/pi5-os/ssh-probe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                host: candidate.host,
+                sshPort: pi5SshConfig.sshPort,
+                httpPort: pi5SshConfig.httpPort,
+                sshUser: pi5SshConfig.sshUser,
+              }),
+            });
+            if (!resp.ok) continue;
+            const data = (await resp.json()) as Pi5OnlinePresence;
+            if (data.online && data.sshAvailable) {
+              bestFound = data;
+              break;
+            }
+            if (data.online && !bestFound) {
+              bestFound = data;
+            }
+          } catch {
+            // Standalone offline / network unreachable — stay silently on phone Wi-Fi mode
+          }
+        }
+
+        if (bestFound) {
+          setPi5OnlinePresence(bestFound);
+          if (
+            opts?.forcePopup ||
+            shouldShowPi5LinkPopup({
+              mode: phoneLinkMode,
+              presence: bestFound,
+              dismissedForHost: pi5PopupDismissedHost,
+              autoWatchPi5: pi5SshConfig.autoWatchPi5,
+            })
+          ) {
+            setPi5SshPopupOpen(true);
+          }
+        } else if (opts?.manualScan) {
+          setPi5OnlinePresence({
+            online: false,
+            sshAvailable: false,
+            httpReady: false,
+            host: pi5SshConfig.host,
+            sshPort: pi5SshConfig.sshPort,
+            httpPort: pi5SshConfig.httpPort,
+            sshUser: pi5SshConfig.sshUser,
+            transport: pi5SshConfig.preferredTransport,
+            sshCommand: buildPi5SshCommand(
+              pi5SshConfig.host,
+              pi5SshConfig.sshUser,
+              pi5SshConfig.sshPort
+            ),
+            webUrl: `http://${pi5SshConfig.host}:${pi5SshConfig.httpPort}`,
+            latencyMs: null,
+            checkedAt: new Date().toISOString(),
+          });
+        }
+      } finally {
+        setIsProbingPi5Ssh(false);
+      }
+    },
+    [pi5SshConfig, phoneLinkMode, pi5PopupDismissedHost]
+  );
+
+  // Passive background check when running standalone with auto-watch enabled
+  useEffect(() => {
+    if (!pi5SshConfig.autoWatchPi5 || phoneLinkMode !== 'standalone-wifi') return;
+    const timer = window.setInterval(() => {
+      void probePi5OnlineAndSsh({ manualScan: false });
+    }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [pi5SshConfig.autoWatchPi5, phoneLinkMode, probePi5OnlineAndSsh]);
+
+  const handleOpenPi5SshLinkPopup = useCallback(
+    (simulateOnline = false) => {
+      if (simulateOnline && (!pi5OnlinePresence || !pi5OnlinePresence.sshAvailable)) {
+        setPi5OnlinePresence(buildSimulatedPi5OnlinePresence(pi5SshConfig));
+      }
+      setPi5SshPopupOpen(true);
+    },
+    [pi5OnlinePresence, pi5SshConfig]
+  );
+
+  const handleSimulatePi5OnlineSsh = useCallback(() => {
+    const sim = buildSimulatedPi5OnlinePresence(pi5SshConfig);
+    setPi5OnlinePresence(sim);
+    setPi5PopupDismissedHost(null);
+    setPi5SshPopupOpen(true);
+  }, [pi5SshConfig]);
+
+  const handleLinkToPi5Os = useCallback(
+    (openKaliCli = false) => {
+      const targetHost = pi5OnlinePresence?.host || pi5SshConfig.host;
+      const sshCmd = buildPi5SshCommand(targetHost, pi5SshConfig.sshUser, pi5SshConfig.sshPort);
+      setPhoneLinkMode('linked-pi5-ssh');
+      setPi5SshPopupOpen(false);
+      setRecentLog(`Linked to PlatyPi OS on Raspberry Pi 5 (${sshCmd}).`);
+      announceToScreenReader(`Linked to PlatyPi OS on Raspberry Pi 5 via ${sshCmd}.`);
+      if (openKaliCli) {
+        setPendingKaliCommand({
+          command: sshCmd,
+          label: `Pi 5 SSH (${targetHost})`,
+          nonce: Date.now(),
+        });
+        setActiveTab('terminal');
+      }
+    },
+    [pi5OnlinePresence, pi5SshConfig, announceToScreenReader]
+  );
+
+  const handleStayStandalonePhone = useCallback(() => {
+    const targetHost = pi5OnlinePresence?.host || pi5SshConfig.host;
+    setPi5PopupDismissedHost(targetHost);
+    setPi5SshPopupOpen(false);
+    setPhoneLinkMode('standalone-wifi');
+    setRecentLog('Staying in 100% standalone Android mode using phone Wi-Fi.');
+    announceToScreenReader('Staying in standalone mode using phone Wi-Fi.');
+  }, [pi5OnlinePresence, pi5SshConfig.host, announceToScreenReader]);
+
+  const handleUnlinkPi5Os = useCallback(() => {
+    setPhoneLinkMode('standalone-wifi');
+    setPi5SshPopupOpen(false);
+    setRecentLog('Unlinked from Raspberry Pi 5 — returned to 100% standalone phone Wi-Fi mode.');
+    announceToScreenReader('Unlinked from Raspberry Pi 5. Returned to standalone phone mode.');
+  }, [announceToScreenReader]);
+
+  const handleUpdateA11yPrefs = useCallback(
+    (
+      updater:
+        | AccessibilityPreferences
+        | ((prev: AccessibilityPreferences) => AccessibilityPreferences)
+    ) => {
+      setA11yPrefs((prev) => {
+        const candidate = typeof updater === 'function' ? updater(prev) : updater;
+        const normalized = normalizeAccessibilityPreferences(candidate);
+        try {
+          window.localStorage.setItem(
+            PLATYPI_ACCESSIBILITY_STORAGE_KEY,
+            JSON.stringify(normalized)
+          );
+        } catch {
+          // ignore
+        }
+        return normalized;
+      });
+    },
+    []
+  );
 
   const handleToggleFeatureFlag = useCallback((flagKey: string, enabled: boolean) => {
     setFeatureFlags((prev) => {
@@ -731,8 +1202,32 @@ export default function App() {
   }, [appearances]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(CYBER_BOND_STORAGE_KEY, JSON.stringify(cyberBondState));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cyberBondState]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PLATYPI_MONTHLY_CTF_STORAGE_KEY, JSON.stringify(monthlyCtfState));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [monthlyCtfState]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(GOTCHI_SQUAD_STORAGE_KEY, JSON.stringify(gotchiSquadState));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [gotchiSquadState]);
+
+  useEffect(() => {
     const snapshot: WorkspaceBackupState = {
-      version: '3.0',
+      version: '3.3',
       exportedAt: new Date().toISOString(),
       activeCompanion,
       companionXp,
@@ -755,6 +1250,9 @@ export default function App() {
       captures,
       checklist,
       events,
+      cyberBondState,
+      monthlyCtfState,
+      gotchiSquadState,
     };
     try {
       window.localStorage.setItem(STORAGE_KEY, serializeWorkspaceBackup(snapshot));
@@ -783,6 +1281,9 @@ export default function App() {
     captures,
     checklist,
     events,
+    cyberBondState,
+    monthlyCtfState,
+    gotchiSquadState,
   ]);
 
   const awardXp = (companionId: CompanionId, amount: number, reason: string) => {
@@ -967,6 +1468,7 @@ export default function App() {
       highGradeOpsCount: highGradeOpsCounts[companionId],
       domainXp: domainXp[companionId],
       equippedTier2GearCount: countEquippedTier2Gear(companionId, equippedGear[companionId]),
+      evolutionPoints: monthlyCtfState.evolutionPoints[companionId] ?? 0,
     });
 
     if (!readiness.canEvolve || !readiness.nextStage) {
@@ -1243,9 +1745,446 @@ export default function App() {
     setRecentLog(`Switched workspace layout to ${nextLayoutId}.`);
   };
 
-  const handleSaveToUsb = () => {
+  const handleUpdateCallsign = (callsign: string) => {
+    const cleaned = callsign.trim().slice(0, 32) || 'Operator';
+    setCyberBondState((prev) => ({ ...prev, operatorCallsign: cleaned }));
+    setRecentLog(`Synced operator callsign as "${cleaned}" across all 6 cyber pets.`);
+  };
+
+  const handleSelectHatLens = (companionId: CompanionId, lens: CyberHatLens) => {
+    setCyberBondState((prev) => ({
+      ...prev,
+      activeHatLens: { ...prev.activeHatLens, [companionId]: lens },
+    }));
+    setRecentLog(`Switched ${companionId} cyber intelligence lens to ${lens}.`);
+  };
+
+  const handleRunBondRitual = (
+    companionId: CompanionId,
+    ritualId: BondRitualId
+  ): { ok: boolean; message: string } => {
+    const nowMs = Date.now();
+    const curVitals = vitals[companionId];
+    const check = checkBondRitualEligibility({
+      companionId,
+      ritualId,
+      vitals: curVitals,
+      cooldowns,
+      nowMs,
+    });
+    if (!check.allowed) {
+      return { ok: false, message: check.reason };
+    }
+    const ritualDef = BOND_RITUALS.find((r) => r.id === ritualId) ?? BOND_RITUALS[0];
+    const memories = cyberBondState.bondMemories[companionId] ?? [];
+    const drills = cyberBondState.completedDrillIds[companionId] ?? [];
+    const bondTier = evaluateBondTier({
+      bondScore: curVitals.bond,
+      memoryCount: memories.length,
+      completedDrillCount: drills.length,
+    });
+    const applied = applyBondRitual({
+      companionId,
+      ritualId,
+      vitals: curVitals,
+      cyberIq: cyberBondState.cyberIq[companionId],
+      hatLens: cyberBondState.activeHatLens[companionId],
+      operatorCallsign: cyberBondState.operatorCallsign,
+      memories,
+      bondTier,
+    });
+
+    setVitals((prev) => ({ ...prev, [companionId]: applied.nextVitals }));
+    setCooldowns((prev) => ({
+      ...prev,
+      [`bond:${companionId}:${ritualId}`]: nowMs + ritualDef.cooldownMs,
+    }));
+    setCyberBondState((prev) => ({
+      ...prev,
+      cyberIq: { ...prev.cyberIq, [companionId]: applied.nextCyberIq },
+      bondStreaks: {
+        ...prev.bondStreaks,
+        [companionId]: (prev.bondStreaks[companionId] ?? 0) + 1,
+      },
+      ritualLogs: {
+        ...prev.ritualLogs,
+        [companionId]: [applied.receipt, ...(prev.ritualLogs[companionId] ?? [])].slice(0, 12),
+      },
+    }));
+    awardXp(
+      companionId,
+      applied.xpEarned,
+      `${applied.receipt.ritualLabel} with ${companionId}: +${applied.xpEarned} XP, ${applied.receipt.iqSummary}.`
+    );
+    return { ok: true, message: applied.receipt.companionReply };
+  };
+
+  const handleAddMemory = (
+    companionId: CompanionId,
+    text: string,
+    category: MemoryCategory
+  ): { ok: boolean; error?: string } => {
+    const existing = cyberBondState.bondMemories[companionId] ?? [];
+    const res = addCompanionMemory(existing, text, category);
+    if (!res.ok) return { ok: false, error: res.error };
+
+    setCyberBondState((prev) => ({
+      ...prev,
+      bondMemories: { ...prev.bondMemories, [companionId]: res.entries },
+    }));
+    setVitals((prev) => ({
+      ...prev,
+      [companionId]: {
+        ...prev[companionId],
+        bond: Math.min(100, prev[companionId].bond + 2),
+        happiness: Math.min(100, prev[companionId].happiness + 2),
+      },
+    }));
+    setRecentLog(`Saved personal memory note for ${companionId} (+2 Bond).`);
+    return { ok: true };
+  };
+
+  const handleRemoveMemory = (companionId: CompanionId, memoryId: string) => {
+    setCyberBondState((prev) => ({
+      ...prev,
+      bondMemories: {
+        ...prev.bondMemories,
+        [companionId]: (prev.bondMemories[companionId] ?? []).filter((m) => m.id !== memoryId),
+      },
+    }));
+  };
+
+  const handleSubmitCyberDrill = (
+    companionId: CompanionId,
+    drill: CyberIntelligenceDrill,
+    selectedOptionId: string
+  ) => {
+    const curVitals = vitals[companionId];
+    const memories = cyberBondState.bondMemories[companionId] ?? [];
+    const completed = cyberBondState.completedDrillIds[companionId] ?? [];
+    const bondTier = evaluateBondTier({
+      bondScore: curVitals.bond,
+      memoryCount: memories.length,
+      completedDrillCount: completed.length,
+    });
+    const outcome = evaluateCyberDrillSubmission({
+      drill,
+      selectedOptionId,
+      alreadyMastered: completed.includes(drill.id),
+      bondTier,
+    });
+
+    setVitals((prev) => ({
+      ...prev,
+      [companionId]: {
+        ...prev[companionId],
+        bond: Math.min(100, prev[companionId].bond + outcome.bondEarned),
+        happiness: Math.min(100, prev[companionId].happiness + (outcome.correct ? 4 : 1)),
+      },
+    }));
+
+    setCyberBondState((prev) => {
+      const curIq = prev.cyberIq[companionId];
+      const nextIq = {
+        red:
+          drill.discipline === 'red-team'
+            ? Math.min(1000, curIq.red + outcome.iqEarned)
+            : curIq.red,
+        blue:
+          drill.discipline === 'blue-team'
+            ? Math.min(1000, curIq.blue + outcome.iqEarned)
+            : curIq.blue,
+        ethical:
+          drill.discipline === 'ethical-hacker'
+            ? Math.min(1000, curIq.ethical + outcome.iqEarned)
+            : curIq.ethical,
+      };
+      const nextCompleted =
+        outcome.correct && !prev.completedDrillIds[companionId].includes(drill.id)
+          ? [...prev.completedDrillIds[companionId], drill.id]
+          : prev.completedDrillIds[companionId];
+      const nextCodex =
+        outcome.codexUnlocked && !prev.learnedCodex[companionId].includes(outcome.codexUnlocked)
+          ? [outcome.codexUnlocked, ...prev.learnedCodex[companionId]]
+          : prev.learnedCodex[companionId];
+      return {
+        ...prev,
+        cyberIq: { ...prev.cyberIq, [companionId]: nextIq },
+        completedDrillIds: { ...prev.completedDrillIds, [companionId]: nextCompleted },
+        learnedCodex: { ...prev.learnedCodex, [companionId]: nextCodex },
+      };
+    });
+
+    awardXp(
+      companionId,
+      outcome.xpEarned,
+      outcome.correct
+        ? `${companionId} completed ${drill.mitreOrOwaspRef} drill (+${outcome.iqEarned} IQ, +${outcome.xpEarned} XP, +${outcome.bondEarned} Bond).`
+        : `${companionId} reviewed ${drill.mitreOrOwaspRef} debrief (+${outcome.iqEarned} IQ).`
+    );
+    return outcome;
+  };
+
+  const handleRecordConversationTurn = (companionId: CompanionId, turn: CompanionChatTurn) => {
+    setCyberBondState((prev) => ({
+      ...prev,
+      conversationHistory: {
+        ...prev.conversationHistory,
+        [companionId]: [...(prev.conversationHistory[companionId] ?? []), turn].slice(-12),
+      },
+    }));
+  };
+
+  const handleClearConversationHistory = (companionId: CompanionId) => {
+    setCyberBondState((prev) => ({
+      ...prev,
+      conversationHistory: { ...prev.conversationHistory, [companionId]: [] },
+    }));
+  };
+
+  const handleRevealCtfHint = (companionId: CompanionId, challengeId: string, level: 1 | 2) => {
+    const key = `${companionId}:${challengeId}`;
+    setMonthlyCtfState((prev) => ({
+      ...prev,
+      revealedHints: {
+        ...prev.revealedHints,
+        [key]: Math.max(prev.revealedHints[key] ?? 0, level) as 1 | 2,
+      },
+    }));
+  };
+
+  const handleSubmitCtfFlag = (
+    companionId: CompanionId,
+    challenge: MonthlyCtfChallenge,
+    submittedFlag: string
+  ) => {
+    const existingSolved = monthlyCtfState.solvedByCompanion[companionId] ?? [];
+    const alreadySolved = existingSolved.some((r) => r.challengeId === challenge.id);
+    const hintKey = `${companionId}:${challenge.id}`;
+    const usedHint2 = (monthlyCtfState.revealedHints[hintKey] ?? 0) >= 2;
+    const memories = cyberBondState.bondMemories[companionId] ?? [];
+    const completedDrills = cyberBondState.completedDrillIds[companionId] ?? [];
+    const bondTier = evaluateBondTier({
+      bondScore: vitals[companionId].bond,
+      memoryCount: memories.length,
+      completedDrillCount: completedDrills.length,
+    });
+
+    const outcome = verifyCtfFlagSubmission({
+      challenge,
+      submittedFlag,
+      alreadySolved,
+      usedHint2,
+      bondIqBonusPercent: bondTier.iqBonusPercent,
+    });
+
+    if (!outcome.ok || outcome.alreadySolved) {
+      return { ...outcome, seasonBonusUnlocked: false };
+    }
+
+    const season = getMonthlyCtfSeason(challenge.monthKey);
+    const nextSolvedForCompanion = [
+      {
+        challengeId: challenge.id,
+        monthKey: challenge.monthKey,
+        companionId,
+        solvedAt: new Date().toISOString(),
+        xpAwarded: outcome.xpAwarded,
+        epAwarded: outcome.epAwarded,
+        usedHint2,
+      },
+      ...existingSolved,
+    ];
+    const solvedIdsSet = new Set(nextSolvedForCompanion.map((r) => r.challengeId));
+    const alreadyClaimedSeason = (monthlyCtfState.claimedMonthBonuses[companionId] ?? []).includes(
+      challenge.monthKey
+    );
+    const seasonBonusUnlocked =
+      !alreadyClaimedSeason && season.challenges.every((c) => solvedIdsSet.has(c.id));
+
+    const totalXpAward = outcome.xpAwarded + (seasonBonusUnlocked ? season.completionBonusXp : 0);
+    const totalEpAward = outcome.epAwarded + (seasonBonusUnlocked ? season.completionBonusEp : 0);
+
+    setMonthlyCtfState((prev) => ({
+      ...prev,
+      evolutionPoints: {
+        ...prev.evolutionPoints,
+        [companionId]: (prev.evolutionPoints[companionId] ?? 0) + totalEpAward,
+      },
+      solvedByCompanion: {
+        ...prev.solvedByCompanion,
+        [companionId]: nextSolvedForCompanion,
+      },
+      claimedMonthBonuses: seasonBonusUnlocked
+        ? {
+            ...prev.claimedMonthBonuses,
+            [companionId]: Array.from(
+              new Set([...(prev.claimedMonthBonuses[companionId] ?? []), challenge.monthKey])
+            ),
+          }
+        : prev.claimedMonthBonuses,
+    }));
+
+    setVitals((prev) => ({
+      ...prev,
+      [companionId]: {
+        ...prev[companionId],
+        bond: Math.min(100, prev[companionId].bond + outcome.bondAwarded),
+        happiness: Math.min(100, prev[companionId].happiness + 6),
+      },
+    }));
+
+    setCyberBondState((prev) => {
+      const curIq = prev.cyberIq[companionId];
+      const nextIq = {
+        red:
+          challenge.discipline === 'red-team'
+            ? Math.min(1000, curIq.red + outcome.iqAwarded)
+            : curIq.red,
+        blue:
+          challenge.discipline === 'blue-team'
+            ? Math.min(1000, curIq.blue + outcome.iqAwarded)
+            : curIq.blue,
+        ethical:
+          challenge.discipline === 'ethical-hacker'
+            ? Math.min(1000, curIq.ethical + outcome.iqAwarded)
+            : curIq.ethical,
+      };
+      return {
+        ...prev,
+        cyberIq: { ...prev.cyberIq, [companionId]: nextIq },
+      };
+    });
+
+    awardXp(
+      companionId,
+      totalXpAward,
+      seasonBonusUnlocked
+        ? `${companionId} swept the ${season.monthName} Monthly CTF (+${totalXpAward} XP, +${totalEpAward} EP)!`
+        : `${companionId} captured ${challenge.title} (+${outcome.xpAwarded} XP, +${outcome.epAwarded} EP, +${outcome.bondAwarded} Bond).`
+    );
+
+    return {
+      ...outcome,
+      seasonBonusUnlocked,
+    };
+  };
+
+  const handleChangePreferredSquadCap = (cap: SquadSizeCap) => {
+    setGotchiSquadState((prev) => ({
+      ...prev,
+      preferredSquadCap: cap,
+    }));
+  };
+
+  const handleDeploySquadOperation = (
+    plan: SquadAssemblyPlan,
+    missionTitle: string
+  ): { receipt: SquadMissionReceipt; summary: string } => {
+    const { nextState, receipt } = recordSquadCollaboration({
+      squadState: gotchiSquadState,
+      plan,
+      missionTitle,
+    });
+    setGotchiSquadState(nextState);
+
+    const members = receipt.squadMembers;
+
+    // Award XP to every Gotchi in the squad
+    setCompanionXp((prev) => {
+      const updated = { ...prev };
+      for (const id of members) {
+        updated[id] = (updated[id] ?? 0) + receipt.xpPerMember;
+      }
+      return updated;
+    });
+
+    // Award Evolution Points (EP) to every Gotchi in the squad
+    setMonthlyCtfState((prev) => {
+      const nextEp = { ...prev.evolutionPoints };
+      for (const id of members) {
+        nextEp[id] = (nextEp[id] ?? 0) + receipt.epPerMember;
+      }
+      return {
+        ...prev,
+        evolutionPoints: nextEp,
+      };
+    });
+
+    // Boost Bond & Happiness for every participating Gotchi
+    setVitals((prev) => {
+      const updated = { ...prev };
+      for (const id of members) {
+        updated[id] = {
+          ...updated[id],
+          bond: Math.min(100, updated[id].bond + receipt.bondPerMember),
+          happiness: Math.min(100, updated[id].happiness + 5),
+        };
+      }
+      return updated;
+    });
+
+    // Cross-train Red/Blue/Ethical IQ for every participating Gotchi
+    const iqGain = 8 + members.length * 2;
+    setCyberBondState((prev) => {
+      const nextIq = { ...prev.cyberIq };
+      for (const id of members) {
+        const cur = nextIq[id] ?? { red: 30, blue: 30, ethical: 30 };
+        nextIq[id] = {
+          red: Math.min(1000, cur.red + iqGain),
+          blue: Math.min(1000, cur.blue + iqGain),
+          ethical: Math.min(1000, cur.ethical + iqGain),
+        };
+      }
+      return {
+        ...prev,
+        cyberIq: nextIq,
+      };
+    });
+
+    const squadLabel = members.map(getCompanionDisplayName).join(' + ');
+    const summary =
+      members.length > 1
+        ? `${squadLabel} completed "${receipt.title}" — their pairwise chemistry grew stronger!`
+        : `${getCompanionDisplayName(plan.leadCompanionId)} completed "${receipt.title}" solo!`;
+    setRecentLog(summary);
+
+    return { receipt, summary };
+  };
+
+  const handleConsultSquadInChat = (
+    leadId: CompanionId,
+    consultedIds: CompanionId[],
+    topic: string
+  ) => {
+    if (consultedIds.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const cleanTopic = topic.trim().slice(0, 68) || 'live multi-tier chat consult';
+    setGotchiSquadState((prev) => {
+      const nextPairs = { ...prev.pairSynergies };
+      for (const otherId of consultedIds) {
+        if (otherId === leadId) continue;
+        const key = makeGotchiPairKey(leadId, otherId);
+        const cur = nextPairs[key];
+        if (!cur) continue;
+        nextPairs[key] = {
+          ...cur,
+          score: Math.min(100, cur.score + 4),
+          sharedOps: cur.sharedOps + 1,
+          lastWorkedAt: nowIso,
+          sharedNote: `Consulted together in live chat: "${cleanTopic}".`,
+        };
+      }
+      return {
+        ...prev,
+        pairSynergies: nextPairs,
+      };
+    });
+  };
+
+  const buildCurrentWorkspaceSnapshotJson = useCallback((): string => {
     const snapshot: WorkspaceBackupState = {
-      version: '3.0',
+      version: '3.3',
       exportedAt: new Date().toISOString(),
       activeCompanion,
       companionXp,
@@ -1268,9 +2207,40 @@ export default function App() {
       captures,
       checklist,
       events: events.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)),
+      cyberBondState,
+      monthlyCtfState,
+      gotchiSquadState,
     };
+    return serializeWorkspaceBackup(snapshot);
+  }, [
+    activeCompanion,
+    companionXp,
+    unlockedStages,
+    equippedGear,
+    appearances,
+    cyberThemeId,
+    layoutId,
+    vitals,
+    skillRuns,
+    successfulSkillCounts,
+    highGradeOpsCounts,
+    operationStreaks,
+    domainXp,
+    skillMastery,
+    operationReceipts,
+    lastSkillIds,
+    cooldowns,
+    rewardedKeys,
+    captures,
+    checklist,
+    events,
+    cyberBondState,
+    monthlyCtfState,
+    gotchiSquadState,
+  ]);
 
-    const json = serializeWorkspaceBackup(snapshot);
+  const handleSaveToUsb = () => {
+    const json = buildCurrentWorkspaceSnapshotJson();
     downloadTextFile(json, 'platypi_usb_snapshot.json', 'application/json;charset=utf-8');
 
     setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
@@ -1344,6 +2314,15 @@ export default function App() {
       setCaptures(result.data.captures);
       setChecklist(result.data.checklist);
       setEvents(result.data.events);
+      if (result.data.cyberBondState) {
+        setCyberBondState(normalizeCyberBondState(result.data.cyberBondState));
+      }
+      if (result.data.monthlyCtfState) {
+        setMonthlyCtfState(normalizeMonthlyCtfState(result.data.monthlyCtfState));
+      }
+      if (result.data.gotchiSquadState) {
+        setGotchiSquadState(normalizeGotchiSquadState(result.data.gotchiSquadState));
+      }
       setUsbMessage(`Restored portable snapshot from ${file.name}.`);
       setRecentLog(`Loaded USB workspace snapshot (${file.name}).`);
     };
@@ -1356,6 +2335,9 @@ export default function App() {
     setCompanionXp(DEFAULT_XP);
     setUnlockedStages(INITIAL_UNLOCKED_STAGES);
     setVitals(INITIAL_VITALS);
+    setCyberBondState(createInitialCyberBondState());
+    setMonthlyCtfState(createInitialMonthlyCtfState());
+    setGotchiSquadState(createInitialGotchiSquadState());
     setSkillRuns([]);
     setSuccessfulSkillCounts(DEFAULT_SUCCESSFUL_SKILL_COUNTS);
     setHighGradeOpsCounts(DEFAULT_HIGH_GRADE_OPS_COUNTS);
@@ -1377,6 +2359,9 @@ export default function App() {
     setRecentLog('Outback cockpit reset to initial defaults.');
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(CYBER_BOND_STORAGE_KEY);
+      window.localStorage.removeItem(PLATYPI_MONTHLY_CTF_STORAGE_KEY);
+      window.localStorage.removeItem(GOTCHI_SQUAD_STORAGE_KEY);
       window.localStorage.removeItem(PLATYPI_APPEARANCE_STORAGE_KEY);
       window.localStorage.removeItem(PLATYPI_THEME_STORAGE_KEY);
     } catch {
@@ -1396,10 +2381,39 @@ export default function App() {
       data-touch-size={touchProfile.panelSize}
       data-contrast={a11yPrefs.highContrast ? 'high' : 'normal'}
       data-reduced-motion={a11yPrefs.reducedMotion ? 'on' : 'off'}
+      data-text-scale={a11yPrefs.textScale}
+      data-readable-spacing={a11yPrefs.readableSpacing ? 'on' : 'off'}
+      data-strong-focus={a11yPrefs.strongFocus ? 'on' : 'off'}
       className={`min-h-screen flex ${
         isLeftRail ? 'flex-col md:flex-row' : 'flex-col'
       } cockpit-canvas text-[var(--cp-text)]`}
     >
+      {/* WCAG Skip-to-Main Link (visible on keyboard focus) */}
+      <a
+        href="#main-content"
+        data-testid="skip-to-main-link"
+        onClick={(e) => {
+          e.preventDefault();
+          const mainEl = document.getElementById('main-content');
+          mainEl?.focus();
+          mainEl?.scrollIntoView({ behavior: a11yPrefs.reducedMotion ? 'auto' : 'smooth' });
+        }}
+        className="skip-to-main"
+      >
+        Skip to main content
+      </a>
+
+      {/* Global Screen-Reader Live Region */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="sr-announcer"
+        className="sr-only"
+      >
+        {srAnnouncement}
+      </div>
+
       {/* Top Bar (used in Canopy & Tactical HUD, and on mobile viewports for Left Rail) */}
       <header
         className={`sticky top-0 z-30 bg-[var(--cp-surface-alt)]/92 backdrop-blur-md border-b border-[var(--cp-border)] ${
@@ -1407,7 +2421,7 @@ export default function App() {
         }`}
       >
         <div
-          className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8`}
+          className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4`}
         >
           {/* Zone 1: Single-element Brand Wordmark + Official Firmware Crest */}
           <button
@@ -1427,7 +2441,7 @@ export default function App() {
           {/* Zone 2: Concise single-line text nav links */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium"
+            className="hidden lg:flex items-center gap-1.5 xl:gap-2.5 text-xs font-medium min-w-0 overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -1493,7 +2507,7 @@ export default function App() {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden p-2 rounded-lg text-[#CBD5E1] hover:bg-[#1A232E]"
+              className="lg:hidden p-2 rounded-lg text-[#CBD5E1] hover:bg-[#1A232E]"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -1504,7 +2518,7 @@ export default function App() {
         {mobileMenuOpen && (
           <nav
             aria-label="Mobile workspace navigation"
-            className="md:hidden border-t border-[var(--cp-border)] bg-[var(--cp-surface-alt)] px-4 py-3 flex flex-wrap gap-2"
+            className="lg:hidden border-t border-[var(--cp-border)] bg-[var(--cp-surface-alt)] px-4 py-3 flex flex-wrap gap-2"
           >
             {NAV_ITEMS.map((item) => (
               <button
@@ -1705,6 +2719,50 @@ export default function App() {
           </div>
         )}
 
+        {/* Persistent Live Strip when Linked to Raspberry Pi 5 PlatyPi OS via SSH */}
+        {phoneLinkMode === 'linked-pi5-ssh' && (
+          <div
+            role="region"
+            aria-label="Linked to Raspberry Pi 5 PlatyPi OS over SSH"
+            data-testid="pi5-linked-ssh-banner"
+            className="bg-[#0B1E1D] border-b border-[#14B8A6]/45"
+          >
+            <div
+              className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs`}
+            >
+              <div className="flex flex-wrap items-center gap-3 text-[#CCFBF1]">
+                <span className="font-mono font-semibold text-[#5EEAD4]">
+                  LINKED TO PLATYPI OS (PI 5 SSH)
+                </span>
+                <span className="font-mono text-[#9FB0C3]">
+                  {buildPi5SshCommand(
+                    pi5OnlinePresence?.host || pi5SshConfig.host,
+                    pi5SshConfig.sshUser,
+                    pi5SshConfig.sshPort
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleLinkToPi5Os(true)}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#14B8A6]/45 text-[#5EEAD4] hover:bg-[#14B8A6]/15"
+                >
+                  Open SSH in Kali CLI
+                </button>
+                <button
+                  type="button"
+                  data-testid="pi5-banner-unlink-btn"
+                  onClick={handleUnlinkPi5Os}
+                  className="px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-600 text-slate-200 hover:bg-slate-800"
+                >
+                  Return to Standalone
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Persistent Live Strip when Continuous Wi-Fi Scan is ON */}
         {continuousConfig.enabled && (
           <div
@@ -1753,7 +2811,11 @@ export default function App() {
         )}
 
         {/* Main Content Container */}
-        <main className={`flex-1 ${containerWidthClass} w-full mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={`flex-1 ${containerWidthClass} w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none`}
+        >
           {usbMessage && (
             <div
               role="status"
@@ -1812,11 +2874,45 @@ export default function App() {
                 aiWallet={aiWallet}
                 onWalletUpdated={setAiWallet}
                 onOpenTokenStore={openTokenStore}
+                cyberBondState={cyberBondState}
+                onUpdateCallsign={handleUpdateCallsign}
+                onSelectHatLens={handleSelectHatLens}
+                onRunBondRitual={handleRunBondRitual}
+                onAddMemory={handleAddMemory}
+                onRemoveMemory={handleRemoveMemory}
+                onSubmitCyberDrill={handleSubmitCyberDrill}
+                onRecordConversationTurn={handleRecordConversationTurn}
+                onClearConversationHistory={handleClearConversationHistory}
+                monthlyCtfState={monthlyCtfState}
+                onSubmitCtfFlag={handleSubmitCtfFlag}
+                onRevealCtfHint={handleRevealCtfHint}
+                gotchiSquadState={gotchiSquadState}
+                onChangePreferredSquadCap={handleChangePreferredSquadCap}
+                onDeploySquadOperation={handleDeploySquadOperation}
+                onConsultSquadInChat={handleConsultSquadInChat}
+                onOpenPi5Studio={() => setActiveTab('flash-drive')}
+                reducedMotion={a11yPrefs.reducedMotion}
+                onOpenToolsHub={openToolsHubModal}
+              />
+            )}
+
+            {activeTab === 'tools' && (
+              <ToolsArsenalLab
+                activeCompanion={activeCompanion}
+                unlockedStages={unlockedStages}
+                companionXp={companionXp}
+                permissionPolicy={permissionPolicy}
+                safeMode={safeMode}
+                onSelectCompanion={setActiveCompanion}
+                onLaunchTool={handleLaunchToolFromHub}
+                onEnableFullToolAccess={handleEnableFullToolAccess}
+                onRecordDeploymentReward={handleRecordToolDeploymentReward}
               />
             )}
 
             {activeTab === 'radar' && (
               <RadarSkymapLab
+                captures={captures}
                 continuousEnabled={continuousConfig.enabled}
                 continuousRecords={continuousRecords}
                 continuousSweepCount={continuousSweepCount}
@@ -1860,6 +2956,7 @@ export default function App() {
             {activeTab === 'ble-audio' && (
               <BleAudioLab
                 onCaptureCollected={handleAddSampleCapture}
+                onOpenDriversFlasher={() => setActiveTab('drivers')}
                 activeFusedGps={activeFusedGps}
                 fusedDetectionCount={fusedDetections.length}
                 onIngestFusedDetections={handleIngestFusedDetections}
@@ -1885,6 +2982,32 @@ export default function App() {
                 onWalletUpdated={setAiWallet}
                 onOpenTokenStore={openTokenStore}
                 onDispatchToStudio={handleDispatchPrompt}
+              />
+            )}
+
+            {activeTab === 'arena' && (
+              <CyberRangeMultiplayerLab operatorCallsign={cyberBondState.operatorCallsign} />
+            )}
+
+            {activeTab === 'terminal' && (
+              <KaliTerminalLab
+                pendingCliCommand={pendingKaliCommand}
+                onConsumePendingCliCommand={() => setPendingKaliCommand(null)}
+                activeCompanion={activeCompanion}
+                unlockedStages={unlockedStages}
+                companionXp={companionXp}
+                onRecordDeploymentReward={handleRecordToolDeploymentReward}
+              />
+            )}
+
+            {activeTab === 'tor' && <TorBrowserLab />}
+
+            {activeTab === 'drivers' && (
+              <DriverManagerLab
+                onOpenBleAudioTab={() => setActiveTab('ble-audio')}
+                onEarnGuardedXp={(rewardKey, amount, mode, reason, cooldownMs) =>
+                  awardGuardedLabXp('platygotchi', rewardKey, amount, mode, reason, cooldownMs)
+                }
               />
             )}
 
@@ -1925,10 +3048,32 @@ export default function App() {
                 onCopyDiagnostics={handleCopyDiagnostics}
                 touchMode={isTouchModeActive || a11yPrefs.largeTouch}
                 onVerificationUpdate={setLastVerification}
+                onOpenToolsHub={openToolsHubModal}
+                onEnableFullToolAccess={handleEnableFullToolAccess}
               />
             )}
 
-            {activeTab === 'guide' && <UserGuideLab />}
+            {activeTab === 'flash-drive' && (
+              <FlashDriveBuilderPanel
+                releaseManifest={releaseManifest}
+                captures={captures}
+                getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+                phoneLinkMode={phoneLinkMode}
+                onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
+                onMarkUsbBackupDone={() => {
+                  setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
+                  setUsbMessage('Flash drive provisioned and workspace snapshot embedded.');
+                }}
+              />
+            )}
+
+            {activeTab === 'guide' && (
+              <UserGuideLab
+                onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
+                phoneLinkMode={phoneLinkMode}
+                onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
+              />
+            )}
           </TabErrorBoundary>
         </main>
 
@@ -1962,6 +3107,33 @@ export default function App() {
                 <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
                 Setup Wizard
               </button>
+              <span className="text-slate-600">·</span>
+              <button
+                type="button"
+                data-testid="footer-tools-hub-btn"
+                onClick={() => openToolsHubModal('tools')}
+                className="text-teal-300 hover:text-white font-medium transition-colors whitespace-nowrap"
+              >
+                All Tools (Ctrl+K)
+              </button>
+              <span className="text-slate-600">·</span>
+              <button
+                type="button"
+                data-testid="footer-pi5-ssh-link-btn"
+                onClick={() => handleOpenPi5SshLinkPopup(false)}
+                className="text-sky-300 hover:text-white font-medium transition-colors whitespace-nowrap"
+              >
+                {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 SSH Linked' : 'Pi 5 SSH Link'}
+              </button>
+              <span className="text-slate-600">·</span>
+              <button
+                type="button"
+                data-testid="footer-a11y-btn"
+                onClick={() => openToolsHubModal('accessibility')}
+                className="text-amber-300 hover:text-white font-medium transition-colors whitespace-nowrap"
+              >
+                Accessibility (Alt+A)
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
@@ -1989,11 +3161,11 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => void handleDownloadPortableZip()}
+                onClick={() => setActiveTab('flash-drive')}
                 className="inline-flex items-center gap-1.5 text-[var(--cp-secondary)] hover:text-white font-medium transition-colors whitespace-nowrap"
               >
                 <HardDriveDownload className="w-3.5 h-3.5" aria-hidden="true" />
-                Download PlatyPi-USB.zip
+                Pi 5 OS &amp; Android APK
               </button>
 
               <input
@@ -2002,7 +3174,7 @@ export default function App() {
                 accept="application/json,.json"
                 onChange={handleLoadFromUsb}
                 className="sr-only"
-                aria-label="Load portable USB snapshot file"
+                aria-label="Import PlatyPi snapshot file"
               />
               <button
                 type="button"
@@ -2010,7 +3182,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 text-[#CBD5E1] hover:text-[var(--cp-secondary)] font-medium transition-colors whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                Load USB Snapshot
+                Import Snapshot
               </button>
 
               <button
@@ -2057,6 +3229,36 @@ export default function App() {
         wallet={aiWallet}
         onClose={() => setTokenModalOpen(false)}
         onWalletUpdated={setAiWallet}
+      />
+
+      <PlatyPiToolsAndA11yModal
+        open={toolsModalOpen}
+        initialTab={toolsModalTab}
+        onClose={() => setToolsModalOpen(false)}
+        activeWorkspaceTab={activeTab}
+        onLaunchTool={handleLaunchToolFromHub}
+        permissionPolicy={permissionPolicy}
+        safeMode={safeMode}
+        onEnableFullToolAccess={handleEnableFullToolAccess}
+        onUpdatePermissions={handleUpdatePermissions}
+        a11yPrefs={a11yPrefs}
+        onUpdateA11yPrefs={handleUpdateA11yPrefs}
+        onAnnounce={announceToScreenReader}
+      />
+
+      <Pi5SshLinkModal
+        open={pi5SshPopupOpen}
+        mode={phoneLinkMode}
+        config={pi5SshConfig}
+        presence={pi5OnlinePresence}
+        isProbing={isProbingPi5Ssh}
+        onClose={() => setPi5SshPopupOpen(false)}
+        onUpdateConfig={handleUpdatePi5SshConfig}
+        onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
+        onSimulateOnlineSsh={handleSimulatePi5OnlineSsh}
+        onLinkToPi5={handleLinkToPi5Os}
+        onStayStandalone={handleStayStandalonePhone}
+        onUnlinkPi5={handleUnlinkPi5Os}
       />
       <OfflineIndicator />
       <VerifiedDownloadDock />

@@ -88,16 +88,25 @@ test('--big escalation strips flag and sanitizes private IPs/MACs before routing
   assert.equal(escalated.sanitizedPrompt.includes('10.0.0.8'), false);
 });
 
-test('decideHybridRoute routes heavy defensive synthesis to frontier cloud when tethered and fails over to local llama.cpp offline', () => {
-  const heavyOnline = decideHybridRoute({
+test('decideHybridRoute prioritizes $0 local AI in auto mode, falls back to flash-lite cloud when local is offline, and fails over offline', () => {
+  const heavyLocalFirst = decideHybridRoute({
     prompt: 'Synthesize a multi-step JSON payload and Wireshark filter for defensive Wi-Fi hygiene auditing',
     routingMode: 'auto',
     localLlamaOnline: true,
     cloudConfigured: true,
     isOnline: true,
   });
-  assert.equal(heavyOnline.destination, 'frontier-cloud');
-  assert.equal(heavyOnline.heavyDetected, true);
+  assert.equal(heavyLocalFirst.destination, 'local-llama');
+  assert.equal(heavyLocalFirst.heavyDetected, true);
+
+  const cloudWhenLocalOffline = decideHybridRoute({
+    prompt: 'Synthesize a multi-step JSON payload and Wireshark filter for defensive Wi-Fi hygiene auditing',
+    routingMode: 'auto',
+    localLlamaOnline: false,
+    cloudConfigured: true,
+    isOnline: true,
+  });
+  assert.equal(cloudWhenLocalOffline.destination, 'frontier-cloud');
 
   const heavyOfflineFailover = decideHybridRoute({
     prompt: 'Synthesize a multi-step defensive playbook for incident response',

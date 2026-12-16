@@ -9,7 +9,11 @@ import {
   buildSignedAndroidApk,
   generateApkSigningIdentity,
 } from './apkBuilder.ts';
-import { buildSingleFileOsInstaller } from './singleFileInstallerLogic.ts';
+import {
+  buildSingleFileOsInstaller,
+  chunkBase64,
+  PAYLOAD_MARKER,
+} from './singleFileInstallerLogic.ts';
 import {
   buildPlatyPiIcoBytes,
   buildZipArchive,
@@ -49,11 +53,95 @@ import {
   TERMUX_ANDROID_START_SH,
 } from './androidPackagingLogic.ts';
 import {
+  buildRpiGithubWorkflowYml,
+  buildRpiImageGeneratorSh,
   buildRpiImagerManifestJson,
   buildRpiSdKitEntries,
+  buildRpiSdOverlayPs1,
+  buildRpiSdOverlaySh,
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   PLATYPI_RPI_SD_KIT_FILENAME,
+  PLATYPI_SYSTEMD_SERVICE,
+  PLATYPI_T114_UDEV_RULES,
+  PLATYPI_TOUCH2_CONFIG,
+  PLATYPI_TOUCH2_SETUP_SH,
 } from './rpiSdImageBuilder.ts';
+import {
+  generatePi5SeaBuildScriptSh,
+  generatePi5SeaConfigJson,
+  generatePi5SingleFileExecutable,
+  generatePi5StandaloneRuntimeMjs,
+  generatePi5StandaloneSystemdUnit,
+} from './pi5StandaloneFramework.ts';
+import {
+  formatPi5KitFilename,
+  generatePi5ConfigTxtSnippet,
+  generatePi5FirstBootSh,
+  generatePi5NetworkServiceUnit,
+  generatePi5NetworkSetupSh,
+  getPi5BrowserAccessUrls,
+  PI5_AI_PACK_SPECS,
+  PI5_APP_PORT,
+  PI5_BOOT_MEDIA_SPECS,
+  PI5_PRESETS,
+  type Pi5OsBuildConfig,
+  sanitizePi5Hostname,
+} from './pi5ImageBuilderLogic.ts';
+import {
+  generatePi5AlongsideOneShotScript,
+  generatePi5BootfsBundleInjectPs1,
+  generatePi5BootfsBundleInjectSh,
+  generatePi5BootfsFirstrunWrapperSh,
+  generatePi5BundledRaspiosFlashScript,
+  normalizePi5OneShotConfig,
+  PI5_BOOTFS_BUNDLE_FILENAME,
+  PI5_BUNDLED_FLASH_FILENAME,
+  PI5_ONE_SHOT_FILENAME,
+  type Pi5OneShotConfig,
+} from './pi5OneShotInstaller.ts';
+import {
+  generateZeroPiOsGithubWorkflowYml,
+  generateZeroPiOsStandaloneBakerSh,
+} from './pi5DirectImageBuilder.ts';
+import {
+  DEFAULT_PI5_SSH_REMOTE_CONFIG,
+  generateClientSshConfig,
+  generatePi5AvahiSshServiceXml,
+  generatePi5AvahiWebServiceXml,
+  generatePi5CtlScript,
+  generatePi5FirewallAndPort80Sh,
+  generatePi5HardenedSystemdService,
+  generatePi5KioskDesktopEntry,
+  generatePi5KioskSh,
+  generatePi5LaunchWrapperSh,
+  generatePi5ResizeRootfsService,
+  generatePi5ResizeRootfsSh,
+  generatePi5SshdHardeningConf,
+  generatePi5SshMotdScript,
+  normalizePi5SshRemoteConfig,
+  type Pi5SshRemoteConfig,
+} from './pi5StandaloneOsAssets.ts';
+import {
+  generatePi5T114BleServiceUnit,
+  generatePi5T114FlashCliScript,
+} from './t114Uf2FlasherEngine.ts';
+import {
+  buildEditionManifestJson,
+  buildEditionPullAiBat,
+  buildEditionPullAiSh,
+  buildEditionStartHereText,
+  getEditionSpec,
+  PLATYPI_EDITION_ORDER,
+  type PlatyPiEditionId,
+  shouldIncludeMasterEntryInEdition,
+} from './editionBundlesLogic.ts';
+import {
+  buildAllVariantBootPackEntries,
+  buildOneShotUsbRootEntries,
+  buildVentoyIsosReadmeTxt,
+  summarizeVariantFolderEntries,
+  type VariantBootPackSectionSummary,
+} from './variantBootPackBuilder.ts';
 import {
   type AtomicUpdateSnapshot,
   type AtomicUpdateState,
@@ -188,6 +276,8 @@ const RELEASE_BUILDER_SOURCE_FILES = [
   '.env.example',
   'README.md',
   'src/utils/apkBuilder.ts',
+  'src/utils/apkDexUsbModule.ts',
+  'src/utils/androidUsbFlasher.ts',
   'src/utils/releasePipeline.ts',
   'src/utils/releaseIntegrityLogic.ts',
   'src/utils/modelVaultLogic.ts',
@@ -205,7 +295,7 @@ const RELEASE_BUILDER_SOURCE_FILES = [
 
 export const PLATYPI_VENTOY_MASTER_PKG_FILENAME = 'PlatyPi-Ventoy-Master-Pkg.zip';
 
-const EXPECTED_RELEASE_FILENAMES = [
+export const EXPECTED_RELEASE_FILENAMES = [
   'PlatyPi.apk',
   'PlatyPi.exe',
   'PlatyPi-macOS.command',
@@ -217,6 +307,7 @@ const EXPECTED_RELEASE_FILENAMES = [
   'Launch-PlatyPi.bat',
   PLATYPI_RPI_SD_KIT_FILENAME,
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
+  'PlatyPi-Android-APK-Kit.zip',
   'PlatyPi-USB.zip',
   PLATYPI_VENTOY_MASTER_PKG_FILENAME,
 ] as const;
@@ -663,6 +754,28 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           source: 'offline-apk',
           aircraft: [],
           note: 'Offline Android APK mode: live ADS-B airspace requires a local dump1090 SDR or online PlatyPi server for your selected area.'
+        });
+      }
+      if (url.indexOf('/api/live/host-location') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          usingBuiltInFallback: true,
+          fix: null,
+          localGnssSatellites: [],
+          note: 'Offline Android APK mode: use phone built-in navigator.geolocation or Termux GPS.'
+        });
+      }
+      if (url.indexOf('/api/live/satellites') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          source: 'offline-apk',
+          usingBuiltInFallback: true,
+          aboveHorizonCount: 0,
+          localGnssCount: 0,
+          satellites: [],
+          note: 'Offline Android APK mode: live CelesTrak orbital propagation requires internet or a local PlatyPi host gpsd feed.'
         });
       }
       if (url.indexOf('/api/live/sdr-probe') === 0) {
@@ -1233,7 +1346,43 @@ export function buildAndroidApkKitZip(
   return buildZipArchive(buildAndroidApkKitEntries(rootDir, options));
 }
 
-function buildVentoyMasterPackageBuffer(params: {
+export const VERIFY_FLASH_DRIVE_BAT = `@echo off
+setlocal
+title PlatyPi Flash Drive Integrity Verifier (SHA-256)
+cd /d "%~dp0"
+if not exist "SHA256SUMS.txt" (
+  echo [!] SHA256SUMS.txt not found at flash drive root.
+  pause
+  exit /b 1
+)
+echo Verifying PlatyPi Flash Drive files against SHA256SUMS.txt...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ok=0;$bad=0;Get-Content 'SHA256SUMS.txt'|ForEach-Object{if($_ -match '^([a-fA-F0-9]{64})\\s+(.+)$'){$e=$matches[1].ToLower();$p=$matches[2].Trim() -replace '/','\\';if(Test-Path $p){$a=(Get-FileHash $p -Algorithm SHA256).Hash.ToLower();if($a -eq $e){Write-Host \"[PASS] $p\" -ForegroundColor Green;$ok++}else{Write-Host \"[FAIL] $p\" -ForegroundColor Red;$bad++}}}};Write-Host \"Checked $ok verified files ($bad mismatches).\";if($bad -gt 0){exit 1}"
+echo.
+pause
+`;
+
+export const VERIFY_FLASH_DRIVE_SH = `#!/usr/bin/env bash
+set -euo pipefail
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT_DIR"
+if [ ! -f SHA256SUMS.txt ]; then
+  echo "[!] SHA256SUMS.txt not found in $ROOT_DIR"
+  exit 1
+fi
+echo "Verifying PlatyPi Flash Drive files in $ROOT_DIR..."
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -c SHA256SUMS.txt
+elif command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 -c SHA256SUMS.txt
+else
+  echo "[!] Neither sha256sum nor shasum is installed on this host."
+  exit 1
+fi
+echo "[OK] PlatyPi flash drive SHA-256 verification passed."
+`;
+
+function collectVentoyMasterEntries(params: {
   rootDir: string;
   versionName: string;
   versionCode: number;
@@ -1241,7 +1390,7 @@ function buildVentoyMasterPackageBuffer(params: {
   portableCoreEntries: ZipInputEntry[];
   outputsExcludingMaster: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }>;
   androidKitZip: Buffer;
-}): Buffer {
+}): ZipInputEntry[] {
   const { rootDir, versionName, versionCode, builtAt, portableCoreEntries, outputsExcludingMaster, androidKitZip } = params;
   const entryMap = new Map<string, ZipInputEntry>();
   const addEntry = (rawPath: string, content: Uint8Array | string, forceCompress?: boolean) => {
@@ -1280,9 +1429,11 @@ function buildVentoyMasterPackageBuffer(params: {
   addEntry('Download-AI-Models.sh', DOWNLOAD_AI_MODELS_SH);
   addEntry('Download-AI-Models-macOS.command', DOWNLOAD_AI_MODELS_SH);
   addEntry('platypi-vault.sh', vaultScript);
+  addEntry('VERIFY-FLASH-DRIVE.bat', toWindowsCrlf(VERIFY_FLASH_DRIVE_BAT));
+  addEntry('verify-flash-drive.sh', VERIFY_FLASH_DRIVE_SH);
   addEntry('ventoy/ventoy.json', VENTOY_JSON_TEMPLATE);
 
-  // 2. downloads/ — specialized secondary kits, imager manifest, vault script, & crest (avoids duplicating the 6 root OS installers)
+  // 2. downloads/ — specialized secondary kits, imager manifest, vault script, & crest
   const secondaryDownloadNames = new Set([
     PLATYPI_RPI_SD_KIT_FILENAME,
     PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
@@ -1297,6 +1448,7 @@ function buildVentoyMasterPackageBuffer(params: {
   addEntry('downloads/PlatyPi-Android-APK-Kit.zip', androidKitZip, false);
   downloadChecksumTargets.push({ name: 'downloads/PlatyPi-Android-APK-Kit.zip', buf: androidKitZip });
   addEntry('downloads/platypi-vault.sh', vaultScript);
+  addEntry('downloads/.ventoyignore', '# Keep Ventoy bootloader from scanning helper kits\n');
 
   const firmwareCrestAbs = path.resolve(rootDir, 'src', 'assets', 'images', 'platypi_firmware_logo_1796663874803.jpg');
   if (fs.existsSync(firmwareCrestAbs)) {
@@ -1325,13 +1477,20 @@ function buildVentoyMasterPackageBuffer(params: {
         '  - PlatyPi-PiOS.run             (Raspberry Pi OS USB launcher)',
         '  - PlatyPi-Termux.sh            (Android Termux server launcher)',
         '  - Launch-PlatyPi.sh / .bat     (Universal auto-detect OS launchers)',
+        '  - VERIFY-FLASH-DRIVE.bat/.sh   (SHA-256 integrity checker)',
+        '  - wireshark/                   (Windows Npcap & Pi 5 packet capture installers)',
         '  - platypi_system/              (Complete offline portable USB runtime & dist/)',
         '',
       ].join('\n')
     )
   );
 
-  // 3. images/ — every Gotchi 3D art render, Firmware Crest logo, and OS/PWA icon asset
+  // 3. wireshark/ & images/ — driver helpers + every Gotchi 3D art render & OS/PWA icon asset
+  addEntry('wireshark/.ventoyignore', '# Keep Ventoy bootloader from scanning driver scripts\n');
+  addEntry('wireshark/install_wireshark_npcap_win.bat', toWindowsCrlf(INSTALL_WIRESHARK_NPCAP_WIN_BAT));
+  addEntry('wireshark/install_wireshark_pi5.sh', INSTALL_WIRESHARK_PI5_SH);
+
+  addEntry('images/.ventoyignore', '# Keep Ventoy bootloader from scanning image assets\n');
   for (const img of collectDirEntriesByExt(rootDir, 'src/assets/images', 'images/gotchi-3d', ALLOWED_STATIC_ASSET_EXTS)) {
     addEntry(img.path, img.content);
   }
@@ -1346,7 +1505,8 @@ function buildVentoyMasterPackageBuffer(params: {
     addEntry(core.path, core.content);
   }
 
-  // 5. models/ quick access mirror & docs/
+  // 5. models/ quick access mirror & .ventoyignore
+  addEntry('models/.ventoyignore', '# Keep Ventoy bootloader from scanning AI model weights\n');
   addEntry('models/README-AI-MODELS.txt', modelsReadmeTxt);
   addEntry('models/models-manifest.json', modelsManifestJson);
 
@@ -1356,6 +1516,7 @@ function buildVentoyMasterPackageBuffer(params: {
     ...downloadChecksumTargets,
     { name: 'platypi-vault.sh', buf: Buffer.from(vaultScript, 'utf8') },
     { name: 'ventoy/ventoy.json', buf: Buffer.from(VENTOY_JSON_TEMPLATE, 'utf8') },
+    { name: 'wireshark/install_wireshark_pi5.sh', buf: Buffer.from(INSTALL_WIRESHARK_PI5_SH, 'utf8') },
   ];
   const sha256Lines = checksumTargets
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -1382,6 +1543,7 @@ function buildVentoyMasterPackageBuffer(params: {
     '     - PlatyPi-Termux.sh         (Android Termux server launcher)',
     '     - Launch-PlatyPi.sh         (Universal Unix OS auto-detect launcher)',
     '     - PlatyPi.apk               (100% local offline Android app — no web link)',
+    '     - VERIFY-FLASH-DRIVE.bat/.sh (Verify SHA256SUMS.txt integrity on stick)',
     '     - platypi_system/           (Complete offline web UI + portable-server.mjs)',
     '  2. downloads/ — Secondary hardware kits & manifests:',
     '     - PlatyPi-Pi4-Pi5-SD-Kit.zip (Raspberry Pi 4 & Pi 5 SD card OS builder kit)',
@@ -1389,14 +1551,14 @@ function buildVentoyMasterPackageBuffer(params: {
     '     - platypi-rpi-imager.json   (Raspberry Pi Imager custom OS JSON feed)',
     '     - platypi-vault.sh          (Cross-platform Model Vault downloader/verifier)',
     '     - PlatyPi-Firmware-Logo.jpg (Official Gotchi Evolution Triad crest)',
-    '  3. images/ — All 3D Gotchi character renders + OS icons (.ico, .icns, .png, .svg)',
-    '  4. ventoy/ventoy.json + platypi_system/.ventoyignore — Keeps Ventoy ISO menu clean',
-    '  5. models/ + Download-AI-Models.* — Resume-capable Hugging Face GGUF vault tools',
-    '  6. SHA256SUMS.txt — Cryptographic hashes for every bundled package',
+    '  3. wireshark/ — Windows Npcap & Raspberry Pi 5 Wireshark helper installers',
+    '  4. images/ — All 3D Gotchi character renders + OS icons (.ico, .icns, .png, .svg)',
+    '  5. ventoy/ventoy.json + .ventoyignore markers — Keeps Ventoy ISO menu clean',
+    '  6. models/ + Download-AI-Models.* — Resume-capable Hugging Face GGUF vault tools',
+    '  7. SHA256SUMS.txt — Cryptographic hashes for every bundled package',
     '',
     'HOW TO USE ON YOUR VENTOY USB DRIVE:',
-    '  - Extract this entire archive into /PlatyPi/ on your exFAT Ventoy drive',
-    '    (move ventoy/ventoy.json into /ventoy/ at the root of the stick if desired).',
+    '  - Extract this entire archive onto the root of your exFAT Ventoy drive.',
     '  - Run directly off the USB flash drive over Windows, macOS, Kali, Parrot, or Pi OS,',
     '    install permanently via Launch-PlatyPi.*, or sideload PlatyPi.apk via USB-C OTG.',
     '===============================================================================',
@@ -1404,7 +1566,19 @@ function buildVentoyMasterPackageBuffer(params: {
   ].join('\n');
   addEntry('START-HERE-VENTOY-MASTER.txt', toWindowsCrlf(startHereTxt));
 
-  return buildZipArchive(Array.from(entryMap.values()));
+  return Array.from(entryMap.values());
+}
+
+function buildVentoyMasterPackageBuffer(params: {
+  rootDir: string;
+  versionName: string;
+  versionCode: number;
+  builtAt: string;
+  portableCoreEntries: ZipInputEntry[];
+  outputsExcludingMaster: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }>;
+  androidKitZip: Buffer;
+}): Buffer {
+  return buildZipArchive(collectVentoyMasterEntries(params));
 }
 
 /**
@@ -1496,6 +1670,7 @@ export function buildAllReleaseFiles(
     { filename: 'Launch-PlatyPi.bat', os: 'auto-windows', kind: 'launcher', buffer: Buffer.from(toWindowsCrlf(LAUNCH_PLATYPI_WIN_BAT), 'utf8') },
     { filename: PLATYPI_RPI_SD_KIT_FILENAME, os: 'rpi4-rpi5-sd', kind: 'pi-sd-kit', buffer: rpiSdKitZip },
     { filename: PLATYPI_RPI_IMAGER_MANIFEST_FILENAME, os: 'rpi-imager', kind: 'manifest', buffer: Buffer.from(rpiImagerJson, 'utf8') },
+    { filename: 'PlatyPi-Android-APK-Kit.zip', os: 'android-studio', kind: 'apk-kit', buffer: androidKitZip },
     { filename: 'PlatyPi-USB.zip', os: 'all-usb', kind: 'usb-bundle', buffer: usbZip },
   ];
 
@@ -1921,5 +2096,1596 @@ export function ensureFreshReleaseFiles(
   return buildAllReleaseFiles(rootDir, targetUrl);
 }
 
+export interface DirectFlashDriveProvisionParams {
+  rootDir: string;
+  targetDir: string;
+  editionId?: PlatyPiEditionId;
+  customOverrides?: boolean;
+  includePiSdKit?: boolean;
+  includeAndroidKit?: boolean;
+  includeOfflineApk?: boolean;
+  includeWiresharkDrivers?: boolean;
+  includeVentoyIgnoreConfig?: boolean;
+  workspaceSnapshotJson?: string | null;
+  captureExports?: Array<{ filename: string; content: string }>;
+}
 
+export interface CustomFlashDriveZipParams {
+  rootDir: string;
+  editionId: PlatyPiEditionId;
+  targetLabel: string;
+  capacityTier: string;
+  aiPackId: string;
+  includePiSdKit: boolean;
+  includeAndroidKit: boolean;
+  includeOfflineApk: boolean;
+  includeWiresharkDrivers: boolean;
+  includeVentoyIgnoreConfig: boolean;
+  workspaceSnapshotJson?: string | null;
+  captureExports?: Array<{ filename: string; content: string }>;
+}
 
+export interface CustomFlashDriveZipResult {
+  filename: string;
+  folderName: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+}
+
+export interface DirectFlashDriveProvisionResult {
+  targetDir: string;
+  editionId?: PlatyPiEditionId;
+  filesWritten: number;
+  totalBytes: number;
+  verifiedChecksums: number;
+  checksumMismatches: string[];
+  snapshotWritten: boolean;
+  capturesWritten: number;
+  builtVersion: string;
+}
+
+export interface EditionFolderBundleArtifact {
+  editionId: PlatyPiEditionId;
+  folderName: string;
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+}
+
+function loadMasterEntriesForPackaging(rootDir: string): {
+  manifest: ReleaseManifest;
+  masterEntries: ZipInputEntry[];
+} {
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  const releasesDir = path.join(rootDir, 'releases');
+
+  const releaseFileNames = EXPECTED_RELEASE_FILENAMES.filter(
+    (name) => name !== 'PlatyPi-USB.zip' && name !== PLATYPI_VENTOY_MASTER_PKG_FILENAME
+  );
+  const outputsExcludingMaster: Array<{
+    filename: string;
+    os: string;
+    kind: SignedArtifactEntry['kind'];
+    buffer: Buffer;
+  }> = [];
+
+  for (const filename of releaseFileNames) {
+    const filePath = path.join(releasesDir, filename);
+    if (!fs.existsSync(filePath)) continue;
+    const artifactMeta = manifest.artifacts.find((a) => a.filename === filename);
+    outputsExcludingMaster.push({
+      filename,
+      os: artifactMeta?.os ?? 'unknown',
+      kind: artifactMeta?.kind ?? 'launcher',
+      buffer: fs.readFileSync(filePath),
+    });
+  }
+
+  const releaseInfoPath = path.join(releasesDir, 'release-manifest.json');
+  const releaseInfoJson = fs.existsSync(releaseInfoPath)
+    ? fs.readFileSync(releaseInfoPath, 'utf8')
+    : JSON.stringify(manifest, null, 2);
+
+  const apkBuffer =
+    outputsExcludingMaster.find((o) => o.filename === 'PlatyPi.apk')?.buffer ?? Buffer.alloc(0);
+  const androidKitZip =
+    outputsExcludingMaster.find((o) => o.filename === 'PlatyPi-Android-APK-Kit.zip')?.buffer ??
+    buildAndroidApkKitZip(rootDir, { mode: 'offline-static' });
+
+  const portableCoreEntries = buildPortableSystemEntries(
+    rootDir,
+    false,
+    apkBuffer,
+    undefined,
+    releaseInfoJson
+  );
+
+  const masterEntries = collectVentoyMasterEntries({
+    rootDir,
+    versionName: manifest.versionName,
+    versionCode: manifest.versionCode,
+    builtAt: manifest.builtAt,
+    portableCoreEntries,
+    outputsExcludingMaster,
+    androidKitZip,
+  });
+
+  return { manifest, masterEntries };
+}
+
+function buildEditionSupplementalEntries(
+  editionId: PlatyPiEditionId,
+  manifest: ReleaseManifest
+): ZipInputEntry[] {
+  return [
+    {
+      path: 'START-HERE.txt',
+      content: toWindowsCrlf(buildEditionStartHereText(editionId, manifest.versionName)),
+    },
+    {
+      path: 'EDITION-MANIFEST.json',
+      content: buildEditionManifestJson(
+        editionId,
+        manifest.versionName,
+        manifest.versionCode,
+        manifest.builtAt
+      ),
+    },
+    {
+      path: 'Pull-Edition-AI.bat',
+      content: buildEditionPullAiBat(editionId),
+    },
+    {
+      path: 'Pull-Edition-AI.sh',
+      content: buildEditionPullAiSh(editionId),
+    },
+    ...buildAllVariantBootPackEntries(editionId, manifest.versionName),
+  ];
+}
+
+function collectEditionFolderEntries(
+  rootDir: string,
+  editionId: PlatyPiEditionId
+): {
+  spec: ReturnType<typeof getEditionSpec>;
+  manifest: ReleaseManifest;
+  entries: ZipInputEntry[];
+} {
+  const spec = getEditionSpec(editionId);
+  const { manifest, masterEntries } = loadMasterEntriesForPackaging(rootDir);
+
+  const filtered = masterEntries.filter((entry) =>
+    shouldIncludeMasterEntryInEdition(entry.path, editionId)
+  );
+  const combined: ZipInputEntry[] = [
+    ...buildEditionSupplementalEntries(editionId, manifest),
+    ...filtered,
+  ];
+
+  const seen = new Set<string>();
+  const deduped: ZipInputEntry[] = [];
+  for (const entry of combined) {
+    const rel = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    deduped.push({ ...entry, path: rel });
+  }
+
+  const indexLines = [
+    `========================================================================`,
+    `  ${spec.name.toUpperCase()} (v${manifest.versionName}) — COMPLETE FOLDER INDEX`,
+    `  Folder: ${spec.folderName}/  |  Total Files: ${deduped.length + 1}`,
+    `========================================================================`,
+    '',
+    ...deduped
+      .map((e) => {
+        const size =
+          typeof e.content === 'string'
+            ? Buffer.byteLength(e.content, 'utf8')
+            : Buffer.byteLength(e.content);
+        return `${String(size).padStart(10, ' ')}  ${spec.folderName}/${e.path}`;
+      })
+      .sort(),
+    '',
+  ];
+  deduped.push({
+    path: 'FOLDER-CONTENTS-INDEX.txt',
+    content: toWindowsCrlf(indexLines.join('\n')),
+  });
+
+  return { spec, manifest, entries: deduped };
+}
+
+export interface EditionFolderManifestSummary {
+  editionId: PlatyPiEditionId;
+  name: string;
+  folderName: string;
+  zipFilename: string;
+  versionName: string;
+  fileCount: number;
+  totalBytes: number;
+  materializedOnDisk: boolean;
+  materializedPath: string;
+  sections: VariantBootPackSectionSummary[];
+}
+
+export function inspectEditionFolderSummary(
+  rootDir: string,
+  editionId: PlatyPiEditionId
+): EditionFolderManifestSummary {
+  const { spec, manifest, entries } = collectEditionFolderEntries(rootDir, editionId);
+  const measured = entries.map((e) => ({
+    path: e.path,
+    sizeBytes:
+      typeof e.content === 'string'
+        ? Buffer.byteLength(e.content, 'utf8')
+        : Buffer.byteLength(e.content),
+  }));
+  const totalBytes = measured.reduce((sum, item) => sum + item.sizeBytes, 0);
+  const variantsBaseDir = path.resolve(rootDir, 'releases', 'variants');
+  const folderAbs = path.resolve(variantsBaseDir, spec.folderName);
+  const materializedOnDisk =
+    folderAbs.startsWith(variantsBaseDir + path.sep) &&
+    fs.existsSync(path.join(folderAbs, 'BOOT-PLATYPI.sh'));
+
+  return {
+    editionId,
+    name: spec.name,
+    folderName: spec.folderName,
+    zipFilename: spec.zipFilename,
+    versionName: manifest.versionName,
+    fileCount: entries.length,
+    totalBytes,
+    materializedOnDisk,
+    materializedPath: `releases/variants/${spec.folderName}`,
+    sections: summarizeVariantFolderEntries(measured),
+  };
+}
+
+export interface MaterializedVariantFolderResult {
+  editionId: PlatyPiEditionId;
+  name: string;
+  folderName: string;
+  relativePath: string;
+  absolutePath: string;
+  versionName: string;
+  filesWritten: number;
+  totalBytes: number;
+  sections: VariantBootPackSectionSummary[];
+}
+
+/**
+ * Materializes one complete, ready-to-boot PlatyPi variant folder directly onto disk
+ * inside `releases/variants/<FolderName>/` so users can drag-and-drop the single folder
+ * straight onto any USB stick or external HD.
+ */
+export function materializeVariantFolderOnDisk(
+  rootDir: string,
+  editionId: PlatyPiEditionId
+): MaterializedVariantFolderResult {
+  const { spec, manifest, entries } = collectEditionFolderEntries(rootDir, editionId);
+  const variantsBaseDir = path.resolve(rootDir, 'releases', 'variants');
+  const targetDir = path.resolve(variantsBaseDir, spec.folderName);
+  if (!targetDir.startsWith(variantsBaseDir + path.sep)) {
+    throw new Error(`Unsafe variant folder target rejected: ${spec.folderName}`);
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  let filesWritten = 0;
+  let totalBytes = 0;
+  const measured: Array<{ path: string; sizeBytes: number }> = [];
+
+  for (const entry of entries) {
+    const cleanRel = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const destPath = path.resolve(targetDir, cleanRel);
+    if (!destPath.startsWith(targetDir + path.sep)) {
+      throw new Error(`Unsafe variant entry path rejected: ${entry.path}`);
+    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    const data =
+      typeof entry.content === 'string'
+        ? Buffer.from(entry.content, 'utf8')
+        : Buffer.from(entry.content);
+    fs.writeFileSync(destPath, data);
+    if (/\.(sh|run|command)$/i.test(cleanRel) && process.platform !== 'win32') {
+      try {
+        fs.chmodSync(destPath, 0o755);
+      } catch {
+        // Ignore on filesystems without POSIX chmod
+      }
+    }
+    filesWritten += 1;
+    totalBytes += data.length;
+    measured.push({ path: cleanRel, sizeBytes: data.length });
+  }
+
+  return {
+    editionId,
+    name: spec.name,
+    folderName: spec.folderName,
+    relativePath: `releases/variants/${spec.folderName}`,
+    absolutePath: targetDir,
+    versionName: manifest.versionName,
+    filesWritten,
+    totalBytes,
+    sections: summarizeVariantFolderEntries(measured),
+  };
+}
+
+export function materializeAllVariantFoldersOnDisk(
+  rootDir: string
+): MaterializedVariantFolderResult[] {
+  return PLATYPI_EDITION_ORDER.map((id) => materializeVariantFolderOnDisk(rootDir, id));
+}
+
+/**
+ * Builds one of the 3 unified, self-contained multi-OS PlatyPi folder archives:
+ * - `PlatyPi-Lite/` (`PlatyPi-Lite-Folder.zip`)
+ * - `PlatyPi-OS/` (`PlatyPi-OS-Folder.zip`)
+ * - `PlatyPi-Beast/` (`PlatyPi-Beast-Folder.zip`)
+ */
+export function buildEditionFolderBundleBuffer(
+  rootDir: string,
+  editionId: PlatyPiEditionId
+): EditionFolderBundleArtifact {
+  const { spec, manifest, entries } = collectEditionFolderEntries(rootDir, editionId);
+
+  const rootUsbEntries = buildOneShotUsbRootEntries(
+    editionId,
+    manifest.versionName,
+    VENTOY_JSON_TEMPLATE
+  );
+
+  const prefixedEntries: ZipInputEntry[] = [
+    ...rootUsbEntries,
+    ...entries.map((entry) => {
+      const isBinaryLike = /\.(exe|apk|zip|run|png|jpe?g|webp|ico|woff2?|gz)$/i.test(entry.path);
+      return {
+        path: `${spec.folderName}/${entry.path}`,
+        content: entry.content,
+        compress: entry.compress === false || isBinaryLike ? false : entry.compress,
+      };
+    }),
+  ];
+
+  const buffer = buildZipArchive(prefixedEntries);
+  return {
+    editionId,
+    folderName: spec.folderName,
+    filename: spec.zipFilename,
+    buffer,
+    entryCount: prefixedEntries.length,
+    versionName: manifest.versionName,
+  };
+}
+
+/**
+ * Provisions a ready-to-go PlatyPi flash drive directory directly from pre-built
+ * releases, portable runtime assets, optional workspace snapshot, and captures,
+ * then verifies written file hashes against SHA256SUMS.txt.
+ */
+export function provisionFlashDriveDirectorySync(
+  params: DirectFlashDriveProvisionParams
+): DirectFlashDriveProvisionResult {
+  const {
+    rootDir,
+    targetDir,
+    editionId,
+    customOverrides = false,
+    includePiSdKit = true,
+    includeAndroidKit = true,
+    includeOfflineApk = true,
+    includeWiresharkDrivers = true,
+    includeVentoyIgnoreConfig = true,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+
+  const { manifest, masterEntries: loadedEntries } = loadMasterEntriesForPackaging(rootDir);
+
+  let masterEntries = loadedEntries.filter((entry) => {
+    const p = entry.path;
+    if (editionId && !customOverrides && !shouldIncludeMasterEntryInEdition(p, editionId)) {
+      return false;
+    }
+    if (!includeOfflineApk && (p === 'PlatyPi.apk' || p === 'platypi_system/PlatyPi.apk')) {
+      return false;
+    }
+    if (
+      !includePiSdKit &&
+      (p === `downloads/${PLATYPI_RPI_SD_KIT_FILENAME}` ||
+        p === `downloads/${PLATYPI_RPI_IMAGER_MANIFEST_FILENAME}`)
+    ) {
+      return false;
+    }
+    if (!includeAndroidKit && p === 'downloads/PlatyPi-Android-APK-Kit.zip') {
+      return false;
+    }
+    if (!includeWiresharkDrivers && (p.startsWith('wireshark/') || p.startsWith('images/'))) {
+      return false;
+    }
+    if (
+      !includeVentoyIgnoreConfig &&
+      (p.startsWith('ventoy/') || p.endsWith('.ventoyignore'))
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (editionId) {
+    masterEntries = [
+      ...buildEditionSupplementalEntries(editionId, manifest),
+      {
+        path: 'ISOs/PUT-BOOTABLE-ISOS-HERE.txt',
+        content: buildVentoyIsosReadmeTxt(editionId, manifest.versionName),
+      },
+      ...masterEntries,
+    ];
+  }
+
+  const resolvedTargetDir = path.resolve(targetDir);
+  const targetDirPrefix = resolvedTargetDir.endsWith(path.sep)
+    ? resolvedTargetDir
+    : resolvedTargetDir + path.sep;
+  fs.mkdirSync(resolvedTargetDir, { recursive: true });
+  let filesWritten = 0;
+  let totalBytes = 0;
+
+  for (const entry of masterEntries) {
+    const cleanRel = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const destPath = path.resolve(resolvedTargetDir, cleanRel);
+    if (!destPath.startsWith(targetDirPrefix)) {
+      throw new Error(`Unsafe target path rejected: ${entry.path}`);
+    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    const data =
+      typeof entry.content === 'string'
+        ? Buffer.from(entry.content, 'utf8')
+        : Buffer.from(entry.content);
+    fs.writeFileSync(destPath, data);
+    if (/\.(sh|run|command)$/i.test(cleanRel) && process.platform !== 'win32') {
+      try {
+        fs.chmodSync(destPath, 0o755);
+      } catch {
+        // Ignore on FAT/exFAT mounts where chmod is unsupported
+      }
+    }
+    filesWritten += 1;
+    totalBytes += data.length;
+  }
+
+  let snapshotWritten = false;
+  if (workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2) {
+    const snapBuf = Buffer.from(workspaceSnapshotJson, 'utf8');
+    fs.writeFileSync(path.join(targetDir, 'platypi_usb_snapshot.json'), snapBuf);
+    filesWritten += 1;
+    totalBytes += snapBuf.length;
+    snapshotWritten = true;
+  }
+
+  let capturesWritten = 0;
+  if (captureExports.length > 0) {
+    const capturesDir = path.join(targetDir, 'captures');
+    fs.mkdirSync(capturesDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(capturesDir, '.ventoyignore'),
+      '# Keep Ventoy bootloader from scanning captures\n'
+    );
+    filesWritten += 1;
+    for (const item of captureExports) {
+      const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!safeName) continue;
+      const capBuf = Buffer.from(item.content, 'utf8');
+      fs.writeFileSync(path.join(capturesDir, safeName), capBuf);
+      filesWritten += 1;
+      totalBytes += capBuf.length;
+      capturesWritten += 1;
+    }
+  }
+
+  // Verify SHA-256 sums for every present checksummed artifact written onto the flash drive
+  let verifiedChecksums = 0;
+  const checksumMismatches: string[] = [];
+  const sumsPath = path.join(targetDir, 'SHA256SUMS.txt');
+  if (fs.existsSync(sumsPath)) {
+    const lines = fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const match = /^([a-fA-F0-9]{64})\s+(.+)$/.exec(line.trim());
+      if (!match) continue;
+      const expected = match[1].toLowerCase();
+      const rel = match[2].trim();
+      const writtenPath = path.resolve(targetDir, rel);
+      if (!fs.existsSync(writtenPath)) continue;
+      const actual = crypto.createHash('sha256').update(fs.readFileSync(writtenPath)).digest('hex');
+      if (actual === expected) {
+        verifiedChecksums += 1;
+      } else {
+        checksumMismatches.push(rel);
+      }
+    }
+  }
+
+  const receipt = {
+    schema: 'platypi.flash-drive-receipt.v1',
+    provisionedAt: new Date().toISOString(),
+    editionId: editionId ?? null,
+    folderName: editionId ? getEditionSpec(editionId).folderName : null,
+    versionName: manifest.versionName,
+    versionCode: manifest.versionCode,
+    filesWritten,
+    totalBytes,
+    verifiedChecksums,
+    snapshotWritten,
+    capturesWritten,
+  };
+  fs.writeFileSync(
+    path.join(targetDir, '.platypi-flash-receipt.json'),
+    JSON.stringify(receipt, null, 2)
+  );
+
+  return {
+    targetDir,
+    editionId,
+    filesWritten: filesWritten + 1,
+    totalBytes,
+    verifiedChecksums,
+    checksumMismatches,
+    snapshotWritten,
+    capturesWritten,
+    builtVersion: manifest.versionName,
+  };
+}
+
+/**
+ * Builds a complete, customized one-shot USB PKZIP archive honoring every
+ * granular kit toggle, custom volume label, AI tier metadata, live workspace
+ * snapshot, and saved capture exports.
+ */
+export function buildCustomFlashDriveZipBufferSync(
+  params: CustomFlashDriveZipParams
+): CustomFlashDriveZipResult {
+  const {
+    rootDir,
+    editionId,
+    targetLabel,
+    capacityTier,
+    aiPackId,
+    includePiSdKit,
+    includeAndroidKit,
+    includeOfflineApk,
+    includeWiresharkDrivers,
+    includeVentoyIgnoreConfig,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+
+  const spec = getEditionSpec(editionId);
+  const cleanLabel =
+    targetLabel
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 16) || 'USB';
+  const filename = `PlatyPi-Custom-${cleanLabel}.zip`;
+  const { manifest, masterEntries: loadedEntries } = loadMasterEntriesForPackaging(rootDir);
+
+  const filteredMaster = loadedEntries.filter((entry) => {
+    const p = entry.path;
+    if (!includeOfflineApk && (p === 'PlatyPi.apk' || p === 'platypi_system/PlatyPi.apk')) {
+      return false;
+    }
+    if (
+      !includePiSdKit &&
+      (p === `downloads/${PLATYPI_RPI_SD_KIT_FILENAME}` ||
+        p === `downloads/${PLATYPI_RPI_IMAGER_MANIFEST_FILENAME}`)
+    ) {
+      return false;
+    }
+    if (!includeAndroidKit && p === 'downloads/PlatyPi-Android-APK-Kit.zip') {
+      return false;
+    }
+    if (!includeWiresharkDrivers && (p.startsWith('wireshark/') || p.startsWith('images/'))) {
+      return false;
+    }
+    if (!includeVentoyIgnoreConfig && (p.startsWith('ventoy/') || p.endsWith('.ventoyignore'))) {
+      return false;
+    }
+    return true;
+  });
+
+  const supplemental = buildEditionSupplementalEntries(editionId, manifest).filter((entry) => {
+    if (!includeVentoyIgnoreConfig && entry.path.endsWith('.ventoyignore')) {
+      return false;
+    }
+    return true;
+  });
+
+  const customManifestJson = JSON.stringify(
+    {
+      schema: 'platypi.custom-usb-build.v1',
+      builtAt: new Date().toISOString(),
+      versionName: manifest.versionName,
+      baseEditionId: editionId,
+      folderName: spec.folderName,
+      targetLabel: cleanLabel,
+      capacityTier,
+      aiPackId,
+      includedKits: {
+        offlineApk: includeOfflineApk,
+        piSdKit: includePiSdKit,
+        androidSourceKit: includeAndroidKit,
+        wiresharkDrivers: includeWiresharkDrivers,
+        ventoyIgnoreConfig: includeVentoyIgnoreConfig,
+        workspaceSnapshot: Boolean(workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2),
+        capturesCount: captureExports.length,
+      },
+    },
+    null,
+    2
+  );
+
+  const variantEntries: ZipInputEntry[] = [
+    ...supplemental,
+    {
+      path: 'CUSTOM-USB-MANIFEST.json',
+      content: customManifestJson,
+    },
+    ...filteredMaster,
+  ];
+
+  const rootUsbEntries = buildOneShotUsbRootEntries(
+    editionId,
+    manifest.versionName,
+    VENTOY_JSON_TEMPLATE
+  ).filter((entry) => {
+    if (!includeVentoyIgnoreConfig && (entry.path.startsWith('ventoy/') || entry.path.endsWith('.ventoyignore'))) {
+      return false;
+    }
+    return true;
+  });
+
+  const prefixedEntries: ZipInputEntry[] = [
+    ...rootUsbEntries,
+    ...variantEntries.map((entry) => {
+      const isBinaryLike = /\.(exe|apk|zip|run|png|jpe?g|webp|ico|woff2?|gz)$/i.test(entry.path);
+      return {
+        path: `${spec.folderName}/${entry.path}`,
+        content: entry.content,
+        compress: entry.compress === false || isBinaryLike ? false : entry.compress,
+      };
+    }),
+  ];
+
+  if (workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2) {
+    prefixedEntries.push({
+      path: 'platypi_usb_snapshot.json',
+      content: workspaceSnapshotJson,
+    });
+  }
+
+  if (captureExports.length > 0) {
+    if (includeVentoyIgnoreConfig) {
+      prefixedEntries.push({
+        path: 'captures/.ventoyignore',
+        content: '# Keep Ventoy bootloader from scanning captures\n',
+      });
+    }
+    for (const item of captureExports.slice(0, 100)) {
+      const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!safeName) continue;
+      prefixedEntries.push({
+        path: `captures/${safeName}`,
+        content: item.content,
+      });
+    }
+  }
+
+  const buffer = buildZipArchive(prefixedEntries);
+  return {
+    filename,
+    folderName: spec.folderName,
+    buffer,
+    entryCount: prefixedEntries.length,
+    versionName: manifest.versionName,
+  };
+}
+
+export interface Pi5FlagshipKitBuildParams {
+  rootDir: string;
+  config: Pi5OsBuildConfig;
+  sshConfig?: Partial<Pi5SshRemoteConfig>;
+  workspaceSnapshotJson?: string | null;
+  captureExports?: Array<{ filename: string; content: string }>;
+}
+
+export interface Pi5FlagshipKitBuildResult {
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+}
+
+function buildPi5FlagshipKitEntriesInternal(
+  rootDir: string,
+  versionName: string,
+  config: Pi5OsBuildConfig,
+  sshConfig: Partial<Pi5SshRemoteConfig> | undefined,
+  workspaceSnapshotJson: string | null,
+  captureExports: Array<{ filename: string; content: string }>
+): ZipInputEntry[] {
+  const host = sanitizePi5Hostname(config.hostname);
+  const sshCfg = normalizePi5SshRemoteConfig(sshConfig ?? DEFAULT_PI5_SSH_REMOTE_CONFIG);
+  const urls = getPi5BrowserAccessUrls(config);
+  const mediaSpec = PI5_BOOT_MEDIA_SPECS[config.bootMedia] ?? PI5_BOOT_MEDIA_SPECS.microsd;
+  const aiSpec = PI5_AI_PACK_SPECS[config.aiPackId] ?? PI5_AI_PACK_SPECS.none;
+
+  const touchConf = PLATYPI_TOUCH2_CONFIG.replace(
+    'PANEL_SIZE=auto',
+    `PANEL_SIZE=${
+      config.displayMode === 'touch2-5'
+        ? '5'
+        : config.displayMode === 'touch2-7'
+          ? '7'
+          : 'auto'
+    }`
+  );
+
+  const readmeTxt = `===============================================================================
+  PlatyPi OS (${versionName}) — Flagship Raspberry Pi 5 OS Kit
+===============================================================================
+
+Target Hardware : Raspberry Pi 5 (${config.ramTierGb} GB RAM · BCM2712 arm64)
+Boot Media      : ${mediaSpec.label} (${config.storageGb} GB${config.enablePcieGen3 ? ' · PCIe Gen 3' : ''})
+Display Mode    : ${config.displayMode}
+Local AI Tier   : ${aiSpec.label}
+Hostname        : ${host}.local
+
+CONNECT FROM ANY PHONE OR LAPTOP BROWSER (ZERO NATIVE APPS REQUIRED)
+-------------------------------------------------------------------------------
+1. Built-in Wi-Fi Hotspot (${config.enableHotspot ? 'ENABLED' : 'DISABLED'}):
+   - SSID     : ${config.hotspotSsid}
+   - Password : ${config.hotspotPassword}
+   - Band     : ${config.hotspotBand.toUpperCase()}
+   - Open URL : ${urls.hotspotUrl}  (or ${urls.mdnsUrl})
+
+2. USB-C Ethernet Gadget Mode (${config.enableUsbGadget ? 'ENABLED' : 'DISABLED'}):
+   - Plug a single USB-C data cable from the Pi 5 USB-C port into any
+     Windows, macOS, Linux, iPadOS, iOS, or Android device.
+   - The Pi 5 appears as a plug-and-play USB Ethernet adapter (DHCP auto-assigned).
+   - Open URL : ${urls.usbGadgetUrl}  (or ${urls.mdnsUrl})
+
+HOW TO FLASH TO microSD, USB 3 SSD, OR PCIe NVMe
+-------------------------------------------------------------------------------
+METHOD A — Instant Overlay (Recommended, works on Windows / macOS / Linux):
+  1. Open Raspberry Pi Imager -> Choose Device: Raspberry Pi 5
+  2. Choose OS: Raspberry Pi OS (64-bit) or Lite (64-bit)
+  3. Choose Storage: your ${mediaSpec.shortLabel} (${config.storageGb} GB) -> Flash!
+  4. Re-mount the flashed "bootfs" partition and run:
+     - Windows : powershell -ExecutionPolicy Bypass -File .\\flash-pi5-overlay.ps1
+     - macOS/Linux : bash ./flash-pi5-overlay.sh
+  5. Safely eject, insert into Raspberry Pi 5, and power on!
+
+METHOD B — Build Standalone .img.xz (Linux / WSL2 / GitHub Actions):
+  sudo bash ./build-platypi-pi5-image.sh
+  -> Flash ./out/PlatyPi-OS-RPi4-RPi5-arm64.img.xz via Raspberry Pi Imager -> Use custom.
+
+${mediaSpec.bootOrderHint}
+===============================================================================
+`;
+
+  const pi5ManifestJson = JSON.stringify(
+    {
+      schema: 'platypi.pi5-flagship-os.v1',
+      builtAt: new Date().toISOString(),
+      versionName,
+      targetDevice: 'raspberry-pi-5-arm64',
+      config: {
+        ...config,
+        hotspotPasswordConfigured: Boolean(config.hotspotPassword),
+        hotspotPassword: '[EMBEDDED_IN_NETWORK_SCRIPT]',
+      },
+      browserAccess: urls,
+    },
+    null,
+    2
+  );
+
+  // Collect Pi 5 runtime files cleanly (skipping Windows/macOS/Android native binaries)
+  const runtimeEntries: ZipInputEntry[] = [
+    { path: 'platypi_system/PlatyPi-OS.desktop', content: PLATYPI_LINUX_DESKTOP },
+    { path: 'platypi_system/litellm_config.yaml', content: LITELLM_CONFIG_YAML },
+    { path: 'platypi_system/launch_pi5.sh', content: LAUNCH_PI5_SH },
+    { path: 'platypi_system/install_models_pi5.sh', content: buildInstallModelsPi5Sh('14b') },
+    { path: 'platypi_system/models/README-AI-MODELS.txt', content: toWindowsCrlf(buildModelsVaultReadmeTxt()) },
+    { path: 'platypi_system/models/models-manifest.json', content: buildModelsVaultManifestJson() },
+    {
+      path: 'platypi_system/platypi-vault.sh',
+      content: buildUnifiedModelVaultManagerScript(
+        config.aiPackId === 'edge-4b-coder-7b'
+          ? ['gemma4-e4b', 'qwen25-coder-7b', 'whisper-base-en']
+          : config.aiPackId === 'edge-4b'
+            ? ['gemma4-e4b', 'whisper-base-en']
+            : config.aiPackId === 'edge-3b'
+              ? ['llama32-3b', 'whisper-base-en']
+              : []
+      ),
+    },
+    { path: 'platypi_system/install_wireshark_pi5.sh', content: INSTALL_WIRESHARK_PI5_SH },
+  ];
+
+  for (const relFile of ['portable-server.mjs', 'platypi_router.py', '.env.example', 'README.md', 'metadata.json']) {
+    const fullPath = path.resolve(rootDir, relFile);
+    if (fullPath.startsWith(rootDir + path.sep) && fs.existsSync(fullPath)) {
+      runtimeEntries.push({ path: `platypi_system/${relFile}`, content: fs.readFileSync(fullPath) });
+    }
+  }
+  runtimeEntries.push(...collectWebDirEntries(rootDir, 'dist', 'platypi_system/dist'));
+  runtimeEntries.push(...collectWebDirEntries(rootDir, 'public', 'platypi_system/public'));
+
+  const firstBootSh = generatePi5FirstBootSh(config, sshCfg);
+  const firstrunShimSh = '#!/usr/bin/env bash\nexec /bin/bash /boot/firmware/platypi-firstrun.sh "$@"\n';
+  const networkSh = generatePi5NetworkSetupSh(config);
+  const networkService = generatePi5NetworkServiceUnit();
+  const configSnippet = generatePi5ConfigTxtSnippet(config);
+  const standaloneBakerSh = generateZeroPiOsStandaloneBakerSh(config, versionName, sshCfg);
+  const ghStandaloneWorkflowYml = generateZeroPiOsGithubWorkflowYml(config);
+  const sshdHardeningConf = generatePi5SshdHardeningConf(sshCfg);
+  const avahiSshXml = generatePi5AvahiSshServiceXml(host, sshCfg.sshPort);
+  const avahiWebXml = generatePi5AvahiWebServiceXml(host, PI5_APP_PORT, sshCfg.sshPort);
+  const resizeSh = generatePi5ResizeRootfsSh();
+  const resizeService = generatePi5ResizeRootfsService();
+  const firewallPort80Sh = generatePi5FirewallAndPort80Sh(sshCfg, PI5_APP_PORT);
+  const hardenedService = generatePi5HardenedSystemdService(sshCfg, PI5_APP_PORT);
+  const launchWrapperSh = generatePi5LaunchWrapperSh(PI5_APP_PORT);
+  const ctlScript = generatePi5CtlScript(config, sshCfg);
+  const motdScript = generatePi5SshMotdScript(config);
+  const kioskSh = generatePi5KioskSh(config.displayMode, PI5_APP_PORT);
+  const kioskDesktop = generatePi5KioskDesktopEntry();
+  const clientSshConf = generateClientSshConfig(config, sshCfg);
+
+  const imagerJson = JSON.stringify(
+    {
+      imager: { latest_version: '1.9.6', url: 'https://www.raspberrypi.com/software/' },
+      os_list: [
+        {
+          name: `PlatyPi OS (${versionName}) — Raspberry Pi 5 Unified Free-Standing OS (${mediaSpec.shortLabel})`,
+          description: `Unified Raspberry Pi 5 arm64 OS with built-in Wi-Fi Hotspot (${urls.hotspotUrl}), USB-C Ethernet Gadget (${urls.usbGadgetUrl}), mDNS (${urls.mdnsUrl}), Pi Touch Display 2, and radio/SDR udev rules.`,
+          url: `https://github.com/YOUR-ORG/PlatyPi/releases/latest/download/PlatyPi-OS-RPi4-RPi5-arm64.img.xz`,
+          icon: 'https://platypi.local/pwa-512x512.png',
+          release_date: new Date().toISOString().slice(0, 10),
+          extract_size: 3221225472,
+          image_download_size: 734003200,
+          init_format: 'systemd',
+          devices: ['pi5-64bit'],
+        },
+      ],
+    },
+    null,
+    2
+  );
+
+  const entries: ZipInputEntry[] = [
+    { path: 'README-PI5-FLAGSHIP-OS.txt', content: toWindowsCrlf(readmeTxt) },
+    { path: 'PI5-OS-MANIFEST.json', content: pi5ManifestJson },
+    { path: 'platypi-pi5-imager.json', content: imagerJson },
+    { path: 'build-platypi-standalone-os.sh', content: standaloneBakerSh },
+    { path: 'build-platypi-pi5-image.sh', content: buildRpiImageGeneratorSh(versionName) },
+    { path: 'flash-pi5-overlay.ps1', content: toWindowsCrlf(buildRpiSdOverlayPs1(versionName)) },
+    { path: 'flash-pi5-overlay.sh', content: buildRpiSdOverlaySh(versionName) },
+    { path: 'platypi-firstrun.sh', content: firstBootSh },
+    { path: 'firstrun.sh', content: firstrunShimSh },
+    { path: 'ssh', content: '' },
+    { path: 'platypi_os/config.pi5.snippet.txt', content: configSnippet },
+    { path: 'platypi_os/platypi-pi5-network.sh', content: networkSh },
+    { path: 'platypi_os/platypi-pi5-network.service', content: networkService },
+    { path: 'platypi_os/platypi-firstrun.sh', content: firstBootSh },
+    { path: 'platypi_os/50-platypi-os.conf', content: sshdHardeningConf },
+    { path: 'platypi_os/avahi-platypi-ssh.service', content: avahiSshXml },
+    { path: 'platypi_os/avahi-platypi-web.service', content: avahiWebXml },
+    { path: 'platypi_os/platypi-resize-rootfs.sh', content: resizeSh },
+    { path: 'platypi_os/platypi-resize-rootfs.service', content: resizeService },
+    { path: 'platypi_os/platypi-firewall-port80.sh', content: firewallPort80Sh },
+    { path: 'platypi_os/platypi-launch.sh', content: launchWrapperSh },
+    { path: 'platypi_os/platypi.service', content: hardenedService },
+    { path: 'platypi_os/platypi-ctl', content: ctlScript },
+    { path: 'platypi_os/99-platypi-motd.sh', content: motdScript },
+    { path: 'platypi_os/platypi-kiosk.sh', content: kioskSh },
+    { path: 'platypi_os/platypi-kiosk.desktop', content: kioskDesktop },
+    { path: 'platypi_os/client-ssh-config.txt', content: clientSshConf },
+    { path: 'platypi_os/99-platypi-t114.rules', content: PLATYPI_T114_UDEV_RULES },
+    { path: 'platypi_os/platypi-t114-ble.service', content: generatePi5T114BleServiceUnit() },
+    { path: 'platypi_os/platypi-t114-flash', content: generatePi5T114FlashCliScript() },
+    { path: 'platypi_os/touch2.conf', content: touchConf },
+    { path: 'platypi_os/platypi-touch2-setup.sh', content: PLATYPI_TOUCH2_SETUP_SH },
+    { path: 'platypi_os/build-platypi-standalone-os.sh', content: standaloneBakerSh },
+    { path: '.github/workflows/build-platypi-standalone-os.yml', content: ghStandaloneWorkflowYml },
+    { path: 'github-workflow/build-pi5-image.yml', content: buildRpiGithubWorkflowYml() },
+    ...(sshCfg.sshPublicKey
+      ? [{ path: 'platypi_os/authorized_keys', content: `${sshCfg.sshPublicKey}\n` }]
+      : []),
+    ...(config.includeAndroidCompanionApk
+      ? [
+          {
+            path: 'android/PlatyPi.apk',
+            content: buildReleaseApkArtifact(rootDir).buffer,
+            compress: false,
+          },
+        ]
+      : []),
+    ...runtimeEntries,
+  ];
+
+  if (workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2) {
+    entries.push({
+      path: 'platypi_usb_snapshot.json',
+      content: workspaceSnapshotJson,
+    });
+  }
+
+  if (captureExports.length > 0) {
+    for (const item of captureExports.slice(0, 100)) {
+      const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!safeName) continue;
+      entries.push({
+        path: `captures/${safeName}`,
+        content: item.content,
+      });
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Builds the flagship Raspberry Pi 5 OS Kit PKZIP archive honoring boot media
+ * (microSD / USB 3 SSD / PCIe NVMe), Wi-Fi Hotspot, USB-C Ethernet Gadget,
+ * Touch Display 2 mode, AI pack, workspace snapshot, and captures.
+ */
+export function buildPi5FlagshipKitZipBufferSync(
+  params: Pi5FlagshipKitBuildParams
+): Pi5FlagshipKitBuildResult {
+  const {
+    rootDir,
+    config,
+    sshConfig,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  const filename = formatPi5KitFilename(config);
+  const entries = buildPi5FlagshipKitEntriesInternal(
+    rootDir,
+    manifest.versionName,
+    config,
+    sshConfig,
+    workspaceSnapshotJson,
+    captureExports
+  );
+  const buffer = buildZipArchive(entries);
+  return {
+    filename,
+    buffer,
+    entryCount: entries.length,
+    versionName: manifest.versionName,
+  };
+}
+
+/**
+ * Directly injects the unified free-standing PlatyPiOS payload onto a mounted bootfs
+ * partition (microSD, USB 3 SSD, or NVMe enclosure) with SHA-256 verification and
+ * arms existing `config.txt` / `cmdline.txt` for automatic zero-touch conversion.
+ */
+export function provisionPi5BootfsDirectorySync(
+  params: Pi5FlagshipKitBuildParams & { targetDir: string }
+): DirectFlashDriveProvisionResult {
+  const {
+    rootDir,
+    targetDir,
+    config,
+    sshConfig,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+  const resolvedTarget = path.resolve(targetDir);
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  fs.mkdirSync(resolvedTarget, { recursive: true });
+
+  const entries = buildPi5FlagshipKitEntriesInternal(
+    rootDir,
+    manifest.versionName,
+    config,
+    sshConfig,
+    workspaceSnapshotJson,
+    captureExports
+  );
+
+  let filesWritten = 0;
+  let totalBytes = 0;
+  let verifiedChecksums = 0;
+  const checksumMismatches: string[] = [];
+
+  for (const entry of entries) {
+    const destPath = path.resolve(resolvedTarget, entry.path);
+    if (!destPath.startsWith(resolvedTarget + path.sep) && destPath !== resolvedTarget) {
+      continue;
+    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    const buf =
+      typeof entry.content === 'string'
+        ? Buffer.from(entry.content, 'utf8')
+        : Buffer.from(entry.content);
+    fs.writeFileSync(destPath, buf);
+    const expectedHash = crypto.createHash('sha256').update(buf).digest('hex');
+    const actualHash = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(destPath))
+      .digest('hex');
+    if (expectedHash === actualHash) {
+      verifiedChecksums += 1;
+    } else {
+      checksumMismatches.push(entry.path);
+    }
+    filesWritten += 1;
+    totalBytes += buf.length;
+  }
+
+  // If injecting onto a standard flashed Raspberry Pi OS / Debian ARM64 bootfs partition,
+  // arm `config.txt` and `cmdline.txt` idempotently so first boot converts into PlatyPiOS automatically.
+  const configTxtPath = path.resolve(resolvedTarget, 'config.txt');
+  if (configTxtPath.startsWith(resolvedTarget + path.sep) && fs.existsSync(configTxtPath)) {
+    const curCfg = fs.readFileSync(configTxtPath, 'utf8');
+    const snippet = generatePi5ConfigTxtSnippet(config);
+    if (!curCfg.includes('PlatyPi OS Flagship — Raspberry Pi 5 Hardware Profile')) {
+      const bakPath = path.resolve(resolvedTarget, 'config.txt.platypi-bak');
+      if (!fs.existsSync(bakPath)) fs.writeFileSync(bakPath, curCfg, 'utf8');
+      fs.writeFileSync(configTxtPath, `${curCfg.trimEnd()}\n\n${snippet}`, 'utf8');
+    }
+  }
+
+  const cmdlinePath = path.resolve(resolvedTarget, 'cmdline.txt');
+  if (cmdlinePath.startsWith(resolvedTarget + path.sep) && fs.existsSync(cmdlinePath)) {
+    const curCmd = fs.readFileSync(cmdlinePath, 'utf8').trim();
+    const bakCmdPath = path.resolve(resolvedTarget, 'cmdline.txt.platypi-bak');
+    if (!fs.existsSync(bakCmdPath)) fs.writeFileSync(bakCmdPath, `${curCmd}\n`, 'utf8');
+    let nextCmd = curCmd;
+    if (config.enableUsbGadget && !nextCmd.includes('modules-load=dwc2,g_ether')) {
+      nextCmd = nextCmd.includes('rootwait')
+        ? nextCmd.replace(/\brootwait\b/, 'rootwait modules-load=dwc2,g_ether')
+        : `${nextCmd} modules-load=dwc2,g_ether`;
+    }
+    if (!nextCmd.includes('/boot/firmware/platypi-firstrun.sh')) {
+      nextCmd = nextCmd
+        .replace(/\s*systemd\.run=[^\s]+/g, '')
+        .replace(/\s*systemd\.run_success_action=[^\s]+/g, '')
+        .replace(/\s*systemd\.unit=kernel-command-line\.target/g, '')
+        .trim();
+      nextCmd = `${nextCmd} systemd.run=/boot/firmware/platypi-firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target`;
+    }
+    fs.writeFileSync(cmdlinePath, `${nextCmd.trim()}\n`, 'utf8');
+  }
+
+  return {
+    targetDir: resolvedTarget,
+    filesWritten,
+    totalBytes,
+    verifiedChecksums,
+    checksumMismatches,
+    snapshotWritten: Boolean(workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2),
+    capturesWritten: captureExports.length,
+    builtVersion: manifest.versionName,
+  };
+}
+
+let cachedPi5StandaloneExe: {
+  mtimeMs: number;
+  versionName: string;
+  payloadSha256: string;
+  buffer: Buffer;
+} | null = null;
+
+function collectDistZipEntriesForStandalone(rootDir: string): ZipInputEntry[] {
+  const distDir = path.resolve(rootDir, 'dist');
+  const entries: ZipInputEntry[] = [];
+  if (!fs.existsSync(distDir)) return entries;
+
+  const walk = (currentDir: string, relPrefix: string) => {
+    const dirents = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const dirent of dirents) {
+      const fullPath = path.join(currentDir, dirent.name);
+      const relPath = relPrefix ? `${relPrefix}/${dirent.name}` : dirent.name;
+      if (dirent.isDirectory()) {
+        walk(fullPath, relPath);
+      } else if (dirent.isFile()) {
+        entries.push({
+          path: `dist/${relPath}`,
+          content: fs.readFileSync(fullPath),
+        });
+      }
+    }
+  };
+  walk(distDir, '');
+  return entries;
+}
+
+/**
+ * Builds a single-file, self-extracting, SHA-256 verified standalone executable
+ * (`platypi-pi5`) designed to run smoothly on Raspberry Pi 5 (ARM64 Linux).
+ */
+export function buildPi5StandaloneExecutableSync(rootDir: string): {
+  filename: string;
+  buffer: Buffer;
+  payloadSha256: string;
+  versionName: string;
+} {
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  const distIndexPath = path.resolve(rootDir, 'dist', 'index.html');
+  const currentMtime = fs.existsSync(distIndexPath) ? fs.statSync(distIndexPath).mtimeMs : 0;
+
+  if (
+    cachedPi5StandaloneExe &&
+    cachedPi5StandaloneExe.mtimeMs === currentMtime &&
+    cachedPi5StandaloneExe.versionName === manifest.versionName
+  ) {
+    return {
+      filename: 'platypi-pi5',
+      buffer: cachedPi5StandaloneExe.buffer,
+      payloadSha256: cachedPi5StandaloneExe.payloadSha256,
+      versionName: cachedPi5StandaloneExe.versionName,
+    };
+  }
+
+  const runtimeMjs = generatePi5StandaloneRuntimeMjs({
+    versionName: manifest.versionName,
+    defaultPort: 3000,
+  });
+  const distEntries = collectDistZipEntriesForStandalone(rootDir);
+  const innerEntries: ZipInputEntry[] = [
+    { path: 'platypi-pi5-runtime.mjs', content: runtimeMjs },
+    ...distEntries,
+  ];
+  const payloadZip = buildZipArchive(innerEntries);
+  const payloadSha256 = crypto.createHash('sha256').update(payloadZip).digest('hex');
+  const rawBase64 = payloadZip.toString('base64');
+  // Wrap base64 at 76 chars for portable POSIX base64 decoders
+  const wrappedBase64 = rawBase64.replace(/.{1,76}/g, '$&\n');
+
+  const exeScript = generatePi5SingleFileExecutable({
+    versionName: manifest.versionName,
+    payloadSha256,
+    payloadBase64: wrappedBase64,
+  });
+  const buffer = Buffer.from(exeScript, 'utf8');
+
+  cachedPi5StandaloneExe = {
+    mtimeMs: currentMtime,
+    versionName: manifest.versionName,
+    payloadSha256,
+    buffer,
+  };
+
+  return {
+    filename: 'platypi-pi5',
+    buffer,
+    payloadSha256,
+    versionName: manifest.versionName,
+  };
+}
+
+/**
+ * Builds the complete Raspberry Pi 5 Standalone Framework ZIP containing the direct
+ * runnable `platypi-pi5` executable, Node 22 native ELF SEA compiler kit, and systemd unit.
+ */
+export function buildPi5StandaloneFrameworkKitZipSync(rootDir: string): {
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+} {
+  const exe = buildPi5StandaloneExecutableSync(rootDir);
+  const runtimeMjs = generatePi5StandaloneRuntimeMjs({
+    versionName: exe.versionName,
+    defaultPort: 3000,
+  });
+  const systemdUnit = generatePi5StandaloneSystemdUnit({
+    port: 3000,
+    profile: 'balanced',
+  });
+  const seaConfig = generatePi5SeaConfigJson();
+  const seaBuildSh = generatePi5SeaBuildScriptSh(exe.versionName);
+  const readme = [
+    `# PlatyPi Standalone Application Framework for Raspberry Pi 5 (v${exe.versionName})`,
+    '',
+    '## Quick Run (Single Standalone Executable)',
+    '  chmod +x ./platypi-pi5',
+    '  ./platypi-pi5                         # Balanced 30 FPS Gotchi dashboard on :3000',
+    '  ./platypi-pi5 --profile eco           # Battery-saving 15 FPS thermal mode',
+    '  ./platypi-pi5 --kiosk                 # Hardware-accelerated Wayland kiosk on Pi Touch 2',
+    '  ./platypi-pi5 --install-service       # Install & start systemd background service',
+    '',
+    '## Optional: Compile Native aarch64 ELF Binary via Node 22 SEA on Pi 5',
+    '  chmod +x ./build-pi5-sea-binary.sh',
+    '  ./build-pi5-sea-binary.sh             # Outputs native ./platypi-pi5-arm64 ELF binary',
+    '',
+    `Payload SHA-256: ${exe.payloadSha256}`,
+    '',
+  ].join('\n');
+
+  const entries: ZipInputEntry[] = [
+    { path: 'platypi-pi5', content: exe.buffer },
+    { path: 'platypi-pi5-runtime.mjs', content: runtimeMjs },
+    { path: 'sea-config.json', content: seaConfig },
+    { path: 'build-pi5-sea-binary.sh', content: seaBuildSh },
+    { path: 'platypi-standalone.service', content: systemdUnit },
+    { path: 'README-PI5-STANDALONE.md', content: readme },
+    ...collectDistZipEntriesForStandalone(rootDir),
+  ];
+
+  const buffer = buildZipArchive(entries);
+  return {
+    filename: 'PlatyPi-Pi5-Standalone-Framework.zip',
+    buffer,
+    entryCount: entries.length,
+    versionName: exe.versionName,
+  };
+}
+
+export interface Pi5OneShotInstallerBuildParams {
+  rootDir: string;
+  config?: Partial<Pi5OneShotConfig>;
+  workspaceSnapshotJson?: string | null;
+  captureExports?: Array<{ filename: string; content: string }>;
+}
+
+function collectPi5OneShotPayloadEntriesSync(params: {
+  rootDir: string;
+  config: Pi5OneShotConfig;
+  workspaceSnapshotJson?: string | null;
+  captureExports?: Array<{ filename: string; content: string }>;
+}): ZipInputEntry[] {
+  const {
+    rootDir,
+    config,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+
+  const entries: ZipInputEntry[] = [
+    { path: 'platypi_system/PlatyPi-OS.desktop', content: PLATYPI_LINUX_DESKTOP },
+    { path: 'platypi_system/models/README-AI-MODELS.txt', content: toWindowsCrlf(buildModelsVaultReadmeTxt()) },
+    { path: 'platypi_system/models/models-manifest.json', content: buildModelsVaultManifestJson() },
+    {
+      path: 'platypi_system/platypi-vault.sh',
+      content: buildUnifiedModelVaultManagerScript(['gemma4-e4b', 'whisper-base-en']),
+    },
+    { path: 'platypi_os/99-platypi-t114.rules', content: PLATYPI_T114_UDEV_RULES },
+    { path: 'platypi_os/touch2.conf', content: PLATYPI_TOUCH2_CONFIG },
+    { path: 'platypi_os/platypi-touch2-setup.sh', content: PLATYPI_TOUCH2_SETUP_SH },
+  ];
+
+  const png512 = readIconBytes(rootDir, 'pwa-512x512.png');
+  if (png512) entries.push({ path: 'platypi_system/platypi-icon.png', content: png512 });
+  const png192 = readIconBytes(rootDir, 'pwa-192x192.png');
+  if (png192) entries.push({ path: 'platypi_system/platypi-icon-192.png', content: png192 });
+
+  for (const relFile of ['portable-server.mjs', 'platypi_router.py', '.env.example', 'README.md', 'metadata.json']) {
+    const fullPath = path.resolve(rootDir, relFile);
+    if (fullPath.startsWith(rootDir + path.sep) && fs.existsSync(fullPath)) {
+      entries.push({ path: `platypi_system/${relFile}`, content: fs.readFileSync(fullPath) });
+    }
+  }
+
+  const distEntries = collectWebDirEntries(rootDir, 'dist', 'platypi_system/dist');
+  const hasDistIndex = distEntries.some((e) => e.path === 'platypi_system/dist/index.html');
+  if (hasDistIndex) {
+    entries.push(...distEntries);
+  } else {
+    const fallbackAssets = buildOfflineWebViewAssetsSync(rootDir);
+    for (const asset of fallbackAssets) {
+      if (asset.path.startsWith('assets/www/')) {
+        entries.push({
+          path: `platypi_system/dist/${asset.path.slice('assets/www/'.length)}`,
+          content: asset.content,
+        });
+      }
+    }
+  }
+
+  entries.push(...collectWebDirEntries(rootDir, 'public', 'platypi_system/public'));
+
+  if (config.enableHotspotAndUsbGadget) {
+    const netCfg: Pi5OsBuildConfig = {
+      ...PI5_PRESETS['pi5-field'].defaultConfig,
+      hostname: config.hostname,
+      enableHotspot: true,
+      hotspotSsid: config.hotspotSsid,
+      hotspotPassword: config.hotspotPassword,
+      hotspotBand: config.hotspotBand,
+      enableUsbGadget: true,
+    };
+    entries.push(
+      { path: 'platypi_os/platypi-pi5-network.sh', content: generatePi5NetworkSetupSh(netCfg) },
+      { path: 'platypi_os/platypi-pi5-network.service', content: generatePi5NetworkServiceUnit() }
+    );
+  }
+
+  if (
+    config.includeWorkspaceSnapshot &&
+    workspaceSnapshotJson &&
+    workspaceSnapshotJson.trim().length > 2
+  ) {
+    entries.push({
+      path: 'platypi_system/platypi_usb_snapshot.json',
+      content: workspaceSnapshotJson,
+    });
+  }
+
+  if (config.includeCapturesFolder && captureExports.length > 0) {
+    for (const item of captureExports.slice(0, 100)) {
+      const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!safeName) continue;
+      entries.push({
+        path: `platypi_system/captures/${safeName}`,
+        content: item.content,
+      });
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Builds the self-contained Raspberry Pi 5 One-Shot Installer (`PlatyPi-Pi5-OneShot.sh`)
+ * that installs and starts a fully working PlatyPi OS cleanly alongside Raspberry Pi OS.
+ */
+export function buildPi5OneShotInstallerBufferSync(
+  params: Pi5OneShotInstallerBuildParams
+): {
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+  config: Pi5OneShotConfig;
+} {
+  const {
+    rootDir,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  const config = normalizePi5OneShotConfig(params.config);
+
+  const entries = collectPi5OneShotPayloadEntriesSync({
+    rootDir,
+    config,
+    workspaceSnapshotJson,
+    captureExports,
+  });
+
+  const zipBuf = buildZipArchive(entries);
+  const b64 = chunkBase64(zipBuf, '\n');
+  const scriptHeader = generatePi5AlongsideOneShotScript({
+    versionName: manifest.versionName,
+    config,
+    payloadMarker: PAYLOAD_MARKER,
+  }).replace(/\r\n/g, '\n');
+
+  const fullScript = `${scriptHeader.trimEnd()}\n\n${PAYLOAD_MARKER}\n${b64}\n`;
+  return {
+    filename: PI5_ONE_SHOT_FILENAME,
+    buffer: Buffer.from(fullScript, 'utf8'),
+    entryCount: entries.length,
+    versionName: manifest.versionName,
+    config,
+  };
+}
+
+/**
+ * Builds the self-contained Fresh-Pi-5 Bundled Flasher (`PlatyPi-Pi5-Bundled-Flash.sh`)
+ * carrying both official Raspberry Pi OS 64-bit retrieval/imaging + PlatyPi OS embedded payload
+ * so a fresh Raspberry Pi 5 boots Raspberry Pi OS with PlatyPi OS automatically installed & running.
+ */
+export function buildPi5BundledFlashInstallerSync(
+  params: Pi5OneShotInstallerBuildParams
+): {
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+  config: Pi5OneShotConfig;
+} {
+  const {
+    rootDir,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+  const manifest = ensureFreshReleaseFiles(rootDir);
+  const config = normalizePi5OneShotConfig(params.config);
+
+  const entries = collectPi5OneShotPayloadEntriesSync({
+    rootDir,
+    config,
+    workspaceSnapshotJson,
+    captureExports,
+  });
+
+  const zipBuf = buildZipArchive(entries);
+  const b64 = chunkBase64(zipBuf, '\n');
+  const scriptHeader = generatePi5BundledRaspiosFlashScript({
+    versionName: manifest.versionName,
+    config,
+    payloadMarker: PAYLOAD_MARKER,
+  }).replace(/\r\n/g, '\n');
+
+  const fullScript = `${scriptHeader.trimEnd()}\n\n${PAYLOAD_MARKER}\n${b64}\n`;
+  return {
+    filename: PI5_BUNDLED_FLASH_FILENAME,
+    buffer: Buffer.from(fullScript, 'utf8'),
+    entryCount: entries.length,
+    versionName: manifest.versionName,
+    config,
+  };
+}
+
+/**
+ * Builds `PlatyPi-PiOS-Bootfs-Bundle.zip` for Windows/macOS/Linux users who flash official
+ * Raspberry Pi OS via Raspberry Pi Imager and want to bundle PlatyPi OS onto `bootfs`
+ * before ejecting the drive — so first boot starts Raspberry Pi OS + PlatyPi OS automatically.
+ */
+export function buildPi5BootfsBundleZipSync(
+  params: Pi5OneShotInstallerBuildParams
+): {
+  filename: string;
+  buffer: Buffer;
+  entryCount: number;
+  versionName: string;
+  config: Pi5OneShotConfig;
+} {
+  const oneShot = buildPi5OneShotInstallerBufferSync(params);
+  const firstrunSh = generatePi5BootfsFirstrunWrapperSh(oneShot.config).replace(/\r\n/g, '\n');
+  const injectSh = generatePi5BootfsBundleInjectSh().replace(/\r\n/g, '\n');
+  const injectPs1 = toWindowsCrlf(generatePi5BootfsBundleInjectPs1());
+  const readme = toWindowsCrlf(
+    [
+      `PlatyPi OS (${oneShot.versionName}) + Raspberry Pi OS Bootfs Bundle`,
+      '==============================================================',
+      '',
+      'Use this after flashing official Raspberry Pi OS (64-bit) with Raspberry Pi Imager:',
+      '  - Windows (PowerShell in this folder):  .\\inject-bootfs.ps1',
+      '  - macOS / Linux (Terminal in folder):   bash ./inject-bootfs.sh',
+      '',
+      'Or run inject-bootfs against a custom path:',
+      '  - macOS: bash ./inject-bootfs.sh /Volumes/bootfs',
+      '  - Win:   .\\inject-bootfs.ps1 -DrivePath E:\\',
+      '',
+      'What happens on first Pi 5 boot:',
+      '  1. Raspberry Pi Imager firstrun.sh runs first (preserves your user, Wi-Fi, and SSH).',
+      '  2. PlatyPi OS installs into /opt/platypi beside Raspberry Pi OS and adds Desktop icon.',
+      `  3. Web cockpit starts automatically at http://localhost:${oneShot.config.appPort}`,
+      '',
+    ].join('\n')
+  );
+
+  const entries: ZipInputEntry[] = [
+    { path: PI5_ONE_SHOT_FILENAME, content: oneShot.buffer },
+    { path: 'platypi-firstrun.sh', content: Buffer.from(firstrunSh, 'utf8') },
+    { path: 'inject-bootfs.sh', content: Buffer.from(injectSh, 'utf8') },
+    { path: 'inject-bootfs.ps1', content: Buffer.from(injectPs1, 'utf8') },
+    { path: 'README-FIRSTBOOT.txt', content: Buffer.from(readme, 'utf8') },
+  ];
+
+  return {
+    filename: PI5_BOOTFS_BUNDLE_FILENAME,
+    buffer: buildZipArchive(entries),
+    entryCount: entries.length,
+    versionName: oneShot.versionName,
+    config: oneShot.config,
+  };
+}
+
+/**
+ * Non-destructively bundles PlatyPi OS onto a mounted freshly-flashed Raspberry Pi OS
+ * `bootfs` directory (microSD / USB SSD / NVMe) so first boot keeps Pi OS desktop/Wi-Fi
+ * intact while automatically installing and starting PlatyPi OS alongside Raspberry Pi OS.
+ */
+export function provisionPi5AlongsideBootfsSync(
+  params: Pi5OneShotInstallerBuildParams & { targetDir: string }
+): DirectFlashDriveProvisionResult {
+  const {
+    rootDir,
+    targetDir,
+    workspaceSnapshotJson = null,
+    captureExports = [],
+  } = params;
+  const resolvedTarget = path.resolve(targetDir);
+  fs.mkdirSync(resolvedTarget, { recursive: true });
+
+  const oneShot = buildPi5OneShotInstallerBufferSync({
+    rootDir,
+    config: params.config,
+    workspaceSnapshotJson,
+    captureExports,
+  });
+  const firstrunSh = generatePi5BootfsFirstrunWrapperSh(oneShot.config).replace(/\r\n/g, '\n');
+
+  const filesToWrite: Array<{ rel: string; buf: Buffer }> = [
+    { rel: PI5_ONE_SHOT_FILENAME, buf: oneShot.buffer },
+    { rel: 'platypi-firstrun.sh', buf: Buffer.from(firstrunSh, 'utf8') },
+  ];
+
+  let filesWritten = 0;
+  let totalBytes = 0;
+  let verifiedChecksums = 0;
+  const checksumMismatches: string[] = [];
+
+  for (const item of filesToWrite) {
+    const destPath = path.resolve(resolvedTarget, item.rel);
+    if (!destPath.startsWith(resolvedTarget + path.sep) && destPath !== resolvedTarget) {
+      continue;
+    }
+    fs.writeFileSync(destPath, item.buf);
+    const expectedHash = crypto.createHash('sha256').update(item.buf).digest('hex');
+    const actualHash = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(destPath))
+      .digest('hex');
+    if (expectedHash === actualHash) {
+      verifiedChecksums += 1;
+    } else {
+      checksumMismatches.push(item.rel);
+    }
+    filesWritten += 1;
+    totalBytes += item.buf.length;
+  }
+
+  // Safely enable Touch Display 2 auto-detect in config.txt without clobbering Pi OS settings
+  const configTxtPath = path.resolve(resolvedTarget, 'config.txt');
+  if (
+    oneShot.config.configureTouchDisplay2 &&
+    configTxtPath.startsWith(resolvedTarget + path.sep) &&
+    fs.existsSync(configTxtPath)
+  ) {
+    const curCfg = fs.readFileSync(configTxtPath, 'utf8');
+    if (!/^display_auto_detect=1\b/m.test(curCfg)) {
+      const bakPath = path.resolve(resolvedTarget, 'config.txt.platypi-bak');
+      if (!fs.existsSync(bakPath)) fs.writeFileSync(bakPath, curCfg, 'utf8');
+      fs.writeFileSync(
+        configTxtPath,
+        `${curCfg.trimEnd()}\n\n# PlatyPi OS Touch Display 2 Auto-Detect\ndisplay_auto_detect=1\n`,
+        'utf8'
+      );
+    }
+  }
+
+  // Arm cmdline.txt non-destructively (retaining PARTUUID, quiet, splash, and Imager firstrun.sh)
+  const cmdlinePath = path.resolve(resolvedTarget, 'cmdline.txt');
+  if (cmdlinePath.startsWith(resolvedTarget + path.sep) && fs.existsSync(cmdlinePath)) {
+    const curCmd = fs.readFileSync(cmdlinePath, 'utf8').trim();
+    const bakCmdPath = path.resolve(resolvedTarget, 'cmdline.txt.platypi-bak');
+    if (!fs.existsSync(bakCmdPath)) fs.writeFileSync(bakCmdPath, `${curCmd}\n`, 'utf8');
+    const cleaned = curCmd
+      .replace(/\s*systemd\.run=[^\s]+/g, '')
+      .replace(/\s*systemd\.run_success_action=[^\s]+/g, '')
+      .replace(/\s*systemd\.unit=kernel-command-line\.target/g, '')
+      .trim();
+    const nextCmd = `${cleaned} systemd.run=/boot/firmware/platypi-firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target`;
+    fs.writeFileSync(cmdlinePath, `${nextCmd}\n`, 'utf8');
+  }
+
+  return {
+    targetDir: resolvedTarget,
+    filesWritten,
+    totalBytes,
+    verifiedChecksums,
+    checksumMismatches,
+    snapshotWritten: Boolean(
+      oneShot.config.includeWorkspaceSnapshot &&
+        workspaceSnapshotJson &&
+        workspaceSnapshotJson.trim().length > 2
+    ),
+    capturesWritten: oneShot.config.includeCapturesFolder ? Math.min(captureExports.length, 100) : 0,
+    builtVersion: oneShot.versionName,
+  };
+}

@@ -8,6 +8,7 @@ export interface UrbanPoacherTokenPack {
   id: 'dingo-500' | 'syndicate-1500' | 'kaiju-5000';
   name: string;
   tokens: number;
+  priceUsd: number;
   priceAud: number;
   badge: string;
   description: string;
@@ -18,25 +19,28 @@ export const URBAN_POACHER_TOKEN_PACKS: UrbanPoacherTokenPack[] = [
     id: 'dingo-500',
     name: 'Outback Scout Pack',
     tokens: 500,
+    priceUsd: 5.0,
     priceAud: 4.99,
     badge: 'Starter Top-Up',
-    description: 'Adds 500 permanent AI Tokens (~33 standard Big AI calls or 14 --big escalations). Never expires.',
+    description: 'Adds 500 permanent Poacher Coins (~33 standard Big AI calls or 14 --big escalations). Never expires.',
   },
   {
     id: 'syndicate-1500',
     name: 'Netrunner Syndicate Pack',
     tokens: 1500,
+    priceUsd: 12.0,
     priceAud: 11.99,
     badge: 'Most Popular',
-    description: 'Adds 1,500 permanent AI Tokens for extended Wireshark, Npcap, and DuckyScript synthesis.',
+    description: 'Adds 1,500 permanent Poacher Coins for extended Big Brain agents, Wireshark, and DuckyScript synthesis.',
   },
   {
     id: 'kaiju-5000',
     name: 'Urban Poacher Kaiju Fleet',
     tokens: 5000,
+    priceUsd: 30.0,
     priceAud: 29.99,
     badge: 'Best Value',
-    description: 'Adds 5,000 permanent AI Tokens for heavy multi-model labs and research deployments.',
+    description: 'Adds 5,000 permanent Poacher Coins for heavy multi-model labs, Deep Research, and fleet deployments.',
   },
 ];
 
@@ -101,6 +105,7 @@ export interface TokenOrderRequest {
   packId: UrbanPoacherTokenPack['id'];
   packName: string;
   tokens: number;
+  priceUsd?: number;
   priceAud: number;
   customerEmail: string;
   customerNote: string;

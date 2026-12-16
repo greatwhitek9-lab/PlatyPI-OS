@@ -17,7 +17,7 @@ export const VerifiedDownloadDock: React.FC = () => {
 
   if (items.length === 0) return null;
 
-  const visibleItems = items.slice(0, 3);
+  const visibleItems = items.slice(0, 4);
   const [primaryItem, ...secondaryItems] = visibleItems;
 
   return (
@@ -55,7 +55,6 @@ export const VerifiedDownloadDock: React.FC = () => {
                   <a
                     href={item.objectUrl}
                     download={item.filename}
-                    type={item.mimeType}
                     data-testid={`save-verified-blob-${item.filename}`}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#051412] transition-colors whitespace-nowrap"
                   >
@@ -132,9 +131,11 @@ export const VerifiedDownloadDock: React.FC = () => {
 
                 {primaryItem.status === 'ready' && (
                   <p className="text-[11px] text-[#CBD5E1] leading-snug">
-                    {primaryItem.savedAutomatically
-                      ? 'Binary header verified & saved. Tap below anytime if your browser blocked the auto-save prompt:'
-                      : 'Binary archive verified & ready! Tap below to save the true file immediately:'}
+                    {primaryItem.zipFallbackObjectUrl
+                      ? 'Verified signed APK ready! Tap Save PlatyPi.apk — or use Save as .zip if your browser or preview blocks direct .apk saves:'
+                      : primaryItem.savedAutomatically
+                        ? 'Binary header verified & saved. Tap below anytime if your browser blocked the auto-save prompt:'
+                        : 'Binary archive verified & ready! Tap below to save the true file immediately:'}
                   </p>
                 )}
 
@@ -154,23 +155,35 @@ export const VerifiedDownloadDock: React.FC = () => {
             </div>
 
             {primaryItem.status === 'ready' && primaryItem.objectUrl && (
-              <div className="mt-2.5 flex items-center gap-2">
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <a
                   href={primaryItem.objectUrl}
                   download={primaryItem.filename}
-                  type={primaryItem.mimeType}
                   data-testid={`save-verified-blob-${primaryItem.filename}`}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#051412] transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Save {primaryItem.filename}</span>
                 </a>
+                {primaryItem.zipFallbackObjectUrl && primaryItem.zipFallbackFilename && (
+                  <a
+                    href={primaryItem.zipFallbackObjectUrl}
+                    download={primaryItem.zipFallbackFilename}
+                    data-testid={`save-verified-zip-${primaryItem.filename}`}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#14B8A6]/50 bg-[#0D2523] hover:bg-[#133532] text-[#5EEAD4] transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Save as .zip</span>
+                  </a>
+                )}
                 <span className="font-mono text-[10px] text-[#5EEAD4]">
-                  {primaryItem.mimeType.includes('android')
-                    ? 'Verified APK'
-                    : primaryItem.mimeType.includes('zip')
-                      ? 'Verified PKZIP'
-                      : 'Verified Binary'}
+                  {primaryItem.mimeType.includes('gzip') || primaryItem.filename.endsWith('.img.gz')
+                    ? 'Verified GZIP Disk Image'
+                    : primaryItem.mimeType.includes('android')
+                      ? 'Verified APK'
+                      : primaryItem.mimeType.includes('zip')
+                        ? 'Verified PKZIP'
+                        : 'Verified Binary'}
                 </span>
               </div>
             )}

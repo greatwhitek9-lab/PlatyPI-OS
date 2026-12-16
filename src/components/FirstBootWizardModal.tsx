@@ -4,9 +4,8 @@ import {
   Cpu,
   Download,
   HardDrive,
-  Laptop,
   ShieldCheck,
-  Usb,
+  Smartphone,
   X,
   AlertTriangle,
 } from 'lucide-react';
@@ -46,31 +45,31 @@ const INSTALL_MODES: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
-    id: 'portable-usb',
-    title: 'Portable USB (Run Over Existing OS)',
-    subtitle: 'Ventoy / exFAT Flash Drive · Windows, Mac, Kali, Parrot',
-    detail:
-      'Boots zero-install PlatyPi variants directly off your flash drive on top of an existing host OS without touching host system files.',
-    defaultDriveGb: 32,
-    icon: Usb,
-  },
-  {
     id: 'raspberry-pi',
-    title: 'Raspberry Pi 4 / Pi 5 Appliance',
-    subtitle: 'MicroSD / NVMe · 5" & 7" Pi Touch 2 Ready',
+    title: 'Raspberry Pi 5 — microSD / USB SSD',
+    subtitle: 'Flagship ARM64 OS · Built-in Wi-Fi Hotspot & USB-C Gadget',
     detail:
-      'Dedicated low-power field node with touchscreen kiosk profile, local Edge 3B/4B GGUF models, and external USB radio support.',
+      'Dedicated Pi 5 field appliance with 5"/7" Pi Touch 2 support, radio udev rules, local Edge 4B AI, and browser access from any phone or laptop.',
     defaultDriveGb: 32,
     icon: Cpu,
   },
   {
     id: 'permanent-host',
-    title: 'Permanent Host Installation',
-    subtitle: 'Windows 10/11 · macOS · Kali / Ubuntu Desktop',
+    title: 'Raspberry Pi 5 — PCIe NVMe HAT+',
+    subtitle: 'PCIe Gen 3 NVMe SSD · 8 GB / 16 GB RAM Pro Rig',
     detail:
-      'Installs PlatyPi permanently to your local workstation with full Model Vault storage, native Wireshark/Npcap bridge, and atomic updates.',
+      'High-speed NVMe Pi 5 build for rapid capture storage, dual Edge 4B + Coder 7B local models, and continuous SDR/Mesh telemetry.',
     defaultDriveGb: 128,
-    icon: Laptop,
+    icon: HardDrive,
+  },
+  {
+    id: 'portable-usb',
+    title: 'Android Phone Companion (PlatyPi.apk)',
+    subtitle: 'Signed Offline Android APK · Pairs with Pi 5 Hotspot / USB-C',
+    detail:
+      'Maintained native Android app that runs 100% offline in your pocket or connects directly to your Raspberry Pi 5 over Wi-Fi or USB-C.',
+    defaultDriveGb: 16,
+    icon: Smartphone,
   },
 ];
 
@@ -187,7 +186,7 @@ export const FirstBootWizardModal: React.FC<FirstBootWizardModalProps> = ({
         {/* Step Indicator */}
         <div className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/60 text-xs font-mono">
           {[
-            { num: 1 as const, label: '1 · Mode (USB / Pi / Host)' },
+            { num: 1 as const, label: '1 · Target (Pi 5 / NVMe / APK)' },
             { num: 2 as const, label: '2 · Profile & Storage' },
             { num: 3 as const, label: '3 · Permissions & Vault' },
           ].map((tab) => (

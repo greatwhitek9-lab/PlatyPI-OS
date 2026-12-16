@@ -707,6 +707,78 @@ export function buildAntennaTowerModel(
 }
 
 /**
+ * Composite procedural orbital spacecraft (gold MLI core + twin photovoltaic solar wings + nadir antenna dish + beacon).
+ */
+export function buildSatelliteModel(category: string, isSelected: boolean): THREE.Group {
+  const group = new THREE.Group();
+
+  const accentHex = isSelected
+    ? 0xf59e0b
+    : category === 'Station'
+      ? 0xf97316
+      : category === 'GNSS'
+        ? 0x38bdf8
+        : category === 'Weather'
+          ? 0x34d399
+          : 0xa78bfa;
+
+  const foilMat = new THREE.MeshStandardMaterial({
+    color: isSelected ? 0xfbbf24 : 0xd97706,
+    metalness: 0.78,
+    roughness: 0.28,
+  });
+  const solarMat = new THREE.MeshStandardMaterial({
+    color: 0x0f3b6c,
+    emissive: 0x0284c7,
+    emissiveIntensity: isSelected ? 0.45 : 0.22,
+    metalness: 0.65,
+    roughness: 0.22,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    metalness: 0.88,
+    roughness: 0.18,
+  });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: isSelected ? 1.5 : 1.0,
+    roughness: 0.2,
+  });
+
+  // 1. Octagonal thermal spacecraft bus
+  const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.2, 8), foilMat);
+  group.add(bus);
+
+  // 2 & 3. Twin photovoltaic solar array wings along X
+  const wingGeo = new THREE.BoxGeometry(0.38, 0.015, 0.14);
+  const wingL = new THREE.Mesh(wingGeo, solarMat);
+  wingL.position.set(-0.31, 0, 0);
+  group.add(wingL);
+
+  const wingR = new THREE.Mesh(wingGeo, solarMat);
+  wingR.position.set(0.31, 0, 0);
+  group.add(wingR);
+
+  // Wing crossbar
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.62, 6), steelMat);
+  bar.rotation.z = Math.PI / 2;
+  group.add(bar);
+
+  // 4. Downlink parabolic dish (underside along -Y)
+  const dish = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.07, 12, 1, true), steelMat);
+  dish.position.y = -0.13;
+  group.add(dish);
+
+  // 5. Telemetry beacon orb (top +Y)
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), beaconMat);
+  beacon.position.y = 0.14;
+  group.add(beacon);
+
+  return group;
+}
+
+/**
  * Builds an InstancedMesh deep-space starfield backdrop (zero per-star draw calls).
  */
 export function createStarfieldInstancedMesh(count: number, radius: number): THREE.InstancedMesh {

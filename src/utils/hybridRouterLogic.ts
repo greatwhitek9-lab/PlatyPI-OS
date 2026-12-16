@@ -299,14 +299,16 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
 
     return {
       destination: 'offline-fallback',
-      engineLabel: 'Local Privacy Lock (llama.cpp Offline)',
+      engineLabel: sensitiveDetected
+        ? 'Local Privacy Lock (llama.cpp / Ollama Offline)'
+        : 'Stock PlatyPiOS ($0 Built-In 6-Gotchi Playbooks)',
       reason: sensitiveDetected
-        ? `Sensitive target data kept off the cloud (${sensitiveReasons[0] ?? 'sensitive data'}). Start local llama.cpp on 127.0.0.1:8080, use Offline Studio recipes, or prepend --big to escalate a redacted prompt.`
-        : 'Local-Only mode selected, but llama.cpp on 127.0.0.1:8080 is not running. Start llama-server or switch to Auto Hybrid.',
+        ? `Sensitive target data kept off the cloud (${sensitiveReasons[0] ?? 'sensitive data'}). Start local llama.cpp (:8080) or Ollama (:11434), use Built-In Playbooks, or prepend --big to escalate a redacted prompt.`
+        : 'Stock Local ($0) active — answers instantly at $0 using built-in 6-Gotchi hardware/firmware/software playbooks, or automatically switches to llama.cpp (:8080) / Ollama (:11434) when running.',
       sensitiveDetected,
       sensitiveReasons,
       heavyDetected: heavyScan.isHeavy,
-      blockedCloudForPrivacy: true,
+      blockedCloudForPrivacy: sensitiveDetected,
       bigFlagUsed,
       sanitizedPrompt: sanitizeRes.sanitized,
       redactionCount: sanitizeRes.redactionCount,
@@ -365,29 +367,16 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
     };
   }
 
-  // Auto Hybrid mode: heavy synthesis -> frontier cloud when tethered; otherwise prefer local llama.cpp
-  if (heavyScan.isHeavy && cloudAvailable) {
-    return {
-      destination: 'frontier-cloud',
-      engineLabel: 'Frontier Cloud API (Auto Heavy)',
-      reason: `${heavyScan.reasons[0] ?? 'Heavy defensive synthesis'} — routed to frontier cloud API.`,
-      sensitiveDetected: false,
-      sensitiveReasons: [],
-      heavyDetected: true,
-      blockedCloudForPrivacy: false,
-      bigFlagUsed: false,
-      sanitizedPrompt: sanitizeRes.sanitized,
-      redactionCount: 0,
-    };
-  }
-
+  // Auto Hybrid (Zero-Cost Local-First): ALWAYS prefer free local llama.cpp / Ollama ($0)
+  // whenever a local model is online! Only escalate to cloud on explicit `--big`, `cloud-heavy`,
+  // or when no local model server is running.
   if (input.localLlamaOnline) {
     return {
       destination: 'local-llama',
-      engineLabel: 'Local llama.cpp (127.0.0.1:8080)',
+      engineLabel: 'Local AI ($0 · llama.cpp :8080 / Ollama :11434)',
       reason: heavyScan.isHeavy
-        ? 'Cloud offline — automatically routed heavy query to local llama.cpp.'
-        : 'Local llama.cpp is online — handling routine query 100% offline with zero cloud latency.',
+        ? 'Zero-Cost Local-First active — handling complex synthesis 100% locally at $0 (prepend --big to force cloud).'
+        : 'Local AI is online — handling query 100% offline at $0 with zero cloud cost.',
       sensitiveDetected: false,
       sensitiveReasons: [],
       heavyDetected: heavyScan.isHeavy,
@@ -401,8 +390,9 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
   if (cloudAvailable) {
     return {
       destination: 'frontier-cloud',
-      engineLabel: 'Frontier Cloud API (Gemini)',
-      reason: 'Local llama.cpp not detected on :8080 — routed to frontier cloud API.',
+      engineLabel: 'Ultra-Low-Cost Cloud (Gemini 3.5 Flash-Lite)',
+      reason:
+        'Local llama.cpp (:8080) & Ollama (:11434) are stopped — routed to ultra-low-cost Gemini 3.5 Flash-Lite with minimal thinking & response caching.',
       sensitiveDetected: false,
       sensitiveReasons: [],
       heavyDetected: heavyScan.isHeavy,
@@ -415,8 +405,9 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
 
   return {
     destination: 'offline-fallback',
-    engineLabel: 'Offline Studio Fallback',
-    reason: 'Offline and local llama.cpp (:8080) is stopped. Start llama-server or use Offline Studio recipes.',
+    engineLabel: 'Zero-Cost Built-In Gotchi Playbook ($0 Offline)',
+    reason:
+      'Local llama.cpp/Ollama stopped and cloud unavailable — using built-in 6-Gotchi hardware/firmware/software playbooks at $0.',
     sensitiveDetected: false,
     sensitiveReasons: [],
     heavyDetected: heavyScan.isHeavy,

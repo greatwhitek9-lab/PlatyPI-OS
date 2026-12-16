@@ -1,3 +1,5 @@
+import type { LiveSatelliteTrack } from './satelliteTrackerEngine.ts';
+
 export type RadarViewMode = 'rf-radar' | 'drone-heli' | 'global-skymap';
 
 export type AreaId =
@@ -100,6 +102,7 @@ export interface GlobalAntennaSite {
 export type SelectedSkymapEntity =
   | { mode: 'rf-radar'; contact: RfContact }
   | { mode: 'drone-heli'; contact: LocalSkyContact }
+  | { mode: 'drone-heli' | 'global-skymap'; kind: 'satellite'; contact: LiveSatelliteTrack }
   | { mode: 'global-skymap'; kind: 'aircraft'; contact: GlobalAircraftTrack }
   | { mode: 'global-skymap'; kind: 'antenna'; contact: GlobalAntennaSite };
 
@@ -355,3 +358,66 @@ export function filterRfContacts(
     return c.distanceM <= maxRangeM;
   });
 }
+
+/**
+ * Generates a deterministic azimuth (0..359) from a BSSID/MAC/UUID string for plotting
+ * omnidirectional built-in host Wi-Fi/BLE contacts onto their measured RSSI distance ring.
+ */
+export function deterministicAzimuthFromId(identifier: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < identifier.length; i++) {
+    hash ^= identifier.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ((hash >>> 0) % 360);
+}
+
+/**
+ * Resolves 3D local radar coordinates for any RF contact: uses exact triangulated bearing
+ * when AoA/GPS coordinates exist, or places built-in omni-antenna contacts cleanly on their
+ * measured RSSI distance ring using deterministic MAC/BSSID sector spacing.
+ */
+export function resolveRfPlotPosition(
+  contact: RfContact,
+  maxRangeMeters: number,
+  radarRadius = 11
+): {
+  position: Vec3Tuple;
+  azimuthDeg: number;
+  isOmniEstimatedBearing: boolean;
+} {
+  const hasGeo = contact.hasRealCoordinates === true;
+  const az = hasGeo ? contact.azimuthDeg : deterministicAzimuthFromId(contact.identifier || contact.id);
+  const dist =
+    contact.rssiMeasured === false
+      ? Math.min(maxRangeMeters * 0.48, 22)
+      : Math.max(2, Math.min(maxRangeMeters, contact.distanceM));
+  const elev = hasGeo ? contact.elevationM : contact.kind === 'wifi-ap' ? 4 : 1.5;
+
+  return {
+    position: polarToRadarPosition(dist, maxRangeMeters, az, elev, radarRadius),
+    azimuthDeg: az,
+    isOmniEstimatedBearing: !hasGeo,
+  };
+}
+
+/**
+ * Maps an above-horizon satellite's true observer azimuth & elevation angle into 3D dome space.
+ */
+export function satelliteSkyDomePosition(
+  azimuthDeg: number,
+  elevationDeg: number,
+  domeRadius = 12,
+  altitudeKm = 550
+): Vec3Tuple {
+  const clampedEl = Math.max(2, Math.min(89, elevationDeg));
+  const elRad = (clampedEl * Math.PI) / 180;
+  const azRad = (azimuthDeg * Math.PI) / 180;
+  const orbitalShellR = altitudeKm > 15000 ? domeRadius * 1.15 : domeRadius * 0.98;
+  const horiz = Math.cos(elRad) * orbitalShellR;
+  const x = Math.sin(azRad) * horiz;
+  const z = -Math.cos(azRad) * horiz;
+  const y = 3.2 + Math.sin(elRad) * (domeRadius * 0.72);
+  return { x, y, z };
+}
+

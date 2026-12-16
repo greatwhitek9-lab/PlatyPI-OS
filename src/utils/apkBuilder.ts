@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { computeCrc32 } from './zipBuilder.ts';
+import { buildPlatyPiUsbDex } from './apkDexUsbModule.ts';
 
 export interface BuildApkOptions {
   packageId?: string;
@@ -376,6 +377,7 @@ export function buildAndroidManifestAxml(options: {
     { name: 'versionCode', id: 0x0101021b },
     { name: 'versionName', id: 0x0101021c },
     { name: 'targetSdkVersion', id: 0x01010270 },
+    { name: 'required', id: 0x0101028e },
     { name: 'hardwareAccelerated', id: 0x010102d3 },
     { name: 'usesCleartextTraffic', id: 0x010104ec },
     { name: 'roundIcon', id: 0x0101052c },
@@ -395,6 +397,7 @@ export function buildAndroidManifestAxml(options: {
   strIndex('package');
   strIndex('manifest');
   strIndex('uses-sdk');
+  strIndex('uses-feature');
   strIndex('uses-permission');
   strIndex('application');
   strIndex('activity');
@@ -403,6 +406,7 @@ export function buildAndroidManifestAxml(options: {
   strIndex('category');
   strIndex(options.packageId);
   strIndex(options.versionName);
+  strIndex('android.hardware.usb.host');
   strIndex('android.permission.INTERNET');
   strIndex('android.permission.ACCESS_NETWORK_STATE');
   strIndex(activityClass);
@@ -501,6 +505,12 @@ export function buildAndroidManifestAxml(options: {
     { ns: ANDROID_NS, name: 'targetSdkVersion', type: 'int', value: 34 },
   ]);
   pushEndTag('uses-sdk');
+
+  pushStartTag('uses-feature', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.host' },
+    { ns: ANDROID_NS, name: 'required', type: 'bool', value: false },
+  ]);
+  pushEndTag('uses-feature');
 
   pushStartTag('uses-permission', [
     { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.INTERNET' },
@@ -648,417 +658,8 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
   return Buffer.concat([tableHeader, globalStringPool, pkgChunk]);
 }
 
-// ============================================================================
-// 5. Pure-TS Dalvik Executable (classes.dex, v035) WebView Shell Generator
-// ============================================================================
-
-function encodeUleb128(n: number): Buffer {
-  const out: number[] = [];
-  let v = n >>> 0;
-  do {
-    let b = v & 0x7f;
-    v >>>= 7;
-    if (v !== 0) b |= 0x80;
-    out.push(b);
-  } while (v !== 0);
-  return Buffer.from(out);
-}
-
-function adler32(data: Uint8Array): number {
-  let s1 = 1;
-  let s2 = 0;
-  const MOD = 65521;
-  for (let i = 0; i < data.length; i++) {
-    s1 = (s1 + data[i]) % MOD;
-    s2 = (s2 + s1) % MOD;
-  }
-  return ((s2 << 16) | s1) >>> 0;
-}
-
 export function buildWebViewMainActivityDex(targetUrl: string, packageId = 'app.platypi.companion'): Buffer {
-  const activityDesc = `L${packageId.replace(/\./g, '/')}/MainActivity;`;
-
-  interface MethodSig {
-    cls: string;
-    name: string;
-    ret: string;
-    params: string[];
-  }
-
-  const requiredMethods: MethodSig[] = [
-    { cls: 'Landroid/app/Activity;', name: '<init>', ret: 'V', params: [] },
-    { cls: 'Landroid/app/Activity;', name: 'onCreate', ret: 'V', params: ['Landroid/os/Bundle;'] },
-    { cls: 'Landroid/app/Activity;', name: 'setContentView', ret: 'V', params: ['Landroid/view/View;'] },
-    { cls: 'Landroid/webkit/WebChromeClient;', name: '<init>', ret: 'V', params: [] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccess', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccessFromFileURLs', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowUniversalAccessFromFileURLs', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setDatabaseEnabled', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setDomStorageEnabled', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setJavaScriptEnabled', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setLoadWithOverviewMode', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebSettings;', name: 'setUseWideViewPort', ret: 'V', params: ['Z'] },
-    { cls: 'Landroid/webkit/WebView;', name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
-    { cls: 'Landroid/webkit/WebView;', name: 'getSettings', ret: 'Landroid/webkit/WebSettings;', params: [] },
-    { cls: 'Landroid/webkit/WebView;', name: 'loadUrl', ret: 'V', params: ['Ljava/lang/String;'] },
-    { cls: 'Landroid/webkit/WebView;', name: 'setWebChromeClient', ret: 'V', params: ['Landroid/webkit/WebChromeClient;'] },
-    { cls: 'Landroid/webkit/WebView;', name: 'setWebViewClient', ret: 'V', params: ['Landroid/webkit/WebViewClient;'] },
-    { cls: 'Landroid/webkit/WebViewClient;', name: '<init>', ret: 'V', params: [] },
-    { cls: activityDesc, name: '<init>', ret: 'V', params: [] },
-    { cls: activityDesc, name: 'onCreate', ret: 'V', params: ['Landroid/os/Bundle;'] },
-  ];
-
-  const shortyFor = (ret: string, params: string[]) => {
-    const mapChar = (d: string) => (d.startsWith('L') || d.startsWith('[') ? 'L' : d);
-    return mapChar(ret) + params.map(mapChar).join('');
-  };
-
-  const stringSet = new Set<string>(['MainActivity.java', targetUrl]);
-  const typeSet = new Set<string>();
-  for (const m of requiredMethods) {
-    stringSet.add(m.name);
-    stringSet.add(m.cls);
-    stringSet.add(m.ret);
-    stringSet.add(shortyFor(m.ret, m.params));
-    typeSet.add(m.cls);
-    typeSet.add(m.ret);
-    for (const p of m.params) {
-      stringSet.add(p);
-      typeSet.add(p);
-    }
-  }
-
-  // Strictly sort strings in MUTF-8 unsigned byte order
-  const strings = Array.from(stringSet).sort((a, b) =>
-    Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
-  );
-  const sIdx = (s: string) => strings.indexOf(s);
-
-  // Strictly sort types by descriptor string index
-  const types = Array.from(typeSet).sort((a, b) => sIdx(a) - sIdx(b));
-  const tIdx = (t: string) => types.indexOf(t);
-
-  // Deduplicate and sort protos by (retTypeIdx, param typeIdx...)
-  interface ProtoEntry {
-    shorty: string;
-    ret: string;
-    params: string[];
-    retIdx: number;
-    paramIdxs: number[];
-    key: string;
-  }
-  const protoMap = new Map<string, ProtoEntry>();
-  for (const m of requiredMethods) {
-    const key = `${m.ret}(${m.params.join(',')})`;
-    if (!protoMap.has(key)) {
-      protoMap.set(key, {
-        shorty: shortyFor(m.ret, m.params),
-        ret: m.ret,
-        params: m.params,
-        retIdx: tIdx(m.ret),
-        paramIdxs: m.params.map(tIdx),
-        key,
-      });
-    }
-  }
-  const protos = Array.from(protoMap.values()).sort((a, b) => {
-    if (a.retIdx !== b.retIdx) return a.retIdx - b.retIdx;
-    const minLen = Math.min(a.paramIdxs.length, b.paramIdxs.length);
-    for (let i = 0; i < minLen; i++) {
-      if (a.paramIdxs[i] !== b.paramIdxs[i]) return a.paramIdxs[i] - b.paramIdxs[i];
-    }
-    return a.paramIdxs.length - b.paramIdxs.length;
-  });
-  const pIdx = (ret: string, params: string[]) =>
-    protos.findIndex((p) => p.key === `${ret}(${params.join(',')})`);
-
-  // Sort methods by (class_idx, name_idx, proto_idx)
-  interface MethodEntry extends MethodSig {
-    clsIdx: number;
-    nameIdx: number;
-    protoIdx: number;
-  }
-  const methods: MethodEntry[] = requiredMethods
-    .map((m) => ({
-      ...m,
-      clsIdx: tIdx(m.cls),
-      nameIdx: sIdx(m.name),
-      protoIdx: pIdx(m.ret, m.params),
-    }))
-    .sort((a, b) => a.clsIdx - b.clsIdx || a.nameIdx - b.nameIdx || a.protoIdx - b.protoIdx);
-  const mIdx = (cls: string, name: string, params: string[]) =>
-    methods.findIndex(
-      (m) =>
-        m.cls === cls &&
-        m.name === name &&
-        m.params.length === params.length &&
-        m.params.every((p, i) => p === params[i])
-    );
-
-  // Layout fixed header + ID sections
-  const headerSize = 0x70;
-  const stringIdsOff = headerSize;
-  const typeIdsOff = stringIdsOff + strings.length * 4;
-  const protoIdsOff = typeIdsOff + types.length * 4;
-  const methodIdsOff = protoIdsOff + protos.length * 12;
-  const classDefsOff = methodIdsOff + methods.length * 8;
-  const dataOff = classDefsOff + 32; // 1 class_def
-
-  const dataChunks: Buffer[] = [];
-  let dataCursor = dataOff;
-  const padData4 = () => {
-    const pad = (4 - (dataCursor % 4)) % 4;
-    if (pad > 0) {
-      dataChunks.push(Buffer.alloc(pad, 0));
-      dataCursor += pad;
-    }
-  };
-
-  // 1. TYPE_LIST section (4-byte aligned, only protos with params.length > 0)
-  const protoParamOffs = new Map<string, number>();
-  let typeListCount = 0;
-  let typeListFirstOff = 0;
-  for (const p of protos) {
-    if (p.paramIdxs.length === 0) {
-      protoParamOffs.set(p.key, 0);
-      continue;
-    }
-    padData4();
-    if (typeListCount === 0) typeListFirstOff = dataCursor;
-    protoParamOffs.set(p.key, dataCursor);
-    const tlBuf = Buffer.alloc(4 + p.paramIdxs.length * 2);
-    tlBuf.writeUInt32LE(p.paramIdxs.length, 0);
-    for (let i = 0; i < p.paramIdxs.length; i++) {
-      tlBuf.writeUInt16LE(p.paramIdxs[i], 4 + i * 2);
-    }
-    dataChunks.push(tlBuf);
-    dataCursor += tlBuf.length;
-    typeListCount++;
-  }
-
-  // 2. CODE_ITEM section (4-byte aligned)
-  const buildCodeItem = (
-    regs: number,
-    ins: number,
-    outs: number,
-    insns: number[]
-  ): Buffer => {
-    const buf = Buffer.alloc(16 + insns.length * 2);
-    buf.writeUInt16LE(regs, 0);
-    buf.writeUInt16LE(ins, 2);
-    buf.writeUInt16LE(outs, 4);
-    buf.writeUInt16LE(0, 6); // tries_size
-    buf.writeUInt32LE(0, 8); // debug_info_off
-    buf.writeUInt32LE(insns.length, 12);
-    for (let i = 0; i < insns.length; i++) {
-      buf.writeUInt16LE(insns[i] & 0xffff, 16 + i * 2);
-    }
-    return buf;
-  };
-
-  // <init>()V
-  const initInsns = [
-    0x1070,
-    mIdx('Landroid/app/Activity;', '<init>', []),
-    0x0000, // invoke-direct {v0}
-    0x000e, // return-void
-  ];
-
-  // onCreate(Bundle savedInstanceState) -> registers: v0..v3 locals, v4(p0 this), v5(p1 bundle)
-  const onCreateInsns = [
-    // invoke-super {v4, v5}, Activity.onCreate(Bundle)
-    0x206f, mIdx('Landroid/app/Activity;', 'onCreate', ['Landroid/os/Bundle;']), 0x0054,
-    // new-instance v0, WebView
-    0x0022, tIdx('Landroid/webkit/WebView;'),
-    // invoke-direct {v0, v4}, WebView.<init>(Context)
-    0x2070, mIdx('Landroid/webkit/WebView;', '<init>', ['Landroid/content/Context;']), 0x0040,
-    // invoke-virtual {v0}, WebView.getSettings()
-    0x106e, mIdx('Landroid/webkit/WebView;', 'getSettings', []), 0x0000,
-    // move-result-object v1
-    0x010c,
-    // const/4 v2, 1
-    0x1212,
-    // invoke-virtual {v1, v2}, WebSettings.setJavaScriptEnabled(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setJavaScriptEnabled', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setDomStorageEnabled(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setDomStorageEnabled', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setDatabaseEnabled(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setDatabaseEnabled', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setAllowFileAccess(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setAllowFileAccess', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setAllowFileAccessFromFileURLs(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setAllowFileAccessFromFileURLs', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setAllowUniversalAccessFromFileURLs(Z)
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setAllowUniversalAccessFromFileURLs', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setUseWideViewPort(Z) — 1:1 touch CSS viewport
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setUseWideViewPort', ['Z']), 0x0021,
-    // invoke-virtual {v1, v2}, WebSettings.setLoadWithOverviewMode(Z) — responsive screen fit
-    0x206e, mIdx('Landroid/webkit/WebSettings;', 'setLoadWithOverviewMode', ['Z']), 0x0021,
-    // new-instance v3, WebViewClient
-    0x0322, tIdx('Landroid/webkit/WebViewClient;'),
-    // invoke-direct {v3}, WebViewClient.<init>()
-    0x1070, mIdx('Landroid/webkit/WebViewClient;', '<init>', []), 0x0003,
-    // invoke-virtual {v0, v3}, WebView.setWebViewClient(WebViewClient)
-    0x206e, mIdx('Landroid/webkit/WebView;', 'setWebViewClient', ['Landroid/webkit/WebViewClient;']), 0x0030,
-    // new-instance v3, WebChromeClient
-    0x0322, tIdx('Landroid/webkit/WebChromeClient;'),
-    // invoke-direct {v3}, WebChromeClient.<init>()
-    0x1070, mIdx('Landroid/webkit/WebChromeClient;', '<init>', []), 0x0003,
-    // invoke-virtual {v0, v3}, WebView.setWebChromeClient(WebChromeClient)
-    0x206e, mIdx('Landroid/webkit/WebView;', 'setWebChromeClient', ['Landroid/webkit/WebChromeClient;']), 0x0030,
-    // invoke-virtual {v4, v0}, Activity.setContentView(View)
-    0x206e, mIdx('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), 0x0004,
-    // const-string v3, targetUrl
-    0x031a, sIdx(targetUrl),
-    // invoke-virtual {v0, v3}, WebView.loadUrl(String)
-    0x206e, mIdx('Landroid/webkit/WebView;', 'loadUrl', ['Ljava/lang/String;']), 0x0030,
-    // return-void
-    0x000e,
-  ];
-
-  padData4();
-  const codeFirstOff = dataCursor;
-  const initCodeOff = dataCursor;
-  const initCodeBuf = buildCodeItem(1, 1, 1, initInsns);
-  dataChunks.push(initCodeBuf);
-  dataCursor += initCodeBuf.length;
-
-  padData4();
-  const onCreateCodeOff = dataCursor;
-  const onCreateCodeBuf = buildCodeItem(6, 2, 2, onCreateInsns);
-  dataChunks.push(onCreateCodeBuf);
-  dataCursor += onCreateCodeBuf.length;
-
-  // 3. CLASS_DATA_ITEM (before or after strings — placing right here keeps code_item contiguous)
-  const classDataOff = dataCursor;
-  const initMethodIdx = mIdx(activityDesc, '<init>', []);
-  const onCreateMethodIdx = mIdx(activityDesc, 'onCreate', ['Landroid/os/Bundle;']);
-  const classDataBuf = Buffer.concat([
-    encodeUleb128(0), // static_fields_size
-    encodeUleb128(0), // instance_fields_size
-    encodeUleb128(1), // direct_methods_size (<init>)
-    encodeUleb128(1), // virtual_methods_size (onCreate override)
-    // direct_method[0]: <init>
-    encodeUleb128(initMethodIdx),
-    encodeUleb128(0x10001), // ACC_PUBLIC | ACC_CONSTRUCTOR
-    encodeUleb128(initCodeOff),
-    // virtual_method[0]: onCreate
-    encodeUleb128(onCreateMethodIdx),
-    encodeUleb128(0x0004), // ACC_PROTECTED
-    encodeUleb128(onCreateCodeOff),
-  ]);
-  dataChunks.push(classDataBuf);
-  dataCursor += classDataBuf.length;
-
-  // 4. STRING_DATA_ITEM section
-  const stringDataOffs: number[] = [];
-  const stringDataFirstOff = dataCursor;
-  for (const s of strings) {
-    stringDataOffs.push(dataCursor);
-    const mutf8 = Buffer.from(s, 'utf8');
-    const entry = Buffer.concat([encodeUleb128(s.length), mutf8, Buffer.from([0x00])]);
-    dataChunks.push(entry);
-    dataCursor += entry.length;
-  }
-
-  // 5. MAP_LIST at end (4-byte aligned; ART DexFileVerifier mandates strictly ascending file offsets)
-  padData4();
-  const mapOff = dataCursor;
-  const mapItems: Array<{ type: number; count: number; off: number }> = [
-    { type: 0x0000, count: 1, off: 0 }, // TYPE_HEADER_ITEM
-    { type: 0x0001, count: strings.length, off: stringIdsOff }, // TYPE_STRING_ID_ITEM
-    { type: 0x0002, count: types.length, off: typeIdsOff }, // TYPE_TYPE_ID_ITEM
-    { type: 0x0003, count: protos.length, off: protoIdsOff }, // TYPE_PROTO_ID_ITEM
-    { type: 0x0005, count: methods.length, off: methodIdsOff }, // TYPE_METHOD_ID_ITEM
-    { type: 0x0006, count: 1, off: classDefsOff }, // TYPE_CLASS_DEF_ITEM
-    ...(typeListCount > 0 ? [{ type: 0x1001, count: typeListCount, off: typeListFirstOff }] : []), // TYPE_TYPE_LIST
-    { type: 0x2001, count: 2, off: codeFirstOff }, // TYPE_CODE_ITEM
-    { type: 0x2000, count: 1, off: classDataOff }, // TYPE_CLASS_DATA_ITEM
-    { type: 0x2002, count: strings.length, off: stringDataFirstOff }, // TYPE_STRING_DATA_ITEM
-    { type: 0x1000, count: 1, off: mapOff }, // TYPE_MAP_LIST
-  ];
-  const mapBuf = Buffer.alloc(4 + mapItems.length * 12);
-  mapBuf.writeUInt32LE(mapItems.length, 0);
-  for (let i = 0; i < mapItems.length; i++) {
-    const off = 4 + i * 12;
-    mapBuf.writeUInt16LE(mapItems[i].type, off);
-    mapBuf.writeUInt16LE(0, off + 2);
-    mapBuf.writeUInt32LE(mapItems[i].count, off + 4);
-    mapBuf.writeUInt32LE(mapItems[i].off, off + 8);
-  }
-  dataChunks.push(mapBuf);
-  dataCursor += mapBuf.length;
-
-  const fileSize = dataCursor;
-  const dataSize = fileSize - dataOff;
-
-  // Assemble full DEX buffer
-  const out = Buffer.alloc(fileSize);
-
-  // Header
-  Buffer.from('dex\n035\0', 'ascii').copy(out, 0);
-  out.writeUInt32LE(fileSize, 32);
-  out.writeUInt32LE(headerSize, 36);
-  out.writeUInt32LE(0x12345678, 40); // endian_tag
-  out.writeUInt32LE(0, 44); // link_size
-  out.writeUInt32LE(0, 48); // link_off
-  out.writeUInt32LE(mapOff, 52);
-  out.writeUInt32LE(strings.length, 56);
-  out.writeUInt32LE(stringIdsOff, 60);
-  out.writeUInt32LE(types.length, 64);
-  out.writeUInt32LE(typeIdsOff, 68);
-  out.writeUInt32LE(protos.length, 72);
-  out.writeUInt32LE(protoIdsOff, 76);
-  out.writeUInt32LE(0, 80); // field_ids_size
-  out.writeUInt32LE(0, 84); // field_ids_off
-  out.writeUInt32LE(methods.length, 88);
-  out.writeUInt32LE(methodIdsOff, 92);
-  out.writeUInt32LE(1, 96); // class_defs_size
-  out.writeUInt32LE(classDefsOff, 100);
-  out.writeUInt32LE(dataSize, 104);
-  out.writeUInt32LE(dataOff, 108);
-
-  for (let i = 0; i < stringDataOffs.length; i++) {
-    out.writeUInt32LE(stringDataOffs[i], stringIdsOff + i * 4);
-  }
-  for (let i = 0; i < types.length; i++) {
-    out.writeUInt32LE(sIdx(types[i]), typeIdsOff + i * 4);
-  }
-  for (let i = 0; i < protos.length; i++) {
-    const p = protos[i];
-    const off = protoIdsOff + i * 12;
-    out.writeUInt32LE(sIdx(p.shorty), off);
-    out.writeUInt32LE(p.retIdx, off + 4);
-    out.writeUInt32LE(protoParamOffs.get(p.key) ?? 0, off + 8);
-  }
-  for (let i = 0; i < methods.length; i++) {
-    const m = methods[i];
-    const off = methodIdsOff + i * 8;
-    out.writeUInt16LE(m.clsIdx, off);
-    out.writeUInt16LE(m.protoIdx, off + 2);
-    out.writeUInt32LE(sIdx(m.name), off + 4);
-  }
-
-  // class_defs[0]
-  out.writeUInt32LE(tIdx(activityDesc), classDefsOff);
-  out.writeUInt32LE(0x0001, classDefsOff + 4); // ACC_PUBLIC
-  out.writeUInt32LE(tIdx('Landroid/app/Activity;'), classDefsOff + 8);
-  out.writeUInt32LE(0, classDefsOff + 12); // interfaces_off
-  out.writeUInt32LE(sIdx('MainActivity.java'), classDefsOff + 16);
-  out.writeUInt32LE(0, classDefsOff + 20); // annotations_off
-  out.writeUInt32LE(classDataOff, classDefsOff + 24);
-  out.writeUInt32LE(0, classDefsOff + 28); // static_values_off
-
-  // Copy data section
-  Buffer.concat(dataChunks).copy(out, dataOff);
-
-  // Compute SHA-1 over [32..fileSize) then Adler-32 over [12..fileSize)
-  const sha1 = crypto.createHash('sha1').update(out.subarray(32)).digest();
-  sha1.copy(out, 12);
-  const chk = adler32(out.subarray(12));
-  out.writeUInt32LE(chk, 8);
-
-  return out;
+  return buildPlatyPiUsbDex(targetUrl, packageId);
 }
 
 // ============================================================================

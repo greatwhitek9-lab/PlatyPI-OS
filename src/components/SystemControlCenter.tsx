@@ -132,7 +132,11 @@ interface SystemControlCenterProps {
   safeMode: boolean;
   onToggleSafeMode: (next: boolean) => void;
   a11yPrefs: AccessibilityPreferences;
-  onUpdateA11yPrefs: (next: AccessibilityPreferences) => void;
+  onUpdateA11yPrefs: (
+    next:
+      | AccessibilityPreferences
+      | ((prev: AccessibilityPreferences) => AccessibilityPreferences)
+  ) => void;
   featureFlags: Record<string, boolean>;
   onToggleFeatureFlag: (flagKey: string, enabled: boolean) => void;
   installMode: InstallModeId;
@@ -142,6 +146,8 @@ interface SystemControlCenterProps {
   onCopyDiagnostics: () => Promise<void>;
   touchMode: boolean;
   onVerificationUpdate?: (report: InstallationVerificationReport) => void;
+  onOpenToolsHub?: (tab?: 'tools' | 'accessibility') => void;
+  onEnableFullToolAccess?: () => void;
 }
 
 function formatGb(bytes: number): string {
@@ -173,6 +179,8 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   onCopyDiagnostics,
   touchMode,
   onVerificationUpdate,
+  onOpenToolsHub,
+  onEnableFullToolAccess,
 }) => {
   const [subTab, setSubTab] = useState<ControlCenterSubTab>('health');
   const [health, setHealth] = useState<HostHealthSnapshot | null>(null);
@@ -723,6 +731,32 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                 navigation, and outdoor visibility.
               </p>
               <div className="mt-3 space-y-2">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5 space-y-2">
+                  <div className="text-xs font-medium text-slate-100">Interface Text Size</div>
+                  <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Control Center text size">
+                    {(
+                      [
+                        ['normal', '100%'],
+                        ['large', '112.5%'],
+                        ['xlarge', '125%'],
+                      ] as const
+                    ).map(([scale, label]) => (
+                      <button
+                        key={scale}
+                        type="button"
+                        aria-pressed={a11yPrefs.textScale === scale}
+                        onClick={() => onUpdateA11yPrefs((prev) => ({ ...prev, textScale: scale }))}
+                        className={`rounded-md px-2 py-1 text-[11px] font-mono font-semibold border transition-colors ${
+                          a11yPrefs.textScale === scale
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {(
                   [
                     [
@@ -739,6 +773,21 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                       'reducedMotion',
                       'Reduced-Motion Mode',
                       'Disables non-essential animations and transitions across all tabs.',
+                    ],
+                    [
+                      'readableSpacing',
+                      'Enhanced Readability Spacing',
+                      'Increases letter, word, and line spacing across panels for easier scanning.',
+                    ],
+                    [
+                      'strongFocus',
+                      'Always-Visible Strong Focus Rings',
+                      'Displays a 3px high-visibility keyboard focus outline on every control.',
+                    ],
+                    [
+                      'screenReaderAnnouncements',
+                      'Screen-Reader Live Announcements',
+                      'Announces workspace changes, tool launches, and settings via ARIA live regions.',
                     ],
                     [
                       'optInLocalDiagnostics',
@@ -758,9 +807,10 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                     <input
                       type="checkbox"
                       checked={a11yPrefs[key]}
-                      onChange={(e) =>
-                        onUpdateA11yPrefs({ ...a11yPrefs, [key]: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        onUpdateA11yPrefs((prev) => ({ ...prev, [key]: checked }));
+                      }}
                       className="h-4 w-4 accent-emerald-400"
                     />
                   </label>
@@ -817,25 +867,26 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             </div>
           </div>
 
-          {/* OS & Peripheral Compatibility Matrix */}
+          {/* Hardware & Companion Access Compatibility Matrix */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <h2 className="text-sm font-semibold text-white">
-              OS Variant &amp; Peripheral Compatibility Matrix
+              Raspberry Pi 5 OS, Android APK &amp; Browser Access Matrix
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Every PlatyPi variant runs off your Portable USB over an existing host OS or installs
-              permanently without modifying unsupported drives.
+              PlatyPi OS targets Raspberry Pi 5 exclusively (microSD, USB 3 SSD, or PCIe NVMe) with
+              our maintained Android APK and zero-install browser access over Wi-Fi Hotspot or USB-C
+              Ethernet Gadget mode.
             </p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 font-mono text-[11px] uppercase text-slate-400">
                   <tr>
-                    <th className="py-2 pr-3">PlatyPi OS Variant</th>
-                    <th className="py-2 pr-3">Portable USB</th>
-                    <th className="py-2 pr-3">Permanent</th>
+                    <th className="py-2 pr-3">Target Platform</th>
+                    <th className="py-2 pr-3">Deployment</th>
+                    <th className="py-2 pr-3">Status</th>
                     <th className="py-2 pr-3">Local AI Backend</th>
                     <th className="py-2 pr-3">Supported Hardware</th>
-                    <th className="py-2">Touch Profile</th>
+                    <th className="py-2">Interface Profile</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-slate-300">
@@ -885,20 +936,20 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  data-testid="control-download-ventoy-master"
+                  data-testid="control-download-pi5-kit"
                   onClick={async () => {
                     setActionFeedback({
                       tone: 'ok',
-                      text: 'Preparing authenticated chunked download for PlatyPi-Ventoy-Master-Pkg.zip...',
+                      text: 'Packaging flagship Raspberry Pi 5 OS Kit (.zip)...',
                     });
                     const res = await downloadFromEndpoint(
-                      '/api/ventoy-master-pkg',
-                      'PlatyPi-Ventoy-Master-Pkg.zip',
+                      '/api/rpi-sd-kit',
+                      'PlatyPi-Pi5-OS-Kit.zip',
                       {
                         onProgress: ({ loadedBytes, totalBytes, percent }) => {
                           setActionFeedback({
                             tone: 'ok',
-                            text: `Downloading PlatyPi-Ventoy-Master-Pkg.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+                            text: `Downloading PlatyPi-Pi5-OS-Kit.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
                           });
                         },
                       }
@@ -916,7 +967,34 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" />
-                  Download Ventoy Master Pkg
+                  Download Pi 5 OS Kit
+                </button>
+                <button
+                  type="button"
+                  data-testid="control-download-android-apk"
+                  onClick={async () => {
+                    setActionFeedback({
+                      tone: 'ok',
+                      text: 'Packaging verified signed PlatyPi.apk for Android...',
+                    });
+                    const res = await downloadFromEndpoint(
+                      '/api/android-apk?mode=offline-local',
+                      'PlatyPi.apk'
+                    );
+                    if (res.ok) {
+                      const sizeLabel = formatDownloadSize(res.bytes);
+                      setActionFeedback({
+                        tone: 'ok',
+                        text: `Verified signed APK ready: ${res.filename}${sizeLabel ? ` (${sizeLabel})` : ''}.`,
+                      });
+                    } else {
+                      setActionFeedback({ tone: 'warn', text: res.error });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" />
+                  Download Android APK
                 </button>
                 <button
                   type="button"
@@ -1663,20 +1741,42 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                   informational views always remain accessible.
                 </p>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
-                <input
-                  type="checkbox"
-                  checked={permissionPolicy.requireConfirmForMutations}
-                  onChange={(e) =>
-                    onUpdatePermissions({
-                      ...permissionPolicy,
-                      requireConfirmForMutations: e.target.checked,
-                    })
-                  }
-                  className="accent-emerald-400"
-                />
-                <span>Confirm system / network actions</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {onEnableFullToolAccess && (
+                  <button
+                    type="button"
+                    onClick={onEnableFullToolAccess}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    Enable Full Tool Access (6/6)
+                  </button>
+                )}
+                {onOpenToolsHub && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenToolsHub('tools')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors"
+                  >
+                    <Wrench className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                    Open All Tools Hub
+                  </button>
+                )}
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={permissionPolicy.requireConfirmForMutations}
+                    onChange={(e) =>
+                      onUpdatePermissions({
+                        ...permissionPolicy,
+                        requireConfirmForMutations: e.target.checked,
+                      })
+                    }
+                    className="accent-emerald-400"
+                  />
+                  <span>Confirm system / network actions</span>
+                </label>
+              </div>
             </div>
 
             <div className="mt-3 grid gap-2.5 sm:grid-cols-2">

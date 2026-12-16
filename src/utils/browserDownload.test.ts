@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendQueryParams,
+  buildClientStoreZip,
   canUseTopLevelSavePicker,
   clearVerifiedDownloadsStoreForTests,
   dismissVerifiedDownload,
@@ -14,8 +15,10 @@ import {
   looksLikeHtmlPayload,
   sanitizeDownloadFilename,
   subscribeVerifiedDownloads,
+  validateCompletedArchiveTrailer,
   validateDownloadedHeader,
 } from './browserDownload';
+import { buildZipArchive } from './zipBuilder';
 
 test('sanitizeDownloadFilename strips illegal filesystem characters and falls back cleanly', () => {
   assert.equal(sanitizeDownloadFilename('Start-PlatyPi.bat'), 'Start-PlatyPi.bat');
@@ -83,6 +86,32 @@ test('validateDownloadedHeader blocks HTML cookie-error pages disguised as ZIP o
   assert.deepEqual(validateDownloadedHeader('PlatyPi.exe', validExe, 4096, 'application/octet-stream'), { ok: true });
 });
 
+test('validateCompletedArchiveTrailer verifies PKZIP EOCD trailer and rejects truncated or HTML trailers', () => {
+  const realZip = buildZipArchive([
+    { path: 'README.txt', content: 'PlatyPi Release Archive' },
+  ]);
+  assert.deepEqual(
+    validateCompletedArchiveTrailer('PlatyPi-USB.zip', realZip, realZip.length),
+    { ok: true }
+  );
+
+  // Truncate off EOCD bytes -> must fail
+  const truncated = realZip.subarray(0, realZip.length - 12);
+  const truncRes = validateCompletedArchiveTrailer('PlatyPi-USB.zip', truncated, truncated.length);
+  assert.equal(truncRes.ok, false);
+
+  // HTML trailer -> must fail
+  const htmlTail = new TextEncoder().encode('<!DOCTYPE html><html><body>Cookie error</body></html>');
+  const htmlRes = validateCompletedArchiveTrailer('PlatyPi-USB.zip', htmlTail, htmlTail.length);
+  assert.equal(htmlRes.ok, false);
+
+  // Non-archive files bypass EOCD check
+  assert.deepEqual(
+    validateCompletedArchiveTrailer('PlatyPi.exe', new Uint8Array([0x4d, 0x5a, 0x90, 0x00]), 4),
+    { ok: true }
+  );
+});
+
 test('canUseTopLevelSavePicker disables native picker inside iframes and infers strict binary MIME types', () => {
   const fakeTop = {};
   const fakeChild = {};
@@ -115,18 +144,26 @@ test('canUseTopLevelSavePicker disables native picker inside iframes and infers 
   );
 });
 
-test('downloadFromEndpoint reassembles parallel chunks, validates PKZIP header, and populates verified downloads store', async () => {
-  clearVerifiedDownloadsStoreForTests();
-  const payload = new Uint8Array(700 * 1024);
-  payload.set([0x50, 0x4b, 0x03, 0x04], 0);
-  for (let i = 4; i < payload.length; i++) {
-    payload[i] = i & 0xff;
+function buildLargerTestZip(minSizeBytes = 700 * 1024): Uint8Array {
+  const incompressible = new Uint8Array(minSizeBytes);
+  for (let i = 0; i < incompressible.length; i++) {
+    incompressible[i] = ((i * 73) ^ (i >> 3)) & 0xff;
   }
+  const zipBuf = buildZipArchive([
+    { path: 'platypi_system/payload.bin', content: incompressible, compress: false },
+  ]);
+  return new Uint8Array(zipBuf);
+}
+
+test('downloadFromEndpoint probes GET ?meta=1, reassembles chunks, verifies PKZIP EOCD, and populates store', async () => {
+  clearVerifiedDownloadsStoreForTests();
+  const payload = buildLargerTestZip(650 * 1024);
 
   const origFetch = globalThis.fetch;
   const origCreateUrl = URL.createObjectURL;
   const origRevokeUrl = URL.revokeObjectURL;
   let createdBlob: Blob | null = null;
+  let metaCalls = 0;
 
   URL.createObjectURL = ((blob: Blob) => {
     createdBlob = blob;
@@ -134,23 +171,26 @@ test('downloadFromEndpoint reassembles parallel chunks, validates PKZIP header, 
   }) as typeof URL.createObjectURL;
   URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
 
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (input: string | URL | Request) => {
     const urlStr = typeof input === 'string' ? input : input.toString();
     const u = new URL(urlStr, 'http://localhost');
-    if (init?.method === 'HEAD') {
-      return new Response(null, {
-        status: 200,
-        headers: {
-          'content-type': 'application/zip',
-          'content-disposition': 'attachment; filename="PlatyPi-USB.zip"',
-          'x-platypi-total-bytes': String(payload.length),
-          'x-platypi-chunk-support': '1',
-        },
-      });
+    if (u.searchParams.get('meta') === '1') {
+      metaCalls += 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          meta: true,
+          filename: 'PlatyPi-USB.zip',
+          bytes: payload.length,
+          contentType: 'application/zip',
+          chunkSupport: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }
+      );
     }
     const off = Number(u.searchParams.get('chunkOffset') ?? 0);
     const len = Number(u.searchParams.get('chunkLength') ?? payload.length);
-    return new Response(payload.subarray(off, off + len), {
+    return new Response(payload.slice(off, off + len).buffer, {
       status: 200,
       headers: { 'content-type': 'application/octet-stream' },
     });
@@ -165,9 +205,10 @@ test('downloadFromEndpoint reassembles parallel chunks, validates PKZIP header, 
   try {
     const res = await downloadFromEndpoint('/api/portable-bundle', 'PlatyPi-USB.zip', {
       chunkSizeBytes: 256 * 1024,
-      concurrency: 3,
+      concurrency: 2,
     });
     assert.equal(res.ok, true);
+    assert.equal(metaCalls, 1);
     if (res.ok) {
       assert.equal(res.filename, 'PlatyPi-USB.zip');
       assert.equal(res.bytes, payload.length);
@@ -188,6 +229,161 @@ test('downloadFromEndpoint reassembles parallel chunks, validates PKZIP header, 
     assert.equal(getVerifiedDownloads().length, 0);
   } finally {
     unsub();
+    clearVerifiedDownloadsStoreForTests();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
+});
+
+test('downloadFromEndpoint falls back to HEAD when ?meta=1 returns 404, catches opaqueredirect, and aborts .zip when metadata fails', async () => {
+  clearVerifiedDownloadsStoreForTests();
+  const payload = buildLargerTestZip(300 * 1024);
+
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+
+  URL.createObjectURL = (() => 'blob:test-head-fallback') as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+
+  let headCalls = 0;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input.toString();
+    const u = new URL(urlStr, 'http://localhost');
+    if (u.searchParams.get('meta') === '1') {
+      return new Response(null, { status: 404 });
+    }
+    if (init?.method === 'HEAD') {
+      headCalls += 1;
+      return new Response(null, {
+        status: 200,
+        headers: {
+          'content-type': 'application/zip',
+          'content-disposition': 'attachment; filename="PlatyPi-Setup-Launcher.zip"',
+          'x-platypi-total-bytes': String(payload.length),
+          'x-platypi-chunk-support': '1',
+        },
+      });
+    }
+    const off = Number(u.searchParams.get('chunkOffset') ?? 0);
+    const len = Number(u.searchParams.get('chunkLength') ?? payload.length);
+    return new Response(payload.slice(off, off + len).buffer, {
+      status: 200,
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const headRes = await downloadFromEndpoint('/api/portable-launcher?format=zip', 'PlatyPi-Setup-Launcher.zip', {
+      chunkSizeBytes: 128 * 1024,
+      concurrency: 2,
+    });
+    assert.equal(headRes.ok, true);
+    assert.equal(headCalls, 1);
+
+    // Opaqueredirect (302 session redirect) yields actionable proxy message
+    globalThis.fetch = (async () => ({ type: 'opaqueredirect', status: 0, ok: false }) as unknown as Response) as typeof fetch;
+    const redirRes = await downloadFromEndpoint('/api/ventoy-master-pkg', 'PlatyPi-Ventoy-Master-Pkg.zip');
+    assert.equal(redirRes.ok, false);
+    if (!redirRes.ok) {
+      assert.match(redirRes.error, /cookie expired|proxy redirected/i);
+    }
+
+    // Repeated network error on metadata probe for .zip must abort cleanly instead of doing unchunked single fetch
+    let getFallbackCalled = false;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      const u = new URL(urlStr, 'http://localhost');
+      if (u.searchParams.get('meta') !== '1' && init?.method !== 'HEAD') {
+        getFallbackCalled = true;
+      }
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    const failRes = await downloadFromEndpoint('/api/ventoy-master-pkg', 'PlatyPi-Ventoy-Master-Pkg.zip');
+    assert.equal(failRes.ok, false);
+    assert.equal(getFallbackCalled, false);
+  } finally {
+    clearVerifiedDownloadsStoreForTests();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
+});
+
+test('buildClientStoreZip builds valid PKZIP archive and APK download populates octet-stream blob plus preview-safe zip fallback', async () => {
+  clearVerifiedDownloadsStoreForTests();
+  const fakeApk = buildLargerTestZip(320 * 1024);
+
+  const wrappedZip = buildClientStoreZip([
+    { path: 'PlatyPi.apk', bytes: fakeApk },
+    { path: 'INSTALL-ANDROID.txt', bytes: new TextEncoder().encode('Extract and tap PlatyPi.apk\n') },
+  ]);
+  assert.deepEqual(
+    validateDownloadedHeader('PlatyPi-APK.zip', wrappedZip, wrappedZip.length, 'application/zip'),
+    { ok: true }
+  );
+  assert.deepEqual(
+    validateCompletedArchiveTrailer('PlatyPi-APK.zip', wrappedZip, wrappedZip.length),
+    { ok: true }
+  );
+
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  const createdBlobs: Blob[] = [];
+  let blobIdx = 0;
+
+  URL.createObjectURL = ((blob: Blob) => {
+    createdBlobs.push(blob);
+    blobIdx += 1;
+    return `blob:test-apk-${blobIdx}`;
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const urlStr = typeof input === 'string' ? input : input.toString();
+    const u = new URL(urlStr, 'http://localhost');
+    if (u.searchParams.get('meta') === '1') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          meta: true,
+          filename: 'PlatyPi.apk',
+          bytes: fakeApk.length,
+          contentType: 'application/vnd.android.package-archive',
+          chunkSupport: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }
+      );
+    }
+    const off = Number(u.searchParams.get('chunkOffset') ?? 0);
+    const len = Number(u.searchParams.get('chunkLength') ?? fakeApk.length);
+    return new Response(fakeApk.slice(off, off + len).buffer, {
+      status: 200,
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const res = await downloadFromEndpoint('/api/android-apk?mode=offline-static', 'PlatyPi.apk', {
+      chunkSizeBytes: 256 * 1024,
+      concurrency: 2,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(createdBlobs.length, 2);
+    // Primary APK blob uses application/octet-stream so browsers do not intercept or block blob: APK saves
+    assert.equal(createdBlobs[0].type, 'application/octet-stream');
+    // Companion preview-safe ZIP fallback uses application/zip
+    assert.equal(createdBlobs[1].type, 'application/zip');
+
+    const [item] = getVerifiedDownloads();
+    assert.equal(item.filename, 'PlatyPi.apk');
+    assert.equal(item.objectUrl, 'blob:test-apk-1');
+    assert.equal(item.zipFallbackObjectUrl, 'blob:test-apk-2');
+    assert.equal(item.zipFallbackFilename, 'PlatyPi-APK.zip');
+  } finally {
     clearVerifiedDownloadsStoreForTests();
     globalThis.fetch = origFetch;
     URL.createObjectURL = origCreateUrl;

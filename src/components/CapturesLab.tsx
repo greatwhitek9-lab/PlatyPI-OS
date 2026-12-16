@@ -7,6 +7,8 @@ import { downloadBinaryFile, downloadTextFile } from '../utils/browserDownload';
 import { WifiAdapterPanel } from './WifiAdapterPanel';
 import { WiresharkNpcapPanel } from './WiresharkNpcapPanel';
 import { ContinuousWifiPanel } from './ContinuousWifiPanel';
+import { WifiDeauthDetectorPanel } from './WifiDeauthDetectorPanel';
+import { NrfSubGhzInspectorPanel } from './NrfSubGhzInspectorPanel';
 import { ContinuousWifiConfig, ContinuousWifiRecord } from '../utils/continuousWifiLogic';
 
 interface CapturesLabProps {
@@ -187,6 +189,12 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
 
       {/* PlatyPi OS Wireshark & Npcap Live Packet Suite */}
       <WiresharkNpcapPanel onCaptureCollected={handleAdapterCaptureCollected} />
+
+      {/* Simulated 802.11 Wi-Fi Deauth Frame Detector & Interference Counter */}
+      <WifiDeauthDetectorPanel onCaptureCollected={handleAdapterCaptureCollected} />
+
+      {/* nRF24L01+ & Sub-GHz CC1101 Receive-Only Packet Inspector & Live Waterfall */}
+      <NrfSubGhzInspectorPanel onCaptureCollected={handleAdapterCaptureCollected} />
 
       {/* Dedicated External USB Wi-Fi Adapter Manager */}
       <WifiAdapterPanel onCaptureCollected={handleAdapterCaptureCollected} />

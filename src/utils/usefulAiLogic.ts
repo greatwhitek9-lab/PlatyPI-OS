@@ -255,14 +255,18 @@ export function explainSystemStatusAndBuildRepairPlan(input: {
       ? 'Action Required: Release Integrity Alert'
       : severity === 'attention'
         ? 'System Ready With Recommended Actions'
-        : 'All Core Offline Systems Verified & Nominal';
+        : input.verification
+          ? 'All Core Offline Systems Verified & Nominal'
+          : 'Core Offline Runtime Nominal';
 
   const plainSummary =
     severity === 'critical'
       ? 'One or more signed packages failed integrity verification. Review the reversible recovery steps below before launching tools.'
       : severity === 'attention'
         ? 'PlatyPi OS 1.1 is operating safely. Addressing the optional items below will unlock full offline AI or storage headroom.'
-        : 'Your signed release manifest, packages, and offline guardrails passed inspection with zero modified files.';
+        : input.verification
+          ? 'Your signed release manifest, packages, and offline guardrails passed inspection with zero modified files.'
+          : 'Core runtime services and offline guardrails are nominal. Click Run Check Now anytime to verify signed release packages against SHA-256 manifests.';
 
   return {
     headline,

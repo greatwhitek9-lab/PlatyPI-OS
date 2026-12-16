@@ -9,16 +9,19 @@ import {
   GlobalAntennaSite,
   latLonAltToCartesian,
   LocalSkyContact,
-  polarToRadarPosition,
   RadarViewMode,
+  resolveRfPlotPosition,
   RfContact,
+  satelliteSkyDomePosition,
   SelectedSkymapEntity,
 } from '../utils/radarSkymapLogic';
+import type { LiveSatelliteTrack } from '../utils/satelliteTrackerEngine';
 import {
   buildBleNodeModel,
   buildDroneModel,
   buildGlobalAircraftModel,
   buildHelicopterModel,
+  buildSatelliteModel,
   buildWifiApModel,
   createEarthCanvasTexture,
   createRadarFloorTexture,
@@ -37,6 +40,7 @@ interface RadarSkymapViewportProps {
   skyContacts: LocalSkyContact[];
   aircraftTracks: GlobalAircraftTrack[];
   antennaSites: GlobalAntennaSite[];
+  satellites?: LiveSatelliteTrack[];
   selectedEntity: SelectedSkymapEntity | null;
   onSelectEntity: (entity: SelectedSkymapEntity) => void;
   onChangeMode: (mode: RadarViewMode) => void;
@@ -131,6 +135,7 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
   skyContacts,
   aircraftTracks,
   antennaSites,
+  satellites = [],
   selectedEntity,
   onSelectEntity,
   onChangeMode,
@@ -494,18 +499,12 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
       );
       group.add(dome);
 
-      // ONLY plot RF contacts that have real received GPS / AoA coordinates inside the selected area.
-      // Single-antenna omnidirectional scans without compass bearing stay in the directory (zero fake bearings).
-      const geoPlottedContacts = rfContacts.filter((contact) => contact.hasRealCoordinates === true);
-      for (const contact of geoPlottedContacts) {
+      // Plot triangulated GPS/AoA contacts at exact azimuth, plus built-in host omni Wi-Fi/BLE
+      // detections on their measured RSSI distance ring so host internal radios visually plot onto PlatyPiOS.
+      for (const contact of rfContacts) {
         const isSelected = contact.id === selectedId;
-        const pos = polarToRadarPosition(
-          contact.distanceM,
-          rfRangeM,
-          contact.azimuthDeg,
-          contact.elevationM,
-          10.8
-        );
+        const resolved = resolveRfPlotPosition(contact, rfRangeM, 10.8);
+        const pos = resolved.position;
 
         const model =
           contact.kind === 'wifi-ap'
@@ -528,16 +527,20 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         group.add(
           new THREE.Line(
             stemGeo,
-            new THREE.LineBasicMaterial({ color: stemColor, transparent: true, opacity: 0.65 })
+            new THREE.LineBasicMaterial({
+              color: stemColor,
+              transparent: true,
+              opacity: resolved.isOmniEstimatedBearing ? 0.45 : 0.72,
+            })
           )
         );
 
         const contactDisc = new THREE.Mesh(
           new THREE.RingGeometry(0.22, 0.36, 18),
           new THREE.MeshBasicMaterial({
-            color: stemColor,
+            color: resolved.isOmniEstimatedBearing && !isSelected ? 0xf59e0b : stemColor,
             transparent: true,
-            opacity: 0.7,
+            opacity: resolved.isOmniEstimatedBearing ? 0.52 : 0.78,
             side: THREE.DoubleSide,
             depthWrite: false,
           })
@@ -672,6 +675,48 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
 
         group.add(model);
       }
+
+      // Plot live above-horizon GNSS & LEO satellites in the upper sky dome
+      const domeSats = satellites.filter((s) => s.elevationDeg >= 0).slice(0, 20);
+      for (const sat of domeSats) {
+        const isSatSelected =
+          selectedEntity &&
+          'kind' in selectedEntity &&
+          selectedEntity.kind === 'satellite' &&
+          selectedEntity.contact.id === sat.id;
+        const satPos = satelliteSkyDomePosition(sat.azimuthDeg, sat.elevationDeg, 12.2, sat.altitudeKm);
+        const satModel = buildSatelliteModel(sat.category, Boolean(isSatSelected));
+        satModel.scale.setScalar(isSatSelected ? 1.65 : 1.3);
+        satModel.position.set(satPos.x, satPos.y, satPos.z);
+        satModel.lookAt(0, 0.2, 0);
+
+        const linkLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0.35, 0),
+            new THREE.Vector3(satPos.x, satPos.y, satPos.z),
+          ]),
+          new THREE.LineBasicMaterial({
+            color: isSatSelected ? 0xf59e0b : sat.category === 'Station' ? 0xf97316 : 0x38bdf8,
+            transparent: true,
+            opacity: isSatSelected ? 0.75 : 0.24,
+          })
+        );
+        group.add(linkLine);
+
+        const proxy = new THREE.Mesh(
+          new THREE.SphereGeometry(0.85, 8, 8),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        proxy.userData.entity = {
+          mode: 'drone-heli',
+          kind: 'satellite',
+          contact: sat,
+        } as SelectedSkymapEntity;
+        satModel.add(proxy);
+        interactablesRef.current.push(proxy);
+
+        group.add(satModel);
+      }
     } else {
       // Global 3D Earth Skymap (Aircraft + Antenna Towers)
       const globeGroup = new THREE.Group();
@@ -805,8 +850,63 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
 
         globeGroup.add(plane);
       }
+
+      // Plot live orbital satellites around the 3D Earth globe (scaled LEO/MEO shells)
+      for (const sat of satellites.slice(0, 32)) {
+        const isSatSelected =
+          selectedEntity &&
+          'kind' in selectedEntity &&
+          selectedEntity.kind === 'satellite' &&
+          selectedEntity.contact.id === sat.id;
+
+        const altOffset =
+          sat.altitudeKm < 2500
+            ? 0.58 + (sat.altitudeKm / 2500) * 0.45
+            : 1.15 + Math.min(1.2, (sat.altitudeKm - 2500) / 22000);
+        const nadirPt = latLonAltToCartesian(sat.lat, sat.lon, GLOBE_RADIUS, 0.02);
+        const satPt = latLonAltToCartesian(sat.lat, sat.lon, GLOBE_RADIUS, altOffset);
+
+        const nadirLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(nadirPt.x, nadirPt.y, nadirPt.z),
+            new THREE.Vector3(satPt.x, satPt.y, satPt.z),
+          ]),
+          new THREE.LineBasicMaterial({
+            color: isSatSelected
+              ? 0xf59e0b
+              : sat.elevationDeg >= 0
+                ? 0x38bdf8
+                : 0x334155,
+            transparent: true,
+            opacity: isSatSelected ? 0.85 : sat.elevationDeg >= 0 ? 0.42 : 0.16,
+          })
+        );
+        globeGroup.add(nadirLine);
+
+        const satMesh = buildSatelliteModel(sat.category, Boolean(isSatSelected));
+        satMesh.scale.setScalar(isSatSelected ? 0.92 : 0.65);
+        satMesh.position.set(satPt.x, satPt.y, satPt.z);
+
+        _vA.set(satPt.x, satPt.y, satPt.z).normalize();
+        _quat.setFromUnitVectors(_up.set(0, 1, 0), _vA);
+        satMesh.quaternion.copy(_quat);
+
+        const proxy = new THREE.Mesh(
+          new THREE.SphereGeometry(0.45, 8, 8),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        proxy.userData.entity = {
+          mode: 'global-skymap',
+          kind: 'satellite',
+          contact: sat,
+        } as SelectedSkymapEntity;
+        satMesh.add(proxy);
+        interactablesRef.current.push(proxy);
+
+        globeGroup.add(satMesh);
+      }
     }
-  }, [mode, userLat, userLon, rfContacts, rfRangeM, skyContacts, aircraftTracks, antennaSites, selectedEntity]);
+  }, [mode, userLat, userLon, rfContacts, rfRangeM, skyContacts, aircraftTracks, antennaSites, satellites, selectedEntity]);
 
   // Cleanly reframe camera immediately on 3D mode switch or when user coordinates update in global-skymap
   useEffect(() => {
@@ -814,20 +914,21 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
   }, [mode, userLat, userLon]);
 
   const geoPlottedCount = rfContacts.filter((c) => c.hasRealCoordinates === true).length;
+  const aboveHorizonSatCount = satellites.filter((s) => s.elevationDeg >= 0).length;
 
   const modeTitle =
     mode === 'rf-radar'
-      ? '3D Selected-Area RF Radar (True Data Only)'
+      ? '3D Selected-Area RF Radar (Host & Peripheral)'
       : mode === 'drone-heli'
-      ? '3D Selected-Area Airspace (Live ADS-B Only)'
-      : '3D Selected-Area Earth Skymap (Live ADS-B Only)';
+      ? '3D Area Airspace & Orbital Sky Dome'
+      : '3D Earth Skymap · Flights & Satellites';
 
   const activeCountLabel =
     mode === 'rf-radar'
-      ? `${geoPlottedCount} Geo-Plotted · ${rfContacts.length} Received · ${locationBadge}`
+      ? `${rfContacts.length} Plotted (${geoPlottedCount} Geo · ${rfContacts.length - geoPlottedCount} Omni) · ${locationBadge}`
       : mode === 'drone-heli'
-      ? `${skyContacts.length} Area Aircraft · ${locationBadge}`
-      : `${aircraftTracks.length} Selected-Area Flights · ${locationBadge}`;
+      ? `${skyContacts.length} Aircraft · ${aboveHorizonSatCount} Overhead Satellites · ${locationBadge}`
+      : `${aircraftTracks.length} Area Flights · ${satellites.length} Satellites · ${locationBadge}`;
 
   return (
     <div

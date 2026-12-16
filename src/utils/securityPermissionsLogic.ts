@@ -96,16 +96,32 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
   requireConfirmForMutations: true,
 };
 
+export const FULL_TOOL_ACCESS_POLICY: PermissionPolicy = {
+  networkAccess: true,
+  deviceAccess: true,
+  locationAccess: true,
+  filesystemWrites: true,
+  scriptExecution: true,
+  externalToolLaunches: true,
+  requireConfirmForMutations: true,
+};
+
 export const PLATYPI_PERMISSIONS_STORAGE_KEY = 'platypi_permissions_v1';
 export const PLATYPI_SAFE_MODE_STORAGE_KEY = 'platypi_safe_mode_v1';
 export const PLATYPI_ONBOARDING_STORAGE_KEY = 'platypi_onboarding_v1';
 export const PLATYPI_ACCESSIBILITY_STORAGE_KEY = 'platypi_a11y_v1';
 export const PLATYPI_FEATURE_FLAGS_STORAGE_KEY = 'platypi_feature_flags_v1';
 
+export type AccessibilityTextScale = 'normal' | 'large' | 'xlarge';
+
 export interface AccessibilityPreferences {
   highContrast: boolean;
   reducedMotion: boolean;
   largeTouch: boolean;
+  textScale: AccessibilityTextScale;
+  readableSpacing: boolean;
+  strongFocus: boolean;
+  screenReaderAnnouncements: boolean;
   optInLocalDiagnostics: boolean;
 }
 
@@ -113,8 +129,38 @@ export const DEFAULT_A11Y_PREFERENCES: AccessibilityPreferences = {
   highContrast: false,
   reducedMotion: false,
   largeTouch: false,
+  textScale: 'normal',
+  readableSpacing: false,
+  strongFocus: false,
+  screenReaderAnnouncements: true,
   optInLocalDiagnostics: true,
 };
+
+export function normalizeAccessibilityPreferences(
+  raw: Partial<AccessibilityPreferences> | null | undefined
+): AccessibilityPreferences {
+  const scale =
+    raw?.textScale === 'large' || raw?.textScale === 'xlarge' || raw?.textScale === 'normal'
+      ? raw.textScale
+      : DEFAULT_A11Y_PREFERENCES.textScale;
+
+  return {
+    highContrast: Boolean(raw?.highContrast ?? DEFAULT_A11Y_PREFERENCES.highContrast),
+    reducedMotion: Boolean(raw?.reducedMotion ?? DEFAULT_A11Y_PREFERENCES.reducedMotion),
+    largeTouch: Boolean(raw?.largeTouch ?? DEFAULT_A11Y_PREFERENCES.largeTouch),
+    textScale: scale,
+    readableSpacing: Boolean(raw?.readableSpacing ?? DEFAULT_A11Y_PREFERENCES.readableSpacing),
+    strongFocus: Boolean(raw?.strongFocus ?? DEFAULT_A11Y_PREFERENCES.strongFocus),
+    screenReaderAnnouncements:
+      typeof raw?.screenReaderAnnouncements === 'boolean'
+        ? raw.screenReaderAnnouncements
+        : DEFAULT_A11Y_PREFERENCES.screenReaderAnnouncements,
+    optInLocalDiagnostics:
+      typeof raw?.optInLocalDiagnostics === 'boolean'
+        ? raw.optInLocalDiagnostics
+        : DEFAULT_A11Y_PREFERENCES.optInLocalDiagnostics,
+  };
+}
 
 export interface ActionAuthorizationResult {
   allowed: boolean;
@@ -280,8 +326,8 @@ export const VERSIONED_MODULE_CONTRACTS: ModuleProvenanceContract[] = [
 
 export interface OsCompatibilityRow {
   variant: string;
-  runOffUsb: 'Verified' | 'Partial' | 'N/A';
-  permanentInstall: 'Verified' | 'Partial' | 'N/A';
+  runOffUsb: string;
+  permanentInstall: string;
   localAiSupport: string;
   hardwarePeripherals: string;
   touchProfile: string;
@@ -289,44 +335,36 @@ export interface OsCompatibilityRow {
 
 export const OS_COMPATIBILITY_MATRIX: OsCompatibilityRow[] = [
   {
-    variant: 'PlatyPi OS for Windows (10 / 11 x64)',
-    runOffUsb: 'Verified',
-    permanentInstall: 'Verified',
-    localAiSupport: 'llama.cpp (CUDA / Vulkan / CPU)',
-    hardwarePeripherals: 'Npcap, Wireshark, USB Wi-Fi, HackRF/RTL-SDR, Heltec Serial',
-    touchProfile: 'Desktop + Optional Touch Dock',
+    variant: 'PlatyPi OS for Raspberry Pi 5 (microSD / USB 3 SSD)',
+    runOffUsb: 'Direct Flash',
+    permanentInstall: 'Flagship OS',
+    localAiSupport: 'llama.cpp ARM64 (Llama 3.2 3B / Gemma 4 E4B + Whisper)',
+    hardwarePeripherals: '5" & 7" Pi Touch 2 DSI, USB Wi-Fi, BLE, RTL-SDR, HackRF, GPS, Heltec T114',
+    touchProfile: '5" & 7" Pi Touch 2 + Browser Console',
   },
   {
-    variant: 'PlatyPi OS for Mac (Apple Silicon & Intel)',
-    runOffUsb: 'Verified',
-    permanentInstall: 'Verified',
-    localAiSupport: 'llama.cpp Metal GPU / CPU',
-    hardwarePeripherals: 'tshark, wdutil, BLE, USB SDR, Heltec Serial',
-    touchProfile: 'Desktop',
+    variant: 'PlatyPi OS for Raspberry Pi 5 (PCIe NVMe HAT+ Gen 3)',
+    runOffUsb: 'Direct Flash',
+    permanentInstall: 'Flagship Pro',
+    localAiSupport: 'llama.cpp ARM64 (Gemma 4 E4B + Qwen 2.5 Coder 7B on 16 GB)',
+    hardwarePeripherals: 'PCIe Gen 3 NVMe (~850 MB/s), Full RF/SDR/Mesh/GNSS Hardware Stack',
+    touchProfile: '5" & 7" Pi Touch 2 + Headless AP',
   },
   {
-    variant: 'PlatyPi OS for Raspberry Pi (Pi 4 & Pi 5)',
-    runOffUsb: 'Verified',
-    permanentInstall: 'Verified',
-    localAiSupport: 'Edge 3B/4B GGUF (Pi 5 8GB+ recommended)',
-    hardwarePeripherals: '5" & 7" Pi Touch 2 DSI, USB Monitor Wi-Fi, BLE, SDR, GPS',
-    touchProfile: '5" (800×480) & 7" (1024×600+) Native Touch',
-  },
-  {
-    variant: 'PlatyPi OS for Kali & Parrot Linux',
-    runOffUsb: 'Verified',
-    permanentInstall: 'Verified',
-    localAiSupport: 'llama.cpp CPU / ROCm / CUDA',
-    hardwarePeripherals: 'airmon-ng, tshark, nmap, iw, HackRF, RTL-SDR',
-    touchProfile: 'Desktop + Optional Touch Dock',
-  },
-  {
-    variant: 'PlatyPi OS for Android (Offline Local APK)',
-    runOffUsb: 'N/A',
-    permanentInstall: 'Verified',
-    localAiSupport: 'Offline Deterministic + Optional LAN Router / Termux',
-    hardwarePeripherals: 'Mobile Touch Controls, Offline Labs, Optional Termux Bridge',
+    variant: 'PlatyPi Android Companion App (PlatyPi.apk)',
+    runOffUsb: 'Sideload APK',
+    permanentInstall: 'Maintained',
+    localAiSupport: '100% Offline Local WebView + Optional Pi 5 Hotspot / USB-C Pair',
+    hardwarePeripherals: 'Mobile Touch Controls, Offline Labs, Direct Pi 5 Remote Pairing',
     touchProfile: 'Mobile Touch Dock (?touch=1)',
+  },
+  {
+    variant: 'Universal Browser Access (Any Laptop / Phone / Tablet)',
+    runOffUsb: 'Zero Install',
+    permanentInstall: 'Browser',
+    localAiSupport: 'Powered by Raspberry Pi 5 Local AI over LAN / USB-C',
+    hardwarePeripherals: 'Pi 5 Built-in Wi-Fi Hotspot (10.42.0.1) & USB-C Ethernet Gadget (10.55.0.1)',
+    touchProfile: 'Responsive Desktop & Mobile',
   },
 ];
 

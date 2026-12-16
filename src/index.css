@@ -336,6 +336,15 @@
   }
 }
 
+@keyframes gotchiAvatarBreath {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.032);
+  }
+}
+
 .animate-gotchi-idle-platygotchi {
   animation: gotchiIdlePlaty 3.2s ease-in-out infinite;
 }
@@ -470,7 +479,8 @@
   max-height: 40vh;
 }
 
-[data-touch-mode='on'][data-touch-size='5in'] .studio-stage-3d img {
+[data-touch-mode='on'][data-touch-size='5in'] .studio-stage-3d img,
+[data-touch-mode='on'][data-touch-size='5in'] .studio-stage-3d canvas {
   object-fit: contain;
 }
 
@@ -522,4 +532,64 @@
   outline: 3px solid #34d399;
   outline-offset: 2px;
 }
+
+/* PlatyPiOS Full Accessibility: Skip-to-Main Link, Text Scaling, Readable Spacing & Strong Focus */
+.skip-to-main {
+  position: fixed;
+  top: -120px;
+  left: 1rem;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #14b8a6;
+  color: #041210;
+  font-weight: 700;
+  font-size: 0.875rem;
+  border: 2px solid #f8fafc;
+  transition: top 120ms ease;
+}
+
+.skip-to-main:focus {
+  top: 0.75rem;
+  outline: 3px solid #f8fafc;
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 2px;
+}
+
+html[data-text-scale='large'] {
+  font-size: 112.5%;
+}
+
+html[data-text-scale='xlarge'] {
+  font-size: 125%;
+}
+
+[data-readable-spacing='on'] body,
+[data-readable-spacing='on'] {
+  letter-spacing: 0.03em;
+  word-spacing: 0.08em;
+  line-height: 1.65;
+}
+
+[data-strong-focus='on'] button:focus-visible,
+[data-strong-focus='on'] a:focus-visible,
+[data-strong-focus='on'] input:focus-visible,
+[data-strong-focus='on'] select:focus-visible,
+[data-strong-focus='on'] textarea:focus-visible,
+[data-strong-focus='on'] [role='tab']:focus-visible,
+[data-strong-focus='on'] [tabindex]:focus-visible {
+  outline: 3px solid #5eead4 !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 5px rgba(20, 184, 166, 0.28) !important;
+}
+
 

@@ -46,7 +46,9 @@ describe('apkBuilder', () => {
       resIds.push(axml.readUInt32LE(o));
     }
     assert.ok(resIds.includes(0x0101001f), 'ResourceMap must include android:configChanges (0x0101001f)');
+    assert.ok(resIds.includes(0x0101028e), 'ResourceMap must include android:required (0x0101028e)');
     assert.ok(resIds.includes(0x010102d3), 'ResourceMap must include android:hardwareAccelerated (0x010102d3)');
+    assert.ok(axml.includes(Buffer.from('android.hardware.usb.host', 'utf16le')));
     for (let i = 1; i < resIds.length; i++) {
       assert.ok(resIds[i - 1] < resIds[i], 'ResourceMap IDs must be strictly sorted ascending');
     }
@@ -61,7 +63,7 @@ describe('apkBuilder', () => {
     assert.ok(arsc.includes(Buffer.from('PlatyPi', 'utf16le')));
   });
 
-  it('builds valid Dalvik classes.dex (035) with valid Adler32, SHA1, and strictly sorted ID tables', () => {
+  it('builds valid Dalvik classes.dex (035) with UsbMassStorageBridge, @JavascriptInterface annotations, and strictly sorted ID tables', () => {
     const dex = buildWebViewMainActivityDex('https://ais-pre-example.us-west1.run.app');
     assert.equal(dex.subarray(0, 8).toString('ascii'), 'dex\n035\0');
     assert.equal(dex.readUInt32LE(32), dex.length);
@@ -78,7 +80,6 @@ describe('apkBuilder', () => {
     const decodedStrings: string[] = [];
     for (let i = 0; i < stringCount; i++) {
       let ptr = dex.readUInt32LE(stringIdsOff + i * 4);
-      // skip ULEB128 char count
       while ((dex[ptr++] & 0x80) !== 0) {
         // continue
       }
@@ -94,6 +95,17 @@ describe('apkBuilder', () => {
     }
     assert.ok(decodedStrings.includes('https://ais-pre-example.us-west1.run.app'));
     assert.ok(decodedStrings.includes('Lapp/platypi/companion/MainActivity;'));
+    assert.ok(decodedStrings.includes('Lapp/platypi/companion/UsbMassStorageBridge;'));
+    assert.ok(decodedStrings.includes('Landroid/hardware/usb/UsbManager;'));
+    assert.ok(decodedStrings.includes('Landroid/hardware/usb/UsbDeviceConnection;'));
+    assert.ok(decodedStrings.includes('Landroid/webkit/JavascriptInterface;'));
+    assert.ok(decodedStrings.includes('PlatyPiUsb'));
+    assert.ok(decodedStrings.includes('addJavascriptInterface'));
+    assert.ok(decodedStrings.includes('bulkTransfer'));
+    assert.ok(decodedStrings.includes('listMassStorageDevices'));
+    assert.ok(decodedStrings.includes('requestDevicePermission'));
+    assert.ok(decodedStrings.includes('openDevice'));
+    assert.ok(decodedStrings.includes('scsiBbbExchange'));
 
     // Verify type_ids strictly sorted by descriptor_idx
     const typeCount = dex.readUInt32LE(64);
@@ -105,7 +117,60 @@ describe('apkBuilder', () => {
       );
     }
 
-    // Verify WebViewClient, WebChromeClient & responsive touch viewport settings are wired into MainActivity
+    // Verify field_ids strictly sorted by (class_idx, name_idx, type_idx)
+    const fieldCount = dex.readUInt32LE(80);
+    const fieldIdsOff = dex.readUInt32LE(84);
+    assert.ok(fieldCount >= 7, 'field_ids must contain UsbMassStorageBridge & Build.VERSION.SDK_INT fields');
+    for (let i = 1; i < fieldCount; i++) {
+      const aOff = fieldIdsOff + (i - 1) * 8;
+      const bOff = fieldIdsOff + i * 8;
+      const aCls = dex.readUInt16LE(aOff);
+      const aTyp = dex.readUInt16LE(aOff + 2);
+      const aName = dex.readUInt32LE(aOff + 4);
+      const bCls = dex.readUInt16LE(bOff);
+      const bTyp = dex.readUInt16LE(bOff + 2);
+      const bName = dex.readUInt32LE(bOff + 4);
+      const cmp = aCls - bCls || aName - bName || aTyp - bTyp;
+      assert.ok(cmp < 0, `field_ids[${i - 1}] >= field_ids[${i}]`);
+    }
+
+    // Verify method_ids strictly sorted by (class_idx, name_idx, proto_idx)
+    const methodCount = dex.readUInt32LE(88);
+    const methodIdsOff = dex.readUInt32LE(92);
+    for (let i = 1; i < methodCount; i++) {
+      const aOff = methodIdsOff + (i - 1) * 8;
+      const bOff = methodIdsOff + i * 8;
+      const aCls = dex.readUInt16LE(aOff);
+      const aProto = dex.readUInt16LE(aOff + 2);
+      const aName = dex.readUInt32LE(aOff + 4);
+      const bCls = dex.readUInt16LE(bOff);
+      const bProto = dex.readUInt16LE(bOff + 2);
+      const bName = dex.readUInt32LE(bOff + 4);
+      const cmp = aCls - bCls || aName - bName || aProto - bProto;
+      assert.ok(cmp < 0, `method_ids[${i - 1}] >= method_ids[${i}]`);
+    }
+
+    // Verify class_defs (MainActivity + UsbMassStorageBridge) and @JavascriptInterface VISIBILITY_RUNTIME
+    const classDefsCount = dex.readUInt32LE(96);
+    const classDefsOff = dex.readUInt32LE(100);
+    assert.equal(classDefsCount, 2, 'classes.dex must define MainActivity and UsbMassStorageBridge');
+    const bridgeAnnDirOff = dex.readUInt32LE(classDefsOff + 32 + 20);
+    assert.ok(bridgeAnnDirOff > 0 && bridgeAnnDirOff % 4 === 0, 'UsbMassStorageBridge must have 4-byte aligned annotations_directory_item');
+    const annotatedMethodCount = dex.readUInt32LE(bridgeAnnDirOff + 8);
+    assert.equal(annotatedMethodCount, 6, 'All 6 PlatyPiUsb bridge methods must carry @JavascriptInterface');
+    let prevMethodIdx = -1;
+    for (let i = 0; i < annotatedMethodCount; i++) {
+      const mIdx = dex.readUInt32LE(bridgeAnnDirOff + 16 + i * 8);
+      const setOff = dex.readUInt32LE(bridgeAnnDirOff + 16 + i * 8 + 4);
+      assert.ok(mIdx > prevMethodIdx, 'annotations_directory_item method_annotations must be sorted strictly ascending');
+      prevMethodIdx = mIdx;
+      assert.equal(setOff % 4, 0, 'annotation_set_item must be 4-byte aligned');
+      assert.equal(dex.readUInt32LE(setOff), 1);
+      const annItemOff = dex.readUInt32LE(setOff + 4);
+      assert.equal(dex[annItemOff], 0x01, '@JavascriptInterface visibility MUST be VISIBILITY_RUNTIME (0x01)');
+    }
+
+    // Verify WebViewClient, WebChromeClient & responsive touch viewport settings
     assert.ok(decodedStrings.includes('Landroid/webkit/WebViewClient;'));
     assert.ok(decodedStrings.includes('Landroid/webkit/WebChromeClient;'));
     assert.ok(decodedStrings.includes('setWebChromeClient'));
@@ -116,10 +181,10 @@ describe('apkBuilder', () => {
     const mapOff = dex.readUInt32LE(52);
     assert.equal(mapOff % 4, 0, 'map_list offset must be 4-byte aligned');
     const mapCount = dex.readUInt32LE(mapOff);
-    assert.ok(mapCount >= 10, 'map_list must list all DEX sections');
+    assert.ok(mapCount >= 14, 'map_list must list all multi-class DEX & annotation sections');
     assert.equal(mapOff + 4 + mapCount * 12, dex.length, 'map_list must terminate at end of DEX file');
 
-    const aligned4Types = new Set([0x0000, 0x0001, 0x0002, 0x0003, 0x0005, 0x0006, 0x1000, 0x1001, 0x2001]);
+    const aligned4Types = new Set([0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x1000, 0x1001, 0x1003, 0x2001, 0x2006]);
     const seenTypes = new Set<number>();
     let prevOff = -1;
     for (let i = 0; i < mapCount; i++) {
@@ -141,6 +206,127 @@ describe('apkBuilder', () => {
       }
       prevOff = itemOffset;
     }
+
+    // Disassemble every method in classes.dex to guarantee zero index drift / VerifyError hazards
+    const protoCount = dex.readUInt32LE(72);
+    const protoIdsOff = dex.readUInt32LE(76);
+    const readType = (tIdx: number) => {
+      assert.ok(tIdx < typeCount, `type_idx ${tIdx} out of bounds`);
+      return decodedStrings[dex.readUInt32LE(typeIdsOff + tIdx * 4)];
+    };
+    const readField = (fIdx: number) => {
+      assert.ok(fIdx < fieldCount, `field_idx ${fIdx} out of bounds`);
+      const o = fieldIdsOff + fIdx * 8;
+      return `${readType(dex.readUInt16LE(o))}->${decodedStrings[dex.readUInt32LE(o + 4)]}:${readType(dex.readUInt16LE(o + 2))}`;
+    };
+    const readMethod = (mIdx: number) => {
+      assert.ok(mIdx < methodCount, `method_idx ${mIdx} out of bounds`);
+      const o = methodIdsOff + mIdx * 8;
+      const pIdx = dex.readUInt16LE(o + 2);
+      assert.ok(pIdx < protoCount, `proto_idx ${pIdx} out of bounds`);
+      void protoIdsOff;
+      return `${readType(dex.readUInt16LE(o))}->${decodedStrings[dex.readUInt32LE(o + 4)]}`;
+    };
+    const readUleb = (pos: { v: number }) => {
+      let res = 0;
+      let shift = 0;
+      let b = 0;
+      do {
+        b = dex[pos.v++];
+        res |= (b & 0x7f) << shift;
+        shift += 7;
+      } while (b & 0x80);
+      return res;
+    };
+
+    const decodedOnCreateStrings: string[] = [];
+    const newInstInitMismatches: string[] = [];
+
+    for (let c = 0; c < classDefsCount; c++) {
+      const cdOff = dex.readUInt32LE(classDefsOff + c * 32 + 24);
+      const pos = { v: cdOff };
+      readUleb(pos); // static_fields
+      const inf = readUleb(pos);
+      const dm = readUleb(pos);
+      const vm = readUleb(pos);
+      for (let i = 0; i < inf; i++) {
+        readUleb(pos);
+        readUleb(pos);
+      }
+      for (const cnt of [dm, vm]) {
+        let mIdx = 0;
+        for (let i = 0; i < cnt; i++) {
+          mIdx += readUleb(pos);
+          readUleb(pos); // accessFlags
+          const co = readUleb(pos);
+          const ownerAndName = readMethod(mIdx);
+          const tries = dex.readUInt16LE(co + 6);
+          const insnsSz = dex.readUInt32LE(co + 12);
+          const w = Array.from({ length: insnsSz }, (_, k) => dex.readUInt16LE(co + 16 + k * 2));
+
+          // Verify try_item catch-all handlers point to a move-exception (0x0d) opcode
+          if (tries > 0) {
+            const triesBase = co + 16 + insnsSz * 2 + (insnsSz % 2 === 1 ? 2 : 0);
+            const handlersBase = triesBase + tries * 8;
+            for (let t = 0; t < tries; t++) {
+              const startAddr = dex.readUInt32LE(triesBase + t * 8);
+              const insnCount = dex.readUInt16LE(triesBase + t * 8 + 4);
+              const hOff = dex.readUInt16LE(triesBase + t * 8 + 6);
+              assert.ok(startAddr + insnCount <= insnsSz, `${ownerAndName} try block exceeds insnsSz`);
+              const hPos = { v: handlersBase + hOff };
+              // Skip sleb128(0) = 0x00, read uleb128 catch_all_addr
+              const slebZero = dex[hPos.v++];
+              assert.equal(slebZero, 0x00, `${ownerAndName} expected sleb128(0) catch-all marker`);
+              const catchAddr = readUleb(hPos);
+              assert.ok(catchAddr < insnsSz, `${ownerAndName} catchAddr out of range`);
+              assert.equal(w[catchAddr] & 0xff, 0x0d, `${ownerAndName} catch handler must start with move-exception (0x0d)`);
+            }
+          }
+
+          let pendingNewType: string | null = null;
+          for (let pc = 0; pc < w.length; ) {
+            const op = w[pc] & 0xff;
+            if (op === 0x1a) {
+              const sVal = decodedStrings[w[pc + 1]];
+              assert.ok(sVal !== undefined, `${ownerAndName} invalid const-string idx`);
+              if (ownerAndName.endsWith('MainActivity;->onCreate')) decodedOnCreateStrings.push(sVal);
+              pc += 2;
+            } else if (op === 0x1f || op === 0x22) {
+              const tDesc = readType(w[pc + 1]);
+              if (op === 0x22) pendingNewType = tDesc;
+              pc += 2;
+            } else if (op === 0x23) {
+              assert.equal(readType(w[pc + 1]), '[B');
+              pc += 2;
+            } else if ([0x52, 0x54, 0x59, 0x5b, 0x60].includes(op)) {
+              readField(w[pc + 1]);
+              pc += 2;
+            } else if ([0x6e, 0x6f, 0x70, 0x71, 0x72].includes(op)) {
+              const mSig = readMethod(w[pc + 1]);
+              if (op === 0x70 && pendingNewType && mSig.endsWith('-><init>')) {
+                const calleeCls = mSig.split('->')[0];
+                if (calleeCls !== pendingNewType) {
+                  newInstInitMismatches.push(`${ownerAndName}@${pc}: new-instance ${pendingNewType} vs ${mSig}`);
+                }
+                pendingNewType = null;
+              }
+              pc += 3;
+            } else if ([0x13, 0x29, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0xd8].includes(op)) {
+              pc += 2;
+            } else if (op === 0x14) {
+              pc += 3;
+            } else {
+              pc += 1;
+            }
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(newInstInitMismatches, [], 'Every new-instance must match its <init> constructor class');
+    assert.deepEqual(decodedOnCreateStrings, [
+      'PlatyPi Companion (Android 16 Native Mode)\\nUSB Mass-Storage OTG Flasher & Gotchi Agent Active.\\n\\nUse WebUSB / OTG Cable to flash PlatyPiOS .img to Raspberry Pi 5.',
+    ]);
   });
 
   it('produces a valid zipaligned, APK-v2 + v1 PKCS#7 signed APK passing openssl and unzip verification', () => {
