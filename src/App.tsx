@@ -2481,9 +2481,11 @@ export default function App() {
         }`}
       >
         <div
-          className={`${containerWidthClass} mx-auto px-4 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-2.5 xl:gap-3`}
+          className={`${
+            layoutId === 'tactical-hud' ? 'max-w-[1560px]' : 'max-w-[1440px]'
+          } mx-auto px-3 sm:px-4 lg:px-5 h-16 flex items-center justify-between gap-2 xl:gap-3`}
         >
-          {/* Zone 1: Single-element Brand Wordmark + Official Firmware Crest */}
+          {/* Zone 1: Single-element Brand Wordmark + Official Firmware Crest + Current Build */}
           <button
             type="button"
             onClick={() => setActiveTab('studio')}
@@ -2496,12 +2498,19 @@ export default function App() {
               className="w-8 h-8 rounded-lg object-cover border border-[var(--cp-border)] shrink-0"
             />
             <span>PlatyPi</span>
+            <span
+              data-testid="header-build-badge"
+              className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--cp-surface)] border border-[var(--cp-border)] font-mono text-[10px] font-medium text-[var(--cp-secondary)] tracking-normal"
+              title={`PlatyPi OS 1.1 · v${releaseManifest?.versionName || PLATYPI_OS_VERSION}`}
+            >
+              v{releaseManifest?.versionName || PLATYPI_OS_VERSION}
+            </span>
           </button>
 
           {/* Zone 2: Concise single-line text nav links */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden lg:flex items-center gap-1.5 xl:gap-2 text-[11px] xl:text-xs font-medium min-w-0 overflow-x-auto"
+            className="hidden lg:flex items-center gap-1 xl:gap-1.5 text-[11px] 2xl:text-xs font-medium min-w-0 overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -2512,7 +2521,7 @@ export default function App() {
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
                   style={isActive ? { borderColor: 'var(--cp-accent)' } : undefined}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
+                  className={`px-0.5 py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
                     isActive
                       ? 'text-[#F8FAFC] font-semibold'
                       : 'border-transparent text-[var(--cp-muted)] hover:text-[#F8FAFC]'

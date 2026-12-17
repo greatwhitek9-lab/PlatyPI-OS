@@ -1,6 +1,6 @@
 {
   "name": "PlatyPi",
-  "description": "A portable, offline-ready defensive security OS and browser workspace featuring six living Aussie cyber companions (Platygotchi, Koalagotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, and Wombatgotchi) for real-time RF/Radar telemetry, packet inspection, BLE GATT exploration, defensive hardening, and portable multi-OS flash drive deployment.",
+  "description": "PlatyPi OS 1.1: A portable, offline-ready defensive security OS and browser workspace featuring eight living Aussie cyber companions (Platygotchi, Koalagotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, Wombatgotchi, Tassiegotchi, and CassoGotchi), 17 specialized security labs (RF/Radar, Passive Wardrive with Biscuit & Biscuit Pro drivers, Ubertooth One BLE, Kali CLI with SecLists Vault, OpenWrt AP, Bug Bounty, 6v6 PvP Arena, and Raspberry Pi 5 + Android APK builders).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
