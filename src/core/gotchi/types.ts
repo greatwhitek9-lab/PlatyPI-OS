@@ -20,7 +20,7 @@ export interface CaptureManagerInterface {
 
 export interface DomainSpecialtySummary {
   domainName: string;
-  primaryViewTab: 'captures' | 'ble-audio' | 'defense';
+  primaryViewTab: 'captures' | 'ble-audio' | 'defense' | 'bounty';
   capabilities: string[];
 }
 

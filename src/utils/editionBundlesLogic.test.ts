@@ -68,7 +68,7 @@ test('shouldIncludeMasterEntryInEdition trims heavy files for Lite, keeps Pi & d
     'Launch-PlatyPi.sh',
     'Launch-PlatyPi.bat',
     'platypi_system/portable-server.mjs',
-    'ventoy/ventoy.json',
+    'platypi_system/USB-QUICKSTART.txt',
     'SHA256SUMS.txt',
   ]) {
     assert.equal(shouldIncludeMasterEntryInEdition(coreFile, 'lite'), true, `Lite includes ${coreFile}`);

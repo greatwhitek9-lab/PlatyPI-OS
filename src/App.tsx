@@ -33,6 +33,7 @@ import { KaliTerminalLab, type PendingKaliCliCommand } from './components/KaliTe
 import { TorBrowserLab } from './components/TorBrowserLab';
 import { DriverManagerLab } from './components/DriverManagerLab';
 import { ToolsArsenalLab } from './components/ToolsArsenalLab';
+import { Pi5PineapplePanel } from './components/Pi5PineapplePanel';
 import { Pi5SshLinkModal } from './components/Pi5SshLinkModal';
 import {
   buildOrderedProbeCandidates,
@@ -116,6 +117,7 @@ import { Gotchi3DStage } from './components/Gotchi3DStage';
 import { CapturesLab } from './components/CapturesLab';
 import { BleAudioLab } from './components/BleAudioLab';
 import { DefenseLab } from './components/DefenseLab';
+import { BugBountyLab } from './components/BugBountyLab';
 import { ScriptAssistantLab } from './components/ScriptAssistantLab';
 import { UserGuideLab } from './components/UserGuideLab';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -209,8 +211,10 @@ type NavTab =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'bounty'
   | 'arena'
   | 'terminal'
+  | 'openwrt'
   | 'tor'
   | 'drivers'
   | 'assistant'
@@ -228,8 +232,10 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
   { id: 'captures', label: 'Captures' },
   { id: 'ble-audio', label: 'Audio & BLE' },
   { id: 'defense', label: 'Defense' },
+  { id: 'bounty', label: 'Bug Bounty' },
   { id: 'arena', label: 'PvP Arena' },
   { id: 'terminal', label: 'Kali CLI' },
+  { id: 'openwrt', label: 'OpenWrt AP' },
   { id: 'tor', label: 'Tor' },
   { id: 'drivers', label: 'Drivers' },
   { id: 'assistant', label: 'Scripts' },
@@ -246,6 +252,9 @@ const DEFAULT_XP: Record<CompanionId, number> = {
   dingogotchi: 25,
   echidnagotchi: 25,
   wombatgotchi: 25,
+  tassiegotchi: 35,
+  cassogotchi: 30,
+  netgotchi: 30,
 };
 
 const DEFAULT_SUCCESSFUL_SKILL_COUNTS: Record<CompanionId, number> = {
@@ -255,6 +264,9 @@ const DEFAULT_SUCCESSFUL_SKILL_COUNTS: Record<CompanionId, number> = {
   dingogotchi: 0,
   echidnagotchi: 0,
   wombatgotchi: 0,
+  tassiegotchi: 0,
+  cassogotchi: 0,
+  netgotchi: 0,
 };
 
 const DEFAULT_HIGH_GRADE_OPS_COUNTS: Record<CompanionId, number> = {
@@ -264,6 +276,9 @@ const DEFAULT_HIGH_GRADE_OPS_COUNTS: Record<CompanionId, number> = {
   dingogotchi: 0,
   echidnagotchi: 0,
   wombatgotchi: 0,
+  tassiegotchi: 0,
+  cassogotchi: 0,
+  netgotchi: 0,
 };
 
 const DEFAULT_OPERATION_STREAKS: Record<CompanionId, number> = {
@@ -273,6 +288,9 @@ const DEFAULT_OPERATION_STREAKS: Record<CompanionId, number> = {
   dingogotchi: 0,
   echidnagotchi: 0,
   wombatgotchi: 0,
+  tassiegotchi: 0,
+  cassogotchi: 0,
+  netgotchi: 0,
 };
 
 const DEFAULT_LAST_SKILL_IDS: Record<CompanionId, string | null> = {
@@ -282,6 +300,9 @@ const DEFAULT_LAST_SKILL_IDS: Record<CompanionId, string | null> = {
   dingogotchi: null,
   echidnagotchi: null,
   wombatgotchi: null,
+  tassiegotchi: null,
+  cassogotchi: null,
+  netgotchi: null,
 };
 
 function mergeCompanionRecord<T>(
@@ -306,6 +327,18 @@ function loadInitialState(): WorkspaceBackupState | null {
 }
 
 export default function App() {
+  const [isMounted, setIsMounted] = useState(false);
+  const [initError, setInitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      setIsMounted(true);
+    } catch (err) {
+      setInitError(err instanceof Error ? err.message : String(err));
+      setIsMounted(true);
+    }
+  }, []);
+
   const restored = loadInitialState();
 
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
@@ -1748,7 +1781,7 @@ export default function App() {
   const handleUpdateCallsign = (callsign: string) => {
     const cleaned = callsign.trim().slice(0, 32) || 'Operator';
     setCyberBondState((prev) => ({ ...prev, operatorCallsign: cleaned }));
-    setRecentLog(`Synced operator callsign as "${cleaned}" across all 6 cyber pets.`);
+    setRecentLog(`Synced operator callsign as "${cleaned}" across all 7 cyber pets.`);
   };
 
   const handleSelectHatLens = (companionId: CompanionId, lens: CyberHatLens) => {
@@ -2373,6 +2406,33 @@ export default function App() {
     layoutId === 'tactical-hud' ? 'max-w-[1520px]' : 'max-w-7xl';
   const isLeftRail = layoutId === 'left-rail';
 
+  if (!isMounted) {
+    return (
+      <div className="min-h-screen bg-[#090C10] text-[#EDF2F7] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-12 h-12 rounded-full border-4 border-[#E65C2E] border-t-transparent animate-spin mb-4" />
+        <h1 className="text-xl font-bold tracking-tight mb-2">PlatyPi OS 1.1 Android Workspace</h1>
+        <p className="text-sm text-slate-400 max-w-md">
+          Initializing offline USB mass storage OTG flasher & cyber-companion workspace...
+        </p>
+      </div>
+    );
+  }
+
+  if (initError) {
+    return (
+      <div className="min-h-screen bg-[#090C10] text-[#EDF2F7] flex flex-col items-center justify-center p-6 text-center">
+        <h1 className="text-xl font-bold text-red-400 mb-2">Initialization Warning</h1>
+        <p className="text-sm text-slate-300 mb-4">{initError}</p>
+        <button
+          onClick={() => window.location.reload()}
+          className="px-4 py-2 bg-[#E65C2E] text-white rounded-lg font-semibold hover:bg-orange-600 transition"
+        >
+          Reload Workspace
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       data-cp-theme={cyberThemeId}
@@ -2421,13 +2481,13 @@ export default function App() {
         }`}
       >
         <div
-          className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4`}
+          className={`${containerWidthClass} mx-auto px-4 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-2.5 xl:gap-3`}
         >
           {/* Zone 1: Single-element Brand Wordmark + Official Firmware Crest */}
           <button
             type="button"
             onClick={() => setActiveTab('studio')}
-            className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
+            className="inline-flex items-center gap-2 font-display text-base xl:text-lg font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
           >
             <img
               src="/src/assets/images/platypi_firmware_logo_1796663874803.jpg"
@@ -2441,7 +2501,7 @@ export default function App() {
           {/* Zone 2: Concise single-line text nav links */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden lg:flex items-center gap-1.5 xl:gap-2.5 text-xs font-medium min-w-0 overflow-x-auto"
+            className="hidden lg:flex items-center gap-1.5 xl:gap-2 text-[11px] xl:text-xs font-medium min-w-0 overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -2465,7 +2525,7 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Touch Mode toggle + conditional PWA / APK install + primary action */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="toggle-touch-mode"
@@ -2476,7 +2536,7 @@ export default function App() {
                   ? `${touchProfile.label} active — click to hide Touch Dock`
                   : 'Enable Pi Touch Display 2 & Android Touchscreen Controls'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                 isTouchModeActive
                   ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
                   : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
@@ -2496,7 +2556,7 @@ export default function App() {
                 backgroundColor: 'var(--cp-accent)',
                 color: 'var(--cp-accent-fg)',
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
             >
               <HardDriveDownload className="w-3.5 h-3.5" aria-hidden="true" />
               Save to USB
@@ -2957,6 +3017,14 @@ export default function App() {
               <BleAudioLab
                 onCaptureCollected={handleAddSampleCapture}
                 onOpenDriversFlasher={() => setActiveTab('drivers')}
+                onOpenKaliCli={(cmd) => {
+                  setPendingKaliCommand({
+                    command: cmd || 'ubertooth-util -v',
+                    label: 'Ubertooth One CLI',
+                    nonce: Date.now(),
+                  });
+                  setActiveTab('terminal');
+                }}
                 activeFusedGps={activeFusedGps}
                 fusedDetectionCount={fusedDetections.length}
                 onIngestFusedDetections={handleIngestFusedDetections}
@@ -2985,6 +3053,17 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'bounty' && (
+              <BugBountyLab
+                activeCompanion={activeCompanion}
+                onSelectCompanion={setActiveCompanion}
+                unlockedStages={unlockedStages}
+                companionXp={companionXp}
+                onEarnGuardedXp={awardGuardedLabXp}
+                onOpenLabTab={(tab) => setActiveTab(tab)}
+              />
+            )}
+
             {activeTab === 'arena' && (
               <CyberRangeMultiplayerLab operatorCallsign={cyberBondState.operatorCallsign} />
             )}
@@ -2997,6 +3076,20 @@ export default function App() {
                 unlockedStages={unlockedStages}
                 companionXp={companionXp}
                 onRecordDeploymentReward={handleRecordToolDeploymentReward}
+              />
+            )}
+
+            {activeTab === 'openwrt' && (
+              <Pi5PineapplePanel
+                activeCompanionName="CassoGotchi"
+                onOpenKaliCli={(cmd) => {
+                  setPendingKaliCommand({
+                    command: cmd,
+                    label: 'OpenWrt Pi 5 Deploy',
+                    nonce: Date.now(),
+                  });
+                  setActiveTab('terminal');
+                }}
               />
             )}
 

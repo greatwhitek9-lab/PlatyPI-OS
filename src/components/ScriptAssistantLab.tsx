@@ -32,9 +32,14 @@ import {
 } from '../utils/scriptStudioLogic';
 import {
   decideHybridRoute,
+  DEFAULT_GOTCHI_OLLAMA_MODELS,
   GOTCHI_AI_ACTORS,
+  type GotchiActorId,
   HybridRoutingMode,
+  parseOllamaOverridesJson,
+  PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY,
   routeCompanionActor,
+  sanitizeOllamaModelTag,
   StandbyModelSlotId,
 } from '../utils/hybridRouterLogic';
 import { getEvolutionStage } from '../utils/workbenchLogic';
@@ -156,6 +161,43 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
     }
   };
   const [sensitiveData, setSensitiveData] = useState(false);
+  const [preferredOllamaModels, setPreferredOllamaModels] = useState<
+    Partial<Record<GotchiActorId, string>>
+  >(() => {
+    try {
+      return parseOllamaOverridesJson(
+        window.localStorage.getItem(PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY)
+      );
+    } catch {
+      return {};
+    }
+  });
+  const handleChangeGotchiOllamaModel = (gotchiId: GotchiActorId, modelTag: string) => {
+    const clean = sanitizeOllamaModelTag(modelTag);
+    if (!clean) return;
+    setPreferredOllamaModels((prev) => {
+      const next = { ...prev };
+      if (clean === DEFAULT_GOTCHI_OLLAMA_MODELS[gotchiId]) {
+        delete next[gotchiId];
+      } else {
+        next[gotchiId] = clean;
+      }
+      try {
+        window.localStorage.setItem(PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
+  const handleResetGotchiOllamaModels = () => {
+    setPreferredOllamaModels({});
+    try {
+      window.localStorage.removeItem(PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
   const [lastRouteSummary, setLastRouteSummary] = useState('');
   const [routerStatus, setRouterStatus] = useState<RouterStatusState>({
     llamaCppUrl: 'http://127.0.0.1:8080',
@@ -164,6 +206,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
     localLlamaOnline: false,
     localOllamaOnline: false,
     ollamaModel: null,
+    ollamaModels: [],
     usbPythonRouterOnline: false,
     cloudConfigured: true,
     defaultCloudModel: 'gemini-3.5-flash-lite',
@@ -213,6 +256,9 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           localLlamaOnline: Boolean(data.localLlamaOnline),
           localOllamaOnline: Boolean(data.localOllamaOnline),
           ollamaModel: typeof data.ollamaModel === 'string' ? data.ollamaModel : null,
+          ollamaModels: Array.isArray(data.ollamaModels)
+            ? data.ollamaModels.filter((m: unknown): m is string => typeof m === 'string')
+            : [],
           usbPythonRouterOnline: Boolean(data.usbPythonRouterOnline),
           cloudConfigured: Boolean(data.cloudConfigured),
           defaultCloudModel:
@@ -292,9 +338,11 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
     void probeRouterStatus();
   }, []);
 
-  const actorCast = routeCompanionActor(prompt, activeCompanion, autoCastActor);
+  const actorActorId: GotchiActorId =
+    activeCompanion === 'netgotchi' ? 'cassogotchi' : (activeCompanion as GotchiActorId);
+  const actorCast = routeCompanionActor(prompt, actorActorId, autoCastActor);
   const castCompanionId: CompanionId = actorCast.actorId;
-  const activeActorProfile = GOTCHI_AI_ACTORS[castCompanionId];
+  const activeActorProfile = GOTCHI_AI_ACTORS[actorCast.actorId];
 
   const liveRouteDecision = decideHybridRoute({
     prompt,
@@ -346,7 +394,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
       return;
     }
 
-    const castRes = routeCompanionActor(cleaned, activeCompanion, autoCastActor);
+    const castRes = routeCompanionActor(cleaned, actorActorId, autoCastActor);
     if (castRes.autoSwitched) {
       onSelectCompanion(castRes.actorId);
     }
@@ -405,6 +453,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           routingMode,
           aiBrainTier,
           sensitiveData,
+          ollamaModelOverrides: preferredOllamaModels,
         }),
       });
 
@@ -704,6 +753,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
         routingMode={routingMode}
         sensitiveData={sensitiveData}
         activeCompanion={activeCompanion}
+        ollamaModelOverrides={preferredOllamaModels}
         onWalletUpdated={onWalletUpdated}
         onOpenTokenStore={onOpenTokenStore}
         onLoadInSandbox={handleLoadFromConversionTable}
@@ -729,6 +779,9 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
             lastRouteSummary={lastRouteSummary}
             aiWallet={aiWallet}
             onOpenTokenStore={onOpenTokenStore}
+            preferredOllamaModels={preferredOllamaModels}
+            onChangeGotchiOllamaModel={handleChangeGotchiOllamaModel}
+            onResetGotchiOllamaModels={handleResetGotchiOllamaModels}
           />
 
           {/* Live Gotchi AI Actor Stage — Platygotchi, Koalagotchi & Gatorgotchi as the Face of the AI */}

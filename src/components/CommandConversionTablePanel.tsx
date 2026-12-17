@@ -22,7 +22,7 @@ import {
 import { downloadTextFile } from '../utils/browserDownload';
 import type { StudioTargetLanguage } from '../utils/scriptStudioLogic';
 import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
-import type { HybridRoutingMode } from '../utils/hybridRouterLogic';
+import type { GotchiActorId, HybridRoutingMode } from '../utils/hybridRouterLogic';
 import type { CompanionId } from '../data/seedData';
 import { safeReadJsonResponse } from '../utils/geminiErrorLogic';
 
@@ -30,6 +30,7 @@ interface CommandConversionTablePanelProps {
   routingMode: HybridRoutingMode;
   sensitiveData: boolean;
   activeCompanion: CompanionId;
+  ollamaModelOverrides?: Partial<Record<GotchiActorId, string>>;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
   onOpenTokenStore: (tab?: 'store' | 'owner') => void;
   onLoadInSandbox: (code: string, targetLang: StudioTargetLanguage, summary: string) => void;
@@ -49,6 +50,7 @@ export const CommandConversionTablePanel: React.FC<CommandConversionTablePanelPr
   routingMode,
   sensitiveData,
   activeCompanion,
+  ollamaModelOverrides,
   onWalletUpdated,
   onOpenTokenStore,
   onLoadInSandbox,
@@ -160,6 +162,8 @@ export const CommandConversionTablePanel: React.FC<CommandConversionTablePanelPr
           input: cleaned,
           routingMode,
           sensitiveData,
+          companion: activeCompanion,
+          ollamaModelOverrides,
         }),
       });
       const { data } = await safeReadJsonResponse<Record<string, any>>(resp);

@@ -221,27 +221,28 @@ exec bash "$USB_ROOT/${spec.folderName}/BOOT-PLATYPI.sh" "$@"
 `;
 }
 
-export function buildVentoyIsosReadmeTxt(
+export function buildBootIsosReadmeTxt(
   editionId: PlatyPiEditionId,
   versionName: string
 ): string {
   const spec = getEditionSpec(editionId);
   return toCrlf(`========================================================================
-  PLATYPI VENTOY ISO DROP FOLDER (${spec.name} v${versionName})
+  PLATYPI BOOTABLE ISO DROP FOLDER (${spec.name} v${versionName})
 ========================================================================
 
-Drop any bootable .iso files into this ISOs\\ folder on your Ventoy USB stick:
+Store any optional bare-metal .iso images built via ${spec.folderName}\\boot\\live-build-iso.sh
+inside this ISOs\\ folder:
+  - Custom ${spec.folderName}-v${versionName}-amd64.iso
   - Kali Linux Live ISO (kali-linux-*-live-amd64.iso)
   - Parrot OS Security / Home Live ISO
-  - Windows 10 / 11 Installer ISO
-  - Custom ${spec.folderName}-v${versionName}-amd64.iso (built via ${spec.folderName}\\boot\\live-build-iso.sh)
 
-Because ${spec.folderName}\\ and all PlatyPi support folders include .ventoyignore,
-Ventoy will ONLY list clean bootable ISOs in its boot menu and skip all support files.
+For Raspberry Pi 5 OS (Flagship hardware platform), use the Pi 5 OS tab or
+flash PlatyPi-Pi5-Imager.sh / PlatyPi-Pi4-Pi5-SD-Kit.zip directly onto
+microSD, USB 3.0 SSD, or PCIe NVMe HAT+.
 
-To launch ${spec.name} directly from any already-running OS (Windows / macOS / Linux / Pi):
-  - Windows:      Double-click BOOT-PLATYPI.bat at the USB root
-  - macOS:        Double-click BOOT-PLATYPI-macOS.command at the USB root
+To launch ${spec.name} directly on an existing host OS (Windows / macOS / Linux / Pi):
+  - Windows:      Double-click BOOT-PLATYPI.bat at the drive root
+  - macOS:        Double-click BOOT-PLATYPI-macOS.command at the drive root
   - Kali/Linux:   Run: bash BOOT-PLATYPI.sh
 `);
 }
@@ -252,7 +253,7 @@ export function buildVariantAutorunInf(editionId: PlatyPiEditionId): string {
 label=${spec.folderName}
 icon=${spec.folderName}\\platypi_system\\platypi.ico
 open=BOOT-PLATYPI.bat
-action=Launch ${spec.name} Directly From USB
+action=Launch ${spec.name} Directly
 `);
 }
 
@@ -263,7 +264,7 @@ export function buildVariantGrubCfg(
   const spec = getEditionSpec(editionId);
   const label = spec.provisionOptions.targetLabel || 'PLATYPI_OS';
   return `# PlatyPiOS UEFI / BIOS GRUB2 Boot Menu (${spec.name} v${versionName})
-# Drop alongside Ventoy or Debian/Kali Live USB/External-HD EFI partition.
+# Drop onto Debian/Kali Live USB/External-HD EFI partition.
 set timeout=10
 set default=0
 
@@ -302,9 +303,9 @@ export function buildMakeBootableUsbOrHdSh(
 set -euo pipefail
 
 # ==============================================================================
-# ${spec.name} (v${versionName}) — Prepare Bootable USB Stick or External HD
-# Copies this entire self-contained variant folder onto a target USB stick or
-# external hard drive/SSD, configures Ventoy/GRUB boot assets, and verifies hashes.
+# ${spec.name} (v${versionName}) — Prepare Bootable External SSD / HD / USB
+# Copies this entire self-contained variant folder onto a target drive,
+# configures UEFI/GRUB boot assets, and verifies hashes.
 # ==============================================================================
 
 VARIANT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -336,11 +337,7 @@ echo "[PlatyPiOS] Copying full ${spec.name} folder to $DEST_DIR..."
 mkdir -p "$DEST_DIR"
 cp -Rf "$VARIANT_DIR/." "$DEST_DIR/"
 
-# Copy Ventoy & root boot helpers to the drive root so Ventoy & UEFI/OS launchers see them directly
-if [ -d "$VARIANT_DIR/ventoy" ]; then
-  mkdir -p "$TARGET_MOUNT/ventoy"
-  cp -Rf "$VARIANT_DIR/ventoy/." "$TARGET_MOUNT/ventoy/"
-fi
+# Copy root boot helpers to the drive root so OS launchers see them directly
 cp -f "$VARIANT_DIR/BOOT-PLATYPI.sh" "$TARGET_MOUNT/BOOT-PLATYPI.sh" 2>/dev/null || true
 cp -f "$VARIANT_DIR/BOOT-PLATYPI.bat" "$TARGET_MOUNT/BOOT-PLATYPI.bat" 2>/dev/null || true
 cp -f "$VARIANT_DIR/autorun.inf" "$TARGET_MOUNT/autorun.inf" 2>/dev/null || true
@@ -354,11 +351,11 @@ fi
 
 sync
 echo "========================================================================"
-echo "  ${spec.name} is ready to boot on: $DEST_DIR"
+echo "  ${spec.name} is ready on: $DEST_DIR"
 echo "  - On Linux/macOS/Pi/Termux: run bash $DEST_DIR/BOOT-PLATYPI.sh"
 echo "  - On Windows: double-click $DEST_DIR/BOOT-PLATYPI.bat (or PlatyPi.exe)"
-echo "  - For bare-metal BIOS/UEFI ISO boot: run boot/live-build-iso.sh and drop"
-echo "    the generated .iso onto a Ventoy USB stick or external SSD/HDD."
+echo "  - For bare-metal BIOS/UEFI ISO boot: run boot/live-build-iso.sh and flash"
+echo "    with dd, Rufus, or balenaEtcher onto your target drive."
 echo "========================================================================"
 `;
 }
@@ -402,12 +399,7 @@ Write-Host "Copying full ${spec.name} folder to $DestDir ..." -ForegroundColor G
 New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
 Copy-Item -Path (Join-Path $VariantDir "*") -Destination $DestDir -Recurse -Force
 
-# Place root boot helper & Ventoy config on drive root
-if (Test-Path (Join-Path $VariantDir "ventoy")) {
-  $VentoyDest = Join-Path $DriveRoot "ventoy"
-  New-Item -ItemType Directory -Force -Path $VentoyDest | Out-Null
-  Copy-Item -Path (Join-Path $VariantDir "ventoy\*") -Destination $VentoyDest -Recurse -Force
-}
+# Place root boot helper on drive root
 Copy-Item -Path (Join-Path $VariantDir "BOOT-PLATYPI.bat") -Destination (Join-Path $DriveRoot "BOOT-PLATYPI.bat") -Force -ErrorAction SilentlyContinue
 Copy-Item -Path (Join-Path $VariantDir "autorun.inf") -Destination (Join-Path $DriveRoot "autorun.inf") -Force -ErrorAction SilentlyContinue
 
@@ -484,7 +476,7 @@ lb build
 OUT_ISO="$VARIANT_DIR/${spec.folderName}-v${versionName}-amd64.iso"
 mv -f live-image-amd64.hybrid.iso "$OUT_ISO"
 echo "[PlatyPiOS] Built bootable ISO: $OUT_ISO"
-echo "Flash to USB stick or External HD with Ventoy, Rufus, balenaEtcher, or:"
+echo "Flash to USB stick or External HD with Raspberry Pi Imager, Rufus, balenaEtcher, or:"
 echo "  sudo dd if=\"$OUT_ISO\" of=/dev/sdX bs=4M status=progress oflag=sync"
 `;
 }
@@ -495,35 +487,33 @@ export function buildUsbAndExternalHdReadmeTxt(
 ): string {
   const spec = getEditionSpec(editionId);
   return toCrlf(`========================================================================
-  ${spec.name.toUpperCase()} (v${versionName}) — USB STICK & EXTERNAL HD BOOT GUIDE
+  ${spec.name.toUpperCase()} (v${versionName}) — RASPBERRY PI 5 & PORTABLE DRIVE GUIDE
 ========================================================================
 
 Everything needed for ${spec.name} lives inside this ONE folder: ${spec.folderName}/
-Recommended Drive: ${spec.recommendedDriveLabel} (USB Flash Drive, microSD, or External SSD/HDD)
+Recommended Drive: ${spec.recommendedDriveLabel} (microSD, External SSD/HDD, or USB)
 
-OPTION A — INSTANT PORTABLE BOOT ON ANY EXISTING OS (ZERO REFORMAT)
-  1. Copy this entire ${spec.folderName}/ folder onto your USB stick or external HD.
-  2. Boot/launch from any host OS:
+OPTION A — INSTANT PORTABLE LAUNCH ON ANY EXISTING OS (ZERO REFORMAT)
+  1. Copy this entire ${spec.folderName}/ folder onto your external drive or workstation.
+  2. Launch from any host OS:
      - Windows 10/11:       Double-click BOOT-PLATYPI.bat (or PlatyPi.exe)
      - Kali / Parrot / Pi:  bash BOOT-PLATYPI.sh
      - macOS:               Double-click PlatyPi-macOS.command (or bash BOOT-PLATYPI.sh)
      - Android:             Install PlatyPi.apk or run bash PlatyPi-Termux.sh
 
-OPTION B — DEDICATED VENTOY / UEFI BOOTABLE USB STICK OR EXTERNAL HD
-  1. Install Ventoy (https://www.ventoy.net/) on your USB stick or External SSD/HDD.
-  2. Run boot/MAKE-BOOTABLE-USB-OR-HD.ps1 (Windows) or boot/MAKE-BOOTABLE-USB-OR-HD.sh (Linux/macOS)
-     to copy ${spec.folderName}/ + ventoy/ventoy.json cleanly to your drive.
-  3. Optional bare-metal ISO boot: run sudo bash boot/live-build-iso.sh on Debian/Kali/Parrot
-     to compile ${spec.folderName}-v${versionName}-amd64.iso and drop it onto your Ventoy USB/HD.
-  4. Reboot your PC, press F12 / F2 / Esc / Del for Boot Menu, and pick your USB Stick or External HD.
+OPTION B — RASPBERRY PI 5 FLAGSHIP OR BARE-METAL UEFI ISO BOOT
+  1. For Raspberry Pi 5 OS (recommended flagship): run PlatyPi-Pi5-Imager.sh or extract
+     downloads/PlatyPi-Pi4-Pi5-SD-Kit.zip for microSD, USB 3.0 SSD, or PCIe NVMe HAT+.
+  2. For x86_64 bare-metal ISO boot: run sudo bash boot/live-build-iso.sh on Debian/Kali/Parrot
+     to compile ${spec.folderName}-v${versionName}-amd64.iso and write with dd / Rufus / balenaEtcher.
+  3. Reboot your PC, press F12 / F2 / Esc / Del for Boot Menu, and pick your target drive.
 
 INCLUDED SUBFOLDERS INSIDE ${spec.folderName}/:
-  - boot/           USB & External HD provisioners, GRUB2 UEFI menu, bare-metal Live ISO builder
+  - boot/           Drive provisioners, GRUB2 UEFI menu, bare-metal Live ISO builder
   - drivers/        All 20 external adapter drivers (Wi-Fi, BLE, SDR, LoRa/Serial, USB GbE, GPS, NFC, Npcap)
   - tor/            Local Tor SOCKS5 proxy config (127.0.0.1:9050) for PlatyPi Tor Browser (.onion + DuckDuckGo)
   - pentest/        Kali / Parrot / Arch / Windows pentest & 6v6 PvP Cyber Range tool bootstrappers
   - platypi_system/ Core offline PlatyPiOS web runtime, portable server, & AI vault manager
-  - ventoy/         Ventoy multi-boot menu configuration
   - SHA256SUMS.txt  Full cryptographic integrity checklist + verify scripts
 `);
 }
@@ -705,9 +695,7 @@ export function buildAllVariantBootPackEntries(
   editionId: PlatyPiEditionId,
   versionName: string
 ): ZipInputEntry[] {
-  const ventoySkip = '# Keep Ventoy bootloader focused strictly on ISOs/\n';
   return [
-    { path: '.ventoyignore', content: ventoySkip },
     { path: 'BOOT-PLATYPI.sh', content: buildVariantBootMasterSh(editionId, versionName) },
     { path: 'BOOT-PLATYPI.bat', content: buildVariantBootMasterBat(editionId, versionName) },
     {
@@ -715,7 +703,6 @@ export function buildAllVariantBootPackEntries(
       content: buildVariantBootMacOsCommand(editionId, versionName),
     },
     { path: 'autorun.inf', content: buildVariantAutorunInf(editionId) },
-    { path: 'boot/.ventoyignore', content: ventoySkip },
     { path: 'boot/MAKE-BOOTABLE-USB-OR-HD.sh', content: buildMakeBootableUsbOrHdSh(editionId, versionName) },
     { path: 'boot/MAKE-BOOTABLE-USB-OR-HD.ps1', content: buildMakeBootableUsbOrHdPs1(editionId, versionName) },
     { path: 'boot/grub/grub.cfg', content: buildVariantGrubCfg(editionId, versionName) },
@@ -724,24 +711,20 @@ export function buildAllVariantBootPackEntries(
       path: 'boot/README-USB-AND-EXTERNAL-HD-BOOT.txt',
       content: buildUsbAndExternalHdReadmeTxt(editionId, versionName),
     },
-    { path: 'tor/.ventoyignore', content: ventoySkip },
     ...buildTorPackEntries(),
-    { path: 'drivers/.ventoyignore', content: ventoySkip },
     ...buildDriverPackEntries(),
-    { path: 'pentest/.ventoyignore', content: ventoySkip },
     ...buildPentestPackEntries(editionId),
   ];
 }
 
 /**
- * Clean USB-stick root entries bundled alongside `<FolderName>/` inside each one-shot
- * edition archive so extracting once onto `E:\` or `/Volumes/VENTOY` places 1-click
- * launchers, `ventoy/ventoy.json`, and `ISOs/` right at the USB root.
+ * Clean drive root entries bundled alongside `<FolderName>/` inside each one-shot
+ * edition archive so extracting once onto `E:\` or `/Volumes/PLATYPI` places 1-click
+ * launchers and `ISOs/` right at the drive root.
  */
 export function buildOneShotUsbRootEntries(
   editionId: PlatyPiEditionId,
-  versionName: string,
-  ventoyJsonTemplate: string
+  versionName: string
 ): ZipInputEntry[] {
   return [
     { path: 'BOOT-PLATYPI.sh', content: buildUsbRootShimSh(editionId, versionName) },
@@ -751,10 +734,9 @@ export function buildOneShotUsbRootEntries(
       content: buildUsbRootShimMacCommand(editionId, versionName),
     },
     { path: 'autorun.inf', content: buildVariantAutorunInf(editionId) },
-    { path: 'ventoy/ventoy.json', content: ventoyJsonTemplate },
     {
       path: 'ISOs/PUT-BOOTABLE-ISOS-HERE.txt',
-      content: buildVentoyIsosReadmeTxt(editionId, versionName),
+      content: buildBootIsosReadmeTxt(editionId, versionName),
     },
   ];
 }
@@ -775,7 +757,7 @@ export function summarizeVariantFolderEntries(
     const top = clean.split('/')[0];
     switch (top) {
       case 'boot':
-        return { key: 'boot', label: 'boot/ · USB & External HD Bootloaders + ISO Builder' };
+        return { key: 'boot', label: 'boot/ · Drive Bootloaders + ISO Builder' };
       case 'drivers':
         return { key: 'drivers', label: 'drivers/ · External Adapter Driver Pack (20 Adapters)' };
       case 'tor':
@@ -784,8 +766,6 @@ export function summarizeVariantFolderEntries(
         return { key: 'pentest', label: 'pentest/ · Kali / Parrot / Arch / Windows Tools' };
       case 'platypi_system':
         return { key: 'platypi_system', label: 'platypi_system/ · Offline PlatyPiOS Runtime & AI Vault' };
-      case 'ventoy':
-        return { key: 'ventoy', label: 'ventoy/ · Ventoy Multi-Boot USB/HD Config' };
       case 'wireshark':
         return { key: 'wireshark', label: 'wireshark/ · Packet Capture & Npcap Helpers' };
       case 'downloads':
@@ -813,7 +793,6 @@ export function summarizeVariantFolderEntries(
     'tor',
     'pentest',
     'platypi_system',
-    'ventoy',
     'wireshark',
     'downloads',
   ];

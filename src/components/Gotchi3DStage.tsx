@@ -33,6 +33,10 @@ import {
   diagnoseShellCommandMismatch,
 } from '../utils/scriptStudioLogic';
 import {
+  parseOllamaOverridesJson,
+  PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY,
+} from '../utils/hybridRouterLogic';
+import {
   CaptureRecord,
   COMPANION_PROFILES,
   CompanionId,
@@ -91,7 +95,7 @@ import {
   FieldOperationRunner,
   OperationWorkspaceSideEffect,
 } from './FieldOperationRunner';
-import { GOTCHI_AI_ACTORS } from '../utils/hybridRouterLogic';
+import { GOTCHI_AI_ACTORS, type GotchiActorId } from '../utils/hybridRouterLogic';
 import { CyberBondAcademyPanel } from './CyberBondAcademyPanel';
 import {
   type BondRitualId,
@@ -277,6 +281,18 @@ const PET_REACTION_LINES: Record<CompanionId, string[]> = {
   wombatgotchi: [
     'Wombatgotchi chuckles softly while its AR visor flashes green!',
     'Wombatgotchi gives a sturdy shoulder bump — hardware bench ready.',
+  ],
+  tassiegotchi: [
+    'Tassiegotchi adjusts its amber tactical monocle and flashes a sharp grin!',
+    'Tassiegotchi taps its collector satchel — ready to hunt and triage clean scopes.',
+  ],
+  cassogotchi: [
+    'CassoGotchi flashes its electric-blue neural casque and lets out a deep territorial rumble!',
+    'CassoGotchi sweeps BGP routing tables and OpenWrt rogue AP logs — infrastructure locked down.',
+  ],
+  netgotchi: [
+    'Netgotchi recalibrates its subnet reticle and gives a confident nod!',
+    'Netgotchi checks BGP routing tables — infrastructure security locked and loaded.',
   ],
 };
 
@@ -505,6 +521,9 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     dingogotchi: unlockedStages.dingogotchi,
     echidnagotchi: unlockedStages.echidnagotchi,
     wombatgotchi: unlockedStages.wombatgotchi,
+    tassiegotchi: unlockedStages.tassiegotchi,
+    cassogotchi: unlockedStages.cassogotchi,
+    netgotchi: unlockedStages.netgotchi,
   });
 
   // Cycle spontaneous Tamagotchi speech lines
@@ -592,7 +611,8 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     triggerMotion('pet', 850, line);
   };
 
-  const actorProfile = GOTCHI_AI_ACTORS[activeCompanion];
+  const actorKey: GotchiActorId = activeCompanion === 'netgotchi' ? 'cassogotchi' : (activeCompanion as GotchiActorId);
+  const actorProfile = GOTCHI_AI_ACTORS[actorKey] ?? GOTCHI_AI_ACTORS.platygotchi;
   const activeHatLens = cyberBondState.activeHatLens[activeCompanion] ?? 'purple-mentor';
   const activeLensMeta = HAT_LENS_META[activeHatLens];
   const activeMemories = cyberBondState.bondMemories[activeCompanion] ?? [];
@@ -684,6 +704,14 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         text: cleaned,
         timestamp: new Date().toISOString(),
       });
+      let storedOllamaOverrides = {};
+      try {
+        storedOllamaOverrides = parseOllamaOverridesJson(
+          window.localStorage.getItem(PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY)
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
       const resp = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -695,6 +723,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           aiBrainTier,
           sensitiveData: false,
           bondContext,
+          ollamaModelOverrides: storedOllamaOverrides,
         }),
       });
       const { data } = await safeReadJsonResponse<Record<string, any>>(resp);
@@ -847,7 +876,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
 
   return (
     <section aria-label="Aussie Cyberpunk Companion Cockpit" className="cockpit-section space-y-6">
-      {/* Raspberry Pi 5 Standalone Dashboard Header, Telemetry Strip & 6-Gotchi Dynamic Avatar Roster */}
+      {/* Raspberry Pi 5 Standalone Dashboard Header, Telemetry Strip & 7-Gotchi Dynamic Avatar Roster */}
       <Pi5DashboardHeader
         activeCompanion={activeCompanion}
         onSelectCompanion={(id) => {

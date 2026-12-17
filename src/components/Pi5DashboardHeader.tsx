@@ -94,7 +94,10 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
       try {
         const res = await fetch('/api/pi5-runtime/telemetry', { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as Pi5RuntimeTelemetrySnapshot;
+        const data = (await res.json()) as Pi5RuntimeTelemetrySnapshot & { ok?: boolean };
+        if (data?.ok === false || !Array.isArray(data?.bindUrls)) {
+          throw new Error('Telemetry offline');
+        }
         if (!active) return;
         setTelemetry(data);
         setTelemetryStatus('live');
@@ -143,7 +146,10 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
     try {
       const res = await fetch('/api/pi5-runtime/telemetry', { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as Pi5RuntimeTelemetrySnapshot;
+      const data = (await res.json()) as Pi5RuntimeTelemetrySnapshot & { ok?: boolean };
+      if (data?.ok === false || !Array.isArray(data?.bindUrls)) {
+        throw new Error('Telemetry offline');
+      }
       setTelemetry(data);
       setTelemetryStatus('live');
       onTelemetryUpdate?.(data);
@@ -337,14 +343,14 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
                 Standalone Node Status
               </span>
               <span className="font-mono text-[10px] text-[#8A9DB2] tabular-nums">
-                6/6 Gotchis
+                {COMPANION_PROFILES.length}/{COMPANION_PROFILES.length} Gotchis
               </span>
             </div>
             <p className="text-base font-mono font-semibold tabular-nums text-[#F8FAFC]">
               {capturesCount} Captures · {telemetry?.discoveriesCount ?? 0} Discoveries
             </p>
             <p className="text-[11px] font-mono text-[#8A9DB2] truncate">
-              {telemetry?.bindUrls[0] ?? 'http://127.0.0.1:3000'}
+              {telemetry?.bindUrls?.[0] ?? 'http://127.0.0.1:3000'}
             </p>
           </div>
         </div>
@@ -422,7 +428,7 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
         </div>
       </div>
 
-      {/* Dynamic Gotchi Avatar Roster Strip (All 6 Companions Live) */}
+      {/* Dynamic Gotchi Avatar Roster Strip (All 7 Companions Live) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="font-semibold text-[#E2E8F0]">
@@ -456,7 +462,7 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
               nextBtn?.focus();
             }
           }}
-          className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5"
+          className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5"
         >
           {COMPANION_PROFILES.map((item) => {
             const selected = item.id === activeCompanion;

@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Bot,
   Check,
+  ClipboardCheck,
   Copy,
-  Download,
   Globe,
+  GraduationCap,
   HardDrive,
-  Layers,
+  Newspaper,
   RefreshCw,
   Search,
   Send,
@@ -17,14 +18,21 @@ import {
 } from 'lucide-react';
 import { CompanionId } from '../data/seedData';
 import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
-import { downloadFromEndpoint } from '../utils/browserDownload';
 import {
   buildPassiveOsintPlaybook,
   OS_BOOT_PROFILES,
   TargetOsDistro,
-  VENTOY_DRIVE_FOLDERS,
-  VENTOY_LIVE_FIND_COMMAND,
 } from '../utils/osintEngineLogic';
+import {
+  parseOllamaOverridesJson,
+  PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY,
+} from '../utils/hybridRouterLogic';
+import {
+  CERT_PRACTICE_QUESTIONS,
+  OSINT_CERTIFICATION_COURSES,
+  OSINT_INFO_BLOG_POSTS,
+} from '../utils/osintCoursesLogic';
+import { OsintAcademyPanel } from './OsintAcademyPanel';
 
 interface OsintEnvTool {
   name: string;
@@ -128,8 +136,7 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
     'Audit domain DNS, SPF, DMARC, and WHOIS passively'
   );
   const [copiedPlaybook, setCopiedPlaybook] = useState(false);
-  const [copiedVentoyCmd, setCopiedVentoyCmd] = useState(false);
-  const [ventoyNote, setVentoyNote] = useState('');
+  const [osintViewMode, setOsintViewMode] = useState<'ops' | 'courses' | 'blogs' | 'exam'>('ops');
 
   const loadEnv = useCallback(async () => {
     setEnvLoading(true);
@@ -192,26 +199,6 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
     }
   };
 
-  const handleCopyVentoyFind = async () => {
-    try {
-      await navigator.clipboard.writeText(VENTOY_LIVE_FIND_COMMAND);
-      setCopiedVentoyCmd(true);
-      window.setTimeout(() => setCopiedVentoyCmd(false), 1800);
-    } catch {
-      setCopiedVentoyCmd(false);
-    }
-  };
-
-  const handleDownloadVentoyJson = async () => {
-    setVentoyNote('Packaging ventoy.json...');
-    const res = await downloadFromEndpoint('/api/portable-launcher?format=ventoy', 'ventoy.json');
-    setVentoyNote(
-      res.ok
-        ? 'Downloaded ventoy.json — place it inside /ventoy/ventoy.json on your Ventoy USB drive.'
-        : res.error
-    );
-  };
-
   const runLookup = async (targetOverride?: string) => {
     const query = (targetOverride ?? lookupInput).trim();
     if (targetOverride !== undefined) {
@@ -261,6 +248,14 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
     )}`;
 
     try {
+      let storedOllamaOverrides = {};
+      try {
+        storedOllamaOverrides = parseOllamaOverridesJson(
+          window.localStorage.getItem(PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY)
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
       const res = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -269,6 +264,7 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
           companion: activeCompanion,
           targetLanguage,
           routingMode: 'auto',
+          ollamaModelOverrides: storedOllamaOverrides,
         }),
       });
       const data = await res.json();
@@ -311,6 +307,85 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
 
   return (
     <div data-testid="osint-command-center" className="space-y-6">
+      {/* OSINT Workspace Mode Switcher: Live Operations vs. Certification Courses, Blogs & Exam Prep */}
+      <div className="bg-[#11161D] border border-[#24303D] rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#9FB0C3]">
+          <span className="font-mono text-[#5EEAD4] font-semibold">OSINT Workbench &amp; Academy</span>
+          <span aria-hidden="true">·</span>
+          <span>Live RDAP/DNS/OUI Lookups</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">
+            {OSINT_CERTIFICATION_COURSES.length} Official Cert Courses ({CERT_PRACTICE_QUESTIONS.length} Exam Questions)
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{OSINT_INFO_BLOG_POSTS.length} Field Info Blogs</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 bg-[#0B0F14] border border-[#24303D] p-1 rounded-xl shrink-0">
+          <button
+            type="button"
+            data-testid="osint-mode-ops"
+            onClick={() => setOsintViewMode('ops')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              osintViewMode === 'ops'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+            OSINT Operations
+          </button>
+          <button
+            type="button"
+            data-testid="osint-mode-courses"
+            onClick={() => setOsintViewMode('courses')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              osintViewMode === 'courses'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+            Cert Courses &amp; Labs
+          </button>
+          <button
+            type="button"
+            data-testid="osint-mode-blogs"
+            onClick={() => setOsintViewMode('blogs')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              osintViewMode === 'blogs'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
+            Field Info Blogs
+          </button>
+          <button
+            type="button"
+            data-testid="osint-mode-exam"
+            onClick={() => setOsintViewMode('exam')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              osintViewMode === 'exam'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            Mock Exam &amp; CIDR
+          </button>
+        </div>
+      </div>
+
+      {osintViewMode !== 'ops' ? (
+        <OsintAcademyPanel
+          initialSection={osintViewMode}
+          selectedDistro={selectedDistro}
+          onEarnTrainingXp={onEarnTrainingXp}
+          onDispatchToStudio={onDispatchToStudio}
+        />
+      ) : (
+        <>
       {/* Cross-OS Flash Drive & Host Environment Matrix */}
       <div className="bg-[#11161D] border border-[#24303D] rounded-xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -318,7 +393,7 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
               <span className="inline-flex items-center gap-1.5 text-[#14B8A6] font-semibold">
                 <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
-                Ventoy Single-Drive PlatyPi OS · Windows · Mac · Kali · Parrot · Raspberry Pi
+                Raspberry Pi 5 Flagship OS · Kali · Parrot · Linux · Windows · macOS
               </span>
               {env && (
                 <span className="text-[#8A9DB2]">
@@ -327,10 +402,10 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
               )}
             </div>
             <h2 className="text-lg font-display font-bold text-[#F8FAFC]">
-              AI-Driven Portable OSINT Runtime &amp; Tailored PlatyPi OS Matrix
+              AI-Driven OSINT Runtime &amp; Cross-OS Host Tool Matrix
             </h2>
             <p className="text-xs text-[#9FB0C3] max-w-3xl leading-relaxed">
-              Plug ONE Ventoy flash drive into Windows, Mac, Kali, Parrot, or Raspberry Pi to run tailored PlatyPi OS variants directly off the USB over your existing OS — or install PlatyPi OS + local AI models permanently onto that machine.
+              Run passive public-record OSINT directly on your Raspberry Pi 5 OS field rig (microSD / USB 3.0 SSD / PCIe NVMe HAT+), or probe local Kali, Parrot, Linux, Windows, and macOS host tools with shell-matched defensive playbooks.
             </p>
           </div>
 
@@ -387,7 +462,7 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
           <div className="lg:col-span-6 bg-[#0B0F14] border border-[#222D3A] rounded-lg p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[#F8FAFC]">
-                {activeOsProfile.name} — USB Boot Strategy
+                {activeOsProfile.name} — Host Runtime Strategy
               </p>
               <button
                 type="button"
@@ -417,7 +492,7 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5">
                 <Wrench className="w-3.5 h-3.5 text-[#14B8A6]" aria-hidden="true" />
-                Detected OS / USB CLI Tools ({installedToolsCount}/{envTools.length || 12})
+                Detected Host CLI Tools ({installedToolsCount}/{envTools.length || 12})
               </p>
               <span className="text-[11px] font-mono text-[#8A9DB2]">
                 Local AI: {env?.localLlamaOnline ? 'llama.cpp Online (:8080)' : 'Standby'}
@@ -448,71 +523,6 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
           </div>
         </div>
 
-        {/* Single-Drive Ventoy Multi-Boot Partition Blueprint */}
-        <div
-          data-testid="ventoy-blueprint-panel"
-          className="bg-[#0B0F14] border border-[#222D3A] rounded-lg p-4 space-y-3"
-        >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-[#E65C2E]" aria-hidden="true" />
-                Single-Drive Ventoy Flash Layout (Tailored PlatyPi OS Variants + AI Model Vault)
-              </p>
-              <p className="text-[11px] text-[#9FB0C3]">
-                Format Ventoy Partition 1 as exFAT so Windows, Mac, Kali, Parrot, and Pi OS read the exact same <code className="font-mono text-[#5EEAD4]">/PlatyPi</code> folder &amp; AI models; <code className="font-mono text-[#5EEAD4]">.ventoyignore</code> prevents Ventoy from scanning PlatyPi OS files as host OS ISOs.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleDownloadVentoyJson()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#14B8A6] hover:bg-[#0D9488] text-[#052E2B]"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Download ventoy.json
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyVentoyFind()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-[#EDF2F7]"
-              >
-                {copiedVentoyCmd ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
-                    Copied USB Launch Cmd
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#9FB0C3]" aria-hidden="true" />
-                    Copy USB Auto-Launch
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-            {VENTOY_DRIVE_FOLDERS.map((item) => (
-              <div
-                key={item.folder}
-                className="p-2.5 rounded bg-[#070A0E] border border-[#1E293B] space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-[#5EEAD4]">{item.folder}</span>
-                  <span className="text-[10px] font-mono text-[#8A9DB2]">{item.osScope}</span>
-                </div>
-                <p className="text-[11px] text-[#CBD5E1] leading-snug">{item.purpose}</p>
-              </div>
-            ))}
-          </div>
-
-          {ventoyNote && (
-            <p role="status" className="text-[11px] font-mono text-[#5EEAD4]">
-              {ventoyNote}
-            </p>
-          )}
-        </div>
       </div>
 
       {/* Main Split: Passive Target Intelligence Lookup + OS-Matched Playbook Synth */}
@@ -801,6 +811,8 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

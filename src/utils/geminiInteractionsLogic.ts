@@ -6,7 +6,10 @@ export type GotchiCompanionId =
   | 'gatorgotchi'
   | 'dingogotchi'
   | 'echidnagotchi'
-  | 'wombatgotchi';
+  | 'wombatgotchi'
+  | 'tassiegotchi'
+  | 'cassogotchi'
+  | 'netgotchi';
 
 export const ALL_SIX_GOTCHI_IDS: readonly GotchiCompanionId[] = [
   'platygotchi',
@@ -15,6 +18,9 @@ export const ALL_SIX_GOTCHI_IDS: readonly GotchiCompanionId[] = [
   'dingogotchi',
   'echidnagotchi',
   'wombatgotchi',
+  'tassiegotchi',
+  'cassogotchi',
+  'netgotchi',
 ] as const;
 
 export interface GotchiToolkitKnowledge {
@@ -39,7 +45,7 @@ export const GOTCHI_SUMMARY_CATALOG: Record<GotchiCompanionId, GotchiToolkitKnow
       'HackRF One + PortaPack H2/H4',
       'RTL-SDR Blog V4 USB dongle',
       'Flipper Zero + CC1101 Sub-GHz & NRF24L01+ PA+LNA GPIO modules',
-      'Raspberry Pi 4/5 & PlatyPi Lite/OS/Beast Ventoy USB drives',
+      'Raspberry Pi 5 Flagship OS rigs (microSD / USB 3 SSD / PCIe NVMe HAT+) & portable kits',
     ],
     firmware: [
       'HackRF / PortaPack Mayhem firmware (spectrum sweep, ADS-B, NOAA)',
@@ -142,7 +148,7 @@ export const GOTCHI_SUMMARY_CATALOG: Record<GotchiCompanionId, GotchiToolkitKnow
     hardwareTools: [
       'Isolated lab testing laptop / Raspberry Pi 5 target range (Juice Shop, DVWA, local APIs)',
       'USB Ethernet adapter for segmented test VLANs & hardware security keys for FIDO2 auth checks',
-      'PlatyPi Lite/OS/Beast Kali & Parrot OS live-boot USB drive',
+      'Kali Linux & Parrot OS workstations or Raspberry Pi 5 Flagship OS target-lab rigs',
     ],
     firmware: [
       'Lab router/AP test-range firmware (OpenWrt segmented guest/DMZ VLANs)',
@@ -180,8 +186,81 @@ export const GOTCHI_SUMMARY_CATALOG: Record<GotchiCompanionId, GotchiToolkitKnow
     howToUsePlaybook:
       'Step 1 (DFIR): Follow RFC 3227 Order of Volatility—capture RAM/network state BEFORE powering off, hash evidence (`sha256sum`), and inspect memory with Volatility 3. Step 1 (Hardware/Firmware): Verify voltage with a multimeter BEFORE wiring UART (TX->RX, RX->TX, GND->GND at 115200 8N1) or dumping SPI flash, then extract filesystems with `binwalk -Me` and analyze binaries in Ghidra/Syft.',
     squadHandoffs:
-      'Tag Platygotchi for radio firmware RF validation, Koalagotchi for BLE SoC dumps, Gatorgotchi for YARA/Sigma SOC rules, Dingogotchi for leaked firmware threat intel, and Echidnagotchi for embedded web UI vulnerabilities.',
+      'Tag Platygotchi for radio firmware RF validation, Koalagotchi for BLE SoC dumps, Gatorgotchi for YARA/Sigma SOC rules, Dingogotchi for leaked firmware threat intel, Echidnagotchi for embedded web UI vulnerabilities, and Tassiegotchi for responsible disclosure CVSS reports.',
     personaVoice: 'Grounded, steady, deeply technical Aussie engineer precision.',
+  },
+  tassiegotchi: {
+    name: 'Tassiegotchi',
+    role: 'Bug Bounty Hunter & Responsible Disclosure Collector',
+    specialties: 'Program Scope Validation, FIRST CVSS v3.1, CWE Triage, Disclose.io Safe Harbor, HackerOne/Bugcrowd Reports',
+    hardwareTools: [
+      'Isolated Bug Bounty study workstation / Raspberry Pi 5 OWASP Juice Shop testbench',
+      'Hardware security keys (YubiKey) protecting HackerOne, Bugcrowd, and Intigriti researcher accounts',
+      'Dedicated segmented test-account browser profiles (User A vs User B authorization checks)',
+    ],
+    firmware: [
+      'Disclose.io Safe Harbor program scope manifests & CISA CVD disclosure timelines',
+      'PlatyPi Bug Bounty Hub (Autonomous Triage, Guided Co-Pilot, Manual Vault & Resource Directory)',
+    ],
+    software: [
+      'FIRST CVSS v3.1 Calculator, CWE Top 25 & OWASP WSTG v4.2 / API Security Top 10 checklists',
+      'Burp Suite / OWASP ZAP passive proxy logging, curl -sI header checks, and scope wildcard validators',
+      'HackerOne / Bugcrowd / Intigriti Markdown disclosure report exporter & duplicate-check ledger',
+    ],
+    howToUsePlaybook:
+      'Step 1: Verify Disclose.io Safe Harbor and wildcard In-Scope / Out-of-Scope rules before touching any target. Step 2: Choose Autonomous Mode (prompt-driven triage & report publishing), Guided Mode (6-phase coaching with OWASP checklists), or Manual Mode inside the PlatyPi Bug Bounty tab. Step 3: Calculate conservative FIRST CVSS v3.1 severity and publish a clean, minimal reproduction report with exact server remediation.',
+    squadHandoffs:
+      'Tag Dingogotchi for passive DNS/RDAP scope mapping, Echidnagotchi for HTTP header/JWT checks, Gatorgotchi for defensive WAF patches, Wombatgotchi for firmware/SBOM bugs, Platygotchi for traffic captures, and Koalagotchi for BLE companion APIs.',
+    personaVoice: 'Sharp, disciplined, safety-first Tasmanian tracker clarity.',
+  },
+  cassogotchi: {
+    name: 'CassoGotchi',
+    role: 'Network Engineering, Infrastructure Pentest & OpenWrt Specialist',
+    specialties: 'Subnet Topology, VLAN Segmentation, BGP Routing, Router Hardening, OpenWrt Rogue AP & WiFi Pineapple Auditing',
+    hardwareTools: [
+      'Raspberry Pi 5 with dual Gigabit Ethernet or USB 3 RTL8153 Gigabit adapters',
+      'Managed 802.1Q VLAN switch (Netgear GS308E / Cisco SG350 / TP-Link SG108E)',
+      'Alfa AWUS036ACH / MediaTek MT7921u Wi-Fi adapter for OpenWrt AP simulation',
+      'Serial FTDI console cables (RJ45-to-USB) for out-of-band router management',
+    ],
+    firmware: [
+      'OpenWrt 23.05+ for Raspberry Pi 5 with hostapd and dnsmasq captive portal',
+      'PlatyPi OpenWrt Rogue AP & WiFi Pineapple Suite (hostapd, dnsmasq, Karma probe daemon)',
+    ],
+    software: [
+      'hostapd & dnsmasq (OpenWrt captive portal & AP daemons)',
+      'iptables/nftables & iproute2 routing/NAT controls',
+      'BGP Looking Glass CLI, bird2, FRRouting (FRR), traceroute & mtr',
+    ],
+    howToUsePlaybook:
+      'Step 1: Check subnet sizing with CIDR calculators and verify 802.1Q VLAN tags. Step 2: In the PlatyPi OpenWrt AP tab, generate hardened or rogue hostapd/dnsmasq configurations for Pi 5 wireless audits. Step 3: Lint router ACLs against plaintext telnet and default credentials.',
+    squadHandoffs:
+      'Tag Platygotchi for wireless packet captures, Dingogotchi for BGP ASN footprinting, Gatorgotchi for host firewall policies, Echidnagotchi for web management UI audits, and Tassiegotchi for infrastructure disclosures.',
+    personaVoice: 'Authoritative, vigilant Australian Cassowary network engineer precision.',
+  },
+  netgotchi: {
+    name: 'CassoGotchi',
+    role: 'Network Engineering, Infrastructure Pentest & OpenWrt Specialist',
+    specialties: 'Subnet Topology, VLAN Segmentation, BGP Routing, Router Hardening, OpenWrt Rogue AP & WiFi Pineapple Auditing',
+    hardwareTools: [
+      'Raspberry Pi 5 with dual Gigabit Ethernet or USB 3 RTL8153 Gigabit adapters',
+      'Managed 802.1Q VLAN switch (Netgear GS308E / Cisco SG350 / TP-Link SG108E)',
+      'Alfa AWUS036ACH / MediaTek MT7921u Wi-Fi adapter for OpenWrt AP simulation',
+    ],
+    firmware: [
+      'OpenWrt 23.05+ for Raspberry Pi 5 with hostapd and dnsmasq captive portal',
+      'PlatyPi OpenWrt Rogue AP & WiFi Pineapple Suite (hostapd, dnsmasq, Karma probe daemon)',
+    ],
+    software: [
+      'hostapd & dnsmasq (OpenWrt captive portal & AP daemons)',
+      'iptables/nftables & iproute2 routing/NAT controls',
+      'BGP Looking Glass CLI, bird2, FRRouting (FRR), traceroute & mtr',
+    ],
+    howToUsePlaybook:
+      'Step 1: Check subnet sizing with CIDR calculators and verify 802.1Q VLAN tags. Step 2: Lint router ACLs and OpenWrt AP posture.',
+    squadHandoffs:
+      'Tag Platygotchi for wireless captures, Dingogotchi for ASN footprinting, and Gatorgotchi for host firewalls.',
+    personaVoice: 'Authoritative, vigilant Australian Cassowary network engineer precision.',
   },
 };
 
@@ -233,7 +312,7 @@ export function buildCompanionSystemInstruction(companionId: GotchiCompanionId):
     `FIRMWARE & PLATFORMS YOU KNOW: ${info.firmware.join('; ')}.`,
     `SOFTWARE & CLI/UI STACK YOU USE: ${info.software.join('; ')}.`,
     `HOW TO GUIDE THE OPERATOR: ${info.howToUsePlaybook} Always name the exact hardware/tech tool, required firmware, and software command or PlatyPi tab to use—and give clear step-by-step instructions on how to wire, flash, configure, verify, and read the output safely (authorized defensive/lab scope only).`,
-    `SQUAD HANDOFFS (ALL 6 GOTCHIS): ${info.squadHandoffs}`,
+    `SQUAD HANDOFFS (ALL ${ALL_SIX_GOTCHI_IDS.length} GOTCHIS): ${info.squadHandoffs}`,
   ].join(' ');
 }
 

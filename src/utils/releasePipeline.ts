@@ -21,7 +21,6 @@ import {
   PLATYPI_LINUX_DESKTOP,
   toWindowsCrlf,
   USB_QUICKSTART_TXT,
-  VENTOY_JSON_TEMPLATE,
   type ZipInputEntry,
 } from './zipBuilder.ts';
 import {
@@ -138,7 +137,7 @@ import {
 import {
   buildAllVariantBootPackEntries,
   buildOneShotUsbRootEntries,
-  buildVentoyIsosReadmeTxt,
+  buildBootIsosReadmeTxt,
   summarizeVariantFolderEntries,
   type VariantBootPackSectionSummary,
 } from './variantBootPackBuilder.ts';
@@ -293,8 +292,6 @@ const RELEASE_BUILDER_SOURCE_FILES = [
   'src/utils/offlinePwaStub.ts',
 ] as const;
 
-export const PLATYPI_VENTOY_MASTER_PKG_FILENAME = 'PlatyPi-Ventoy-Master-Pkg.zip';
-
 export const EXPECTED_RELEASE_FILENAMES = [
   'PlatyPi.apk',
   'PlatyPi.exe',
@@ -309,7 +306,6 @@ export const EXPECTED_RELEASE_FILENAMES = [
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   'PlatyPi-Android-APK-Kit.zip',
   'PlatyPi-USB.zip',
-  PLATYPI_VENTOY_MASTER_PKG_FILENAME,
 ] as const;
 
 const ALLOWED_WEB_EXTS = new Set([
@@ -541,6 +537,112 @@ export function computeReleaseSourceFingerprint(rootDir: string): string {
 
 const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
   window.__PLATYPI_OFFLINE_APK__ = true;
+  function escapeBootHtml(text) {
+    return String(text || 'Unknown initialization error')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+  function showBootFailurePanel(title, detail) {
+    try {
+      var rootEl = document.getElementById('root');
+      if (!rootEl) return;
+      var bootMarker = rootEl.querySelector ? rootEl.querySelector('[data-platypi-boot-shell="1"]') : null;
+      if (window.__PLATYPI_REACT_MOUNTED__ && !bootMarker) return;
+      rootEl.innerHTML =
+        '<div style="min-height:100vh;padding:24px;background:#090C10;color:#EDF2F7;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;">' +
+          '<div style="max-width:560px;margin:24px auto;padding:20px;border-radius:14px;border:1px solid #334155;background:#11161D;">' +
+            '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;font-weight:700;">PlatyPi Offline Boot Recovery</div>' +
+            '<h1 style="margin:8px 0 10px;font-size:20px;line-height:1.3;color:#F8FAFC;">' + escapeBootHtml(title) + '</h1>' +
+            '<pre style="white-space:pre-wrap;word-break:break-word;background:#090C10;border:1px solid #1E293B;border-radius:10px;padding:12px;font-size:12px;color:#FCA5A5;margin:0 0 16px;">' + escapeBootHtml(detail) + '</pre>' +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+              '<button type="button" id="platypi-boot-reset-btn" style="padding:10px 14px;border-radius:10px;border:1px solid #38BDF8;background:#0284C7;color:#FFFFFF;font-weight:600;font-size:13px;">Reset Cache &amp; Reload</button>' +
+              '<button type="button" id="platypi-boot-retry-btn" style="padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1E293B;color:#E2E8F0;font-weight:600;font-size:13px;">Retry</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      var resetBtn = document.getElementById('platypi-boot-reset-btn');
+      if (resetBtn) {
+        resetBtn.onclick = function() {
+          try { window.localStorage && window.localStorage.clear(); } catch (e) {}
+          try { window.sessionStorage && window.sessionStorage.clear(); } catch (e) {}
+          window.location.reload();
+        };
+      }
+      var retryBtn = document.getElementById('platypi-boot-retry-btn');
+      if (retryBtn) {
+        retryBtn.onclick = function() { window.location.reload(); };
+      }
+    } catch (renderErr) {}
+  }
+  try {
+    window.addEventListener('error', function(ev) {
+      var msg = (ev && (ev.message || (ev.error && ev.error.stack))) || 'Unhandled script error during offline boot';
+      showBootFailurePanel('PlatyPi failed to initialize offline UI', msg);
+    });
+    window.addEventListener('unhandledrejection', function(ev) {
+      var reason = ev && ev.reason;
+      var msg = (reason && (reason.stack || reason.message)) || String(reason || 'Unhandled promise rejection');
+      showBootFailurePanel('PlatyPi offline startup interrupted', msg);
+    });
+    setTimeout(function() {
+      var rootEl = document.getElementById('root');
+      var stillBooting = rootEl && rootEl.querySelector && rootEl.querySelector('[data-platypi-boot-shell="1"]');
+      if (stillBooting && !window.__PLATYPI_REACT_MOUNTED__) {
+        showBootFailurePanel(
+          'Offline UI bundle did not finish mounting',
+          'The embedded web bundle (offline-app.js) did not mount within 6 seconds on this Android WebView. Tap Reset Cache & Reload or Retry.'
+        );
+      }
+    }, 6000);
+  } catch (e) {}
+
+  try {
+    var __lsProbeKey = '__platypi_ls_probe__';
+    window.localStorage.setItem(__lsProbeKey, '1');
+    window.localStorage.removeItem(__lsProbeKey);
+  } catch (storageErr) {
+    var __memStore = Object.create(null);
+    var __memApi = {
+      getItem: function(k) { var sk = String(k); return Object.prototype.hasOwnProperty.call(__memStore, sk) ? __memStore[sk] : null; },
+      setItem: function(k, v) { __memStore[String(k)] = String(v); },
+      removeItem: function(k) { delete __memStore[String(k)]; },
+      clear: function() { __memStore = Object.create(null); },
+      key: function(i) { var ks = Object.keys(__memStore); return i >= 0 && i < ks.length ? ks[i] : null; }
+    };
+    try {
+      Object.defineProperty(__memApi, 'length', { get: function() { return Object.keys(__memStore).length; } });
+      Object.defineProperty(window, 'localStorage', { configurable: true, get: function() { return __memApi; } });
+      Object.defineProperty(window, 'sessionStorage', { configurable: true, get: function() { return __memApi; } });
+    } catch (defErr) {}
+  }
+
+  // Android native file download bridge for offline WebView
+  window.beginFileSave = window.beginFileSave || function(filename, mimeType, totalBytes) {
+    try {
+      if (window.Android && typeof window.Android.beginFileSave === 'function') {
+        return window.Android.beginFileSave(filename, mimeType, totalBytes);
+      }
+    } catch (e) {}
+    return 'browser-' + Date.now();
+  };
+  window.appendFileChunk = window.appendFileChunk || function(saveId, chunkBase64) {
+    try {
+      if (window.Android && typeof window.Android.appendFileChunk === 'function') {
+        return window.Android.appendFileChunk(saveId, chunkBase64);
+      }
+    } catch (e) {}
+    return true;
+  };
+  window.finishFileSave = window.finishFileSave || function(saveId) {
+    try {
+      if (window.Android && typeof window.Android.finishFileSave === 'function') {
+        return window.Android.finishFileSave(saveId);
+      }
+    } catch (e) {}
+    return true;
+  };
+
   var forceOfflineShim = !!(window.location && window.location.search && window.location.search.indexOf('offlineShim=1') !== -1);
   if (!forceOfflineShim && window.location && window.location.protocol !== 'file:') return;
 
@@ -587,7 +689,7 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
       : (input && typeof input.url === 'string' ? input.url : String(input || ''));
     var url = rawUrl;
     try {
-      if (/^https?:\/\//i.test(rawUrl) && typeof URL === 'function') {
+      if (rawUrl && (rawUrl.indexOf('http://') === 0 || rawUrl.indexOf('https://') === 0) && typeof URL === 'function') {
         var parsedU = new URL(rawUrl);
         if (parsedU.pathname && parsedU.pathname.indexOf('/api/') === 0) {
           url = parsedU.pathname + parsedU.search;
@@ -715,7 +817,7 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
         return jsonResp({
           ok: false,
           offline: true,
-          error: 'Offline Android APK mode: live DNS/RDAP network lookups require a local PlatyPi host server (Pi 5, desktop, or Termux). All OSINT playbooks, checklists, and Ventoy guides work 100% offline.'
+          error: 'Offline Android APK mode: live DNS/RDAP network lookups require a local PlatyPi host server (Pi 5, desktop, or Termux). All OSINT playbooks, checklists, and Raspberry Pi 5 OS guides work 100% offline.'
         }, 200);
       }
       if (url.indexOf('/api/wifi-adapters/missing-drivers') === 0) {
@@ -833,6 +935,36 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           history: []
         });
       }
+      if (url.indexOf('/api/pi5-runtime/telemetry') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          platform: 'android',
+          arch: 'arm64',
+          isPi5Hardware: false,
+          boardModel: 'Android Offline APK',
+          cpuCores: (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 4,
+          cpuLoadPercent: 0,
+          memoryUsedMb: 0,
+          memoryTotalMb: 0,
+          memoryUsagePercent: 0,
+          cpuTempC: null,
+          uptimeSec: 0,
+          bindUrls: ['http://127.0.0.1:3000'],
+          discoveriesCount: 0,
+          executableVersion: '1.1.0-offline-apk',
+          recommendedProfile: 'balanced',
+          sampledAtIso: new Date().toISOString()
+        });
+      }
+      if (url.indexOf('/api/flash-drive/drives') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          drives: [],
+          note: 'Use the Android USB-C OTG Mass-Storage Flasher below to scan and flash your microSD or NVMe reader directly.'
+        });
+      }
       if (url.indexOf('/api/system/health') === 0) {
         return jsonResp({
           ok: true,
@@ -883,7 +1015,6 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
         });
       }
       if (
-        url.indexOf('/api/ventoy-master-pkg') === 0 ||
         url.indexOf('/api/portable-bundle') === 0 ||
         url.indexOf('/api/android-apk') === 0 ||
         url.indexOf('/api/installer/') === 0 ||
@@ -1079,8 +1210,16 @@ export function buildOfflineWebViewAssetsSync(
     <title>PlatyPi — Local Offline Companion</title>
     ${cssLinks.join('\n    ')}
   </head>
-  <body class="bg-[#090C10] text-[#EDF2F7]">
-    <div id="root"></div>
+  <body class="bg-[#090C10] text-[#EDF2F7]" style="margin:0;background:#090C10;color:#EDF2F7;">
+    <div id="root">
+      <div data-platypi-boot-shell="1" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#090C10;color:#EDF2F7;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;">
+        <div style="max-width:420px;width:100%;padding:20px;border-radius:14px;border:1px solid #1E293B;background:#11161D;text-align:center;">
+          <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;font-weight:700;">PlatyPi OS 1.1</div>
+          <div style="margin-top:8px;font-size:18px;font-weight:600;color:#F8FAFC;">Loading Offline Companion...</div>
+          <div style="margin-top:6px;font-size:13px;color:#94A3B8;">Initializing Gotchi Workbench &amp; Android USB-C OTG Flasher</div>
+        </div>
+      </div>
+    </div>
     <script>${OFFLINE_WEBVIEW_SHIM_JS}</script>
     <script src="./offline-app.js"></script>
   </body>
@@ -1209,8 +1348,6 @@ export function buildPortableSystemEntries(
         { path: 'Download-AI-Models.bat', content: toWindowsCrlf(DOWNLOAD_AI_MODELS_WIN_BAT) },
         { path: 'Download-AI-Models.sh', content: DOWNLOAD_AI_MODELS_SH },
         { path: 'Download-AI-Models-macOS.command', content: DOWNLOAD_AI_MODELS_SH },
-        { path: 'platypi_system/.ventoyignore', content: '# Tells Ventoy bootloader to skip scanning platypi_system\n' },
-        { path: 'platypi_system/VENTOY-SETUP.json', content: VENTOY_JSON_TEMPLATE },
       ]
     : [];
 
@@ -1382,7 +1519,7 @@ fi
 echo "[OK] PlatyPi flash drive SHA-256 verification passed."
 `;
 
-function collectVentoyMasterEntries(params: {
+function collectMultiOsMasterEntries(params: {
   rootDir: string;
   versionName: string;
   versionCode: number;
@@ -1406,7 +1543,7 @@ function collectVentoyMasterEntries(params: {
   const modelsManifestJson = buildModelsVaultManifestJson();
   const modelsReadmeTxt = toWindowsCrlf(buildModelsVaultReadmeTxt());
 
-  // 1. Root Ventoy stick launchers & Model Vault helpers (also serves directly as the complete Portable USB layout)
+  // 1. Root multi-OS portable launchers & Model Vault helpers
   const rootLauncherNames = new Set([
     'PlatyPi.exe',
     'PlatyPi.apk',
@@ -1431,7 +1568,6 @@ function collectVentoyMasterEntries(params: {
   addEntry('platypi-vault.sh', vaultScript);
   addEntry('VERIFY-FLASH-DRIVE.bat', toWindowsCrlf(VERIFY_FLASH_DRIVE_BAT));
   addEntry('verify-flash-drive.sh', VERIFY_FLASH_DRIVE_SH);
-  addEntry('ventoy/ventoy.json', VENTOY_JSON_TEMPLATE);
 
   // 2. downloads/ — specialized secondary kits, imager manifest, vault script, & crest
   const secondaryDownloadNames = new Set([
@@ -1448,7 +1584,6 @@ function collectVentoyMasterEntries(params: {
   addEntry('downloads/PlatyPi-Android-APK-Kit.zip', androidKitZip, false);
   downloadChecksumTargets.push({ name: 'downloads/PlatyPi-Android-APK-Kit.zip', buf: androidKitZip });
   addEntry('downloads/platypi-vault.sh', vaultScript);
-  addEntry('downloads/.ventoyignore', '# Keep Ventoy bootloader from scanning helper kits\n');
 
   const firmwareCrestAbs = path.resolve(rootDir, 'src', 'assets', 'images', 'platypi_firmware_logo_1796663874803.jpg');
   if (fs.existsSync(firmwareCrestAbs)) {
@@ -1458,8 +1593,8 @@ function collectVentoyMasterEntries(params: {
     'downloads/README-DOWNLOADS.txt',
     toWindowsCrlf(
       [
-        'PlatyPi Ventoy Master Package — Downloads Directory Index',
-        '=========================================================',
+        'PlatyPi Multi-OS Master Package — Downloads Directory Index',
+        '===========================================================',
         '',
         'In this folder (downloads/):',
         `  - ${PLATYPI_RPI_SD_KIT_FILENAME}   (Raspberry Pi 4 & Pi 5 SD card OS builder kit)`,
@@ -1468,7 +1603,7 @@ function collectVentoyMasterEntries(params: {
         '  - platypi-vault.sh             (Cross-platform Model Vault downloader/verifier)',
         '  - PlatyPi-Firmware-Logo.jpg    (Official Gotchi Evolution Triad crest)',
         '',
-        'At the root of this Ventoy Master Package (one level up):',
+        'At the root of this PlatyPi package (one level up):',
         '  - PlatyPi.apk                  (100% local offline signed Android APK)',
         '  - PlatyPi.exe                  (Windows 11 / 10 portable & tray launcher)',
         '  - PlatyPi-macOS.command        (Apple Silicon & Intel macOS launcher)',
@@ -1486,11 +1621,9 @@ function collectVentoyMasterEntries(params: {
   );
 
   // 3. wireshark/ & images/ — driver helpers + every Gotchi 3D art render & OS/PWA icon asset
-  addEntry('wireshark/.ventoyignore', '# Keep Ventoy bootloader from scanning driver scripts\n');
   addEntry('wireshark/install_wireshark_npcap_win.bat', toWindowsCrlf(INSTALL_WIRESHARK_NPCAP_WIN_BAT));
   addEntry('wireshark/install_wireshark_pi5.sh', INSTALL_WIRESHARK_PI5_SH);
 
-  addEntry('images/.ventoyignore', '# Keep Ventoy bootloader from scanning image assets\n');
   for (const img of collectDirEntriesByExt(rootDir, 'src/assets/images', 'images/gotchi-3d', ALLOWED_STATIC_ASSET_EXTS)) {
     addEntry(img.path, img.content);
   }
@@ -1498,24 +1631,20 @@ function collectVentoyMasterEntries(params: {
     addEntry(icon.path, icon.content);
   }
 
-  // 4. platypi_system/ — full offline runtime, web dist/, public icons, models manifest, & .ventoyignore
-  addEntry('platypi_system/.ventoyignore', '# Tells Ventoy bootloader to skip scanning platypi_system\n');
-  addEntry('platypi_system/VENTOY-SETUP.json', VENTOY_JSON_TEMPLATE);
+  // 4. platypi_system/ — full offline runtime, web dist/, public icons, & models manifest
   for (const core of portableCoreEntries) {
     addEntry(core.path, core.content);
   }
 
-  // 5. models/ quick access mirror & .ventoyignore
-  addEntry('models/.ventoyignore', '# Keep Ventoy bootloader from scanning AI model weights\n');
+  // 5. models/ quick access mirror
   addEntry('models/README-AI-MODELS.txt', modelsReadmeTxt);
   addEntry('models/models-manifest.json', modelsManifestJson);
 
-  // 6. SHA256SUMS.txt & START-HERE-VENTOY-MASTER.txt
+  // 6. SHA256SUMS.txt & START-HERE-PLATYPI.txt
   const checksumTargets: Array<{ name: string; buf: Buffer }> = [
     ...rootChecksumTargets,
     ...downloadChecksumTargets,
     { name: 'platypi-vault.sh', buf: Buffer.from(vaultScript, 'utf8') },
-    { name: 'ventoy/ventoy.json', buf: Buffer.from(VENTOY_JSON_TEMPLATE, 'utf8') },
     { name: 'wireshark/install_wireshark_pi5.sh', buf: Buffer.from(INSTALL_WIRESHARK_PI5_SH, 'utf8') },
   ];
   const sha256Lines = checksumTargets
@@ -1528,22 +1657,22 @@ function collectVentoyMasterEntries(params: {
 
   const startHereTxt = [
     '===============================================================================',
-    `PlatyPi OS 1.1: Reliable Offline Edition — Ventoy Master Package (v${versionName})`,
+    `PlatyPi OS 1.1: Reliable Offline Edition — Multi-OS Package (v${versionName})`,
     `Build Code: ${versionCode} | Built At: ${builtAt}`,
     '===============================================================================',
     '',
-    'WHAT IS IN THIS MASTER PACKAGE:',
-    '  1. Root OS Launchers, Portable USB Runtime & 100% Local Offline Android APK:',
+    'WHAT IS IN THIS PACKAGE:',
+    '  1. Root OS Launchers, Portable Runtime & 100% Local Offline Android APK:',
     '     - PlatyPi.exe               (Windows 11 / 10 portable & tray launcher)',
     '     - Launch-PlatyPi.bat        (Windows auto-installer into %LOCALAPPDATA%\\PlatyPi)',
     '     - PlatyPi-macOS.command     (Apple Silicon M1-M4 & Intel macOS launcher)',
     '     - PlatyPi-Kali.run          (Kali Linux launcher)',
     '     - PlatyPi-Parrot.run        (Parrot OS launcher)',
-    '     - PlatyPi-PiOS.run          (Raspberry Pi OS USB launcher)',
+    '     - PlatyPi-PiOS.run          (Raspberry Pi OS launcher)',
     '     - PlatyPi-Termux.sh         (Android Termux server launcher)',
     '     - Launch-PlatyPi.sh         (Universal Unix OS auto-detect launcher)',
     '     - PlatyPi.apk               (100% local offline Android app — no web link)',
-    '     - VERIFY-FLASH-DRIVE.bat/.sh (Verify SHA256SUMS.txt integrity on stick)',
+    '     - VERIFY-FLASH-DRIVE.bat/.sh (Verify SHA256SUMS.txt integrity)',
     '     - platypi_system/           (Complete offline web UI + portable-server.mjs)',
     '  2. downloads/ — Secondary hardware kits & manifests:',
     '     - PlatyPi-Pi4-Pi5-SD-Kit.zip (Raspberry Pi 4 & Pi 5 SD card OS builder kit)',
@@ -1553,38 +1682,25 @@ function collectVentoyMasterEntries(params: {
     '     - PlatyPi-Firmware-Logo.jpg (Official Gotchi Evolution Triad crest)',
     '  3. wireshark/ — Windows Npcap & Raspberry Pi 5 Wireshark helper installers',
     '  4. images/ — All 3D Gotchi character renders + OS icons (.ico, .icns, .png, .svg)',
-    '  5. ventoy/ventoy.json + .ventoyignore markers — Keeps Ventoy ISO menu clean',
-    '  6. models/ + Download-AI-Models.* — Resume-capable Hugging Face GGUF vault tools',
-    '  7. SHA256SUMS.txt — Cryptographic hashes for every bundled package',
+    '  5. models/ + Download-AI-Models.* — Resume-capable Hugging Face GGUF vault tools',
+    '  6. SHA256SUMS.txt — Cryptographic hashes for every bundled package',
     '',
-    'HOW TO USE ON YOUR VENTOY USB DRIVE:',
-    '  - Extract this entire archive onto the root of your exFAT Ventoy drive.',
-    '  - Run directly off the USB flash drive over Windows, macOS, Kali, Parrot, or Pi OS,',
-    '    install permanently via Launch-PlatyPi.*, or sideload PlatyPi.apk via USB-C OTG.',
+    'FLAGSHIP RASPBERRY PI 5 OS & PORTABLE USAGE:',
+    '  - For dedicated hardware, flash our Flagship Raspberry Pi 5 OS from the Pi 5 OS tab.',
+    '  - Or run portably over Windows, macOS, Kali, Parrot, or Pi OS, install permanently',
+    '    via Launch-PlatyPi.*, or sideload PlatyPi.apk on Android.',
     '===============================================================================',
     '',
   ].join('\n');
-  addEntry('START-HERE-VENTOY-MASTER.txt', toWindowsCrlf(startHereTxt));
+  addEntry('START-HERE-PLATYPI.txt', toWindowsCrlf(startHereTxt));
 
   return Array.from(entryMap.values());
-}
-
-function buildVentoyMasterPackageBuffer(params: {
-  rootDir: string;
-  versionName: string;
-  versionCode: number;
-  builtAt: string;
-  portableCoreEntries: ZipInputEntry[];
-  outputsExcludingMaster: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }>;
-  androidKitZip: Buffer;
-}): Buffer {
-  return buildZipArchive(collectVentoyMasterEntries(params));
 }
 
 /**
  * Rebuilds every pre-built release file (100% local offline PlatyPi.apk, PlatyPi.exe,
  * macOS, Kali, Parrot, Pi OS, Termux, universal Launch-PlatyPi scripts, Pi 5/4 SD Kit,
- * PlatyPi-USB.zip, and PlatyPi-Ventoy-Master-Pkg.zip) inside `releases/`.
+ * and PlatyPi-USB.zip) inside `releases/`.
  */
 export function buildAllReleaseFiles(
   rootDir: string,
@@ -1674,19 +1790,8 @@ export function buildAllReleaseFiles(
     { filename: 'PlatyPi-USB.zip', os: 'all-usb', kind: 'usb-bundle', buffer: usbZip },
   ];
 
-  const ventoyMasterZip = buildVentoyMasterPackageBuffer({
-    rootDir,
-    versionName: apk.versionName,
-    versionCode: apk.versionCode,
-    builtAt,
-    portableCoreEntries,
-    outputsExcludingMaster: baseOutputs,
-    androidKitZip,
-  });
-
   const outputs: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }> = [
     ...baseOutputs,
-    { filename: PLATYPI_VENTOY_MASTER_PKG_FILENAME, os: 'ventoy-master', kind: 'ventoy-master', buffer: ventoyMasterZip },
   ];
 
   const writeAtomic = (targetPath: string, data: Buffer | string) => {
@@ -2105,7 +2210,6 @@ export interface DirectFlashDriveProvisionParams {
   includeAndroidKit?: boolean;
   includeOfflineApk?: boolean;
   includeWiresharkDrivers?: boolean;
-  includeVentoyIgnoreConfig?: boolean;
   workspaceSnapshotJson?: string | null;
   captureExports?: Array<{ filename: string; content: string }>;
 }
@@ -2120,7 +2224,6 @@ export interface CustomFlashDriveZipParams {
   includeAndroidKit: boolean;
   includeOfflineApk: boolean;
   includeWiresharkDrivers: boolean;
-  includeVentoyIgnoreConfig: boolean;
   workspaceSnapshotJson?: string | null;
   captureExports?: Array<{ filename: string; content: string }>;
 }
@@ -2162,7 +2265,7 @@ function loadMasterEntriesForPackaging(rootDir: string): {
   const releasesDir = path.join(rootDir, 'releases');
 
   const releaseFileNames = EXPECTED_RELEASE_FILENAMES.filter(
-    (name) => name !== 'PlatyPi-USB.zip' && name !== PLATYPI_VENTOY_MASTER_PKG_FILENAME
+    (name) => name !== 'PlatyPi-USB.zip'
   );
   const outputsExcludingMaster: Array<{
     filename: string;
@@ -2202,7 +2305,7 @@ function loadMasterEntriesForPackaging(rootDir: string): {
     releaseInfoJson
   );
 
-  const masterEntries = collectVentoyMasterEntries({
+  const masterEntries = collectMultiOsMasterEntries({
     rootDir,
     versionName: manifest.versionName,
     versionCode: manifest.versionCode,
@@ -2434,8 +2537,7 @@ export function buildEditionFolderBundleBuffer(
 
   const rootUsbEntries = buildOneShotUsbRootEntries(
     editionId,
-    manifest.versionName,
-    VENTOY_JSON_TEMPLATE
+    manifest.versionName
   );
 
   const prefixedEntries: ZipInputEntry[] = [
@@ -2478,7 +2580,6 @@ export function provisionFlashDriveDirectorySync(
     includeAndroidKit = true,
     includeOfflineApk = true,
     includeWiresharkDrivers = true,
-    includeVentoyIgnoreConfig = true,
     workspaceSnapshotJson = null,
     captureExports = [],
   } = params;
@@ -2506,12 +2607,6 @@ export function provisionFlashDriveDirectorySync(
     if (!includeWiresharkDrivers && (p.startsWith('wireshark/') || p.startsWith('images/'))) {
       return false;
     }
-    if (
-      !includeVentoyIgnoreConfig &&
-      (p.startsWith('ventoy/') || p.endsWith('.ventoyignore'))
-    ) {
-      return false;
-    }
     return true;
   });
 
@@ -2520,7 +2615,7 @@ export function provisionFlashDriveDirectorySync(
       ...buildEditionSupplementalEntries(editionId, manifest),
       {
         path: 'ISOs/PUT-BOOTABLE-ISOS-HERE.txt',
-        content: buildVentoyIsosReadmeTxt(editionId, manifest.versionName),
+        content: buildBootIsosReadmeTxt(editionId, manifest.versionName),
       },
       ...masterEntries,
     ];
@@ -2570,11 +2665,6 @@ export function provisionFlashDriveDirectorySync(
   if (captureExports.length > 0) {
     const capturesDir = path.join(targetDir, 'captures');
     fs.mkdirSync(capturesDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(capturesDir, '.ventoyignore'),
-      '# Keep Ventoy bootloader from scanning captures\n'
-    );
-    filesWritten += 1;
     for (const item of captureExports) {
       const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
       if (!safeName) continue;
@@ -2657,7 +2747,6 @@ export function buildCustomFlashDriveZipBufferSync(
     includeAndroidKit,
     includeOfflineApk,
     includeWiresharkDrivers,
-    includeVentoyIgnoreConfig,
     workspaceSnapshotJson = null,
     captureExports = [],
   } = params;
@@ -2690,18 +2779,10 @@ export function buildCustomFlashDriveZipBufferSync(
     if (!includeWiresharkDrivers && (p.startsWith('wireshark/') || p.startsWith('images/'))) {
       return false;
     }
-    if (!includeVentoyIgnoreConfig && (p.startsWith('ventoy/') || p.endsWith('.ventoyignore'))) {
-      return false;
-    }
     return true;
   });
 
-  const supplemental = buildEditionSupplementalEntries(editionId, manifest).filter((entry) => {
-    if (!includeVentoyIgnoreConfig && entry.path.endsWith('.ventoyignore')) {
-      return false;
-    }
-    return true;
-  });
+  const supplemental = buildEditionSupplementalEntries(editionId, manifest);
 
   const customManifestJson = JSON.stringify(
     {
@@ -2718,7 +2799,6 @@ export function buildCustomFlashDriveZipBufferSync(
         piSdKit: includePiSdKit,
         androidSourceKit: includeAndroidKit,
         wiresharkDrivers: includeWiresharkDrivers,
-        ventoyIgnoreConfig: includeVentoyIgnoreConfig,
         workspaceSnapshot: Boolean(workspaceSnapshotJson && workspaceSnapshotJson.trim().length > 2),
         capturesCount: captureExports.length,
       },
@@ -2738,14 +2818,8 @@ export function buildCustomFlashDriveZipBufferSync(
 
   const rootUsbEntries = buildOneShotUsbRootEntries(
     editionId,
-    manifest.versionName,
-    VENTOY_JSON_TEMPLATE
-  ).filter((entry) => {
-    if (!includeVentoyIgnoreConfig && (entry.path.startsWith('ventoy/') || entry.path.endsWith('.ventoyignore'))) {
-      return false;
-    }
-    return true;
-  });
+    manifest.versionName
+  );
 
   const prefixedEntries: ZipInputEntry[] = [
     ...rootUsbEntries,
@@ -2767,12 +2841,6 @@ export function buildCustomFlashDriveZipBufferSync(
   }
 
   if (captureExports.length > 0) {
-    if (includeVentoyIgnoreConfig) {
-      prefixedEntries.push({
-        path: 'captures/.ventoyignore',
-        content: '# Keep Ventoy bootloader from scanning captures\n',
-      });
-    }
     for (const item of captureExports.slice(0, 100)) {
       const safeName = path.basename(item.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
       if (!safeName) continue;

@@ -20,7 +20,7 @@ export interface SignedArtifactEntry {
   os: string;
   bytes: number;
   sha256: string;
-  kind?: 'apk' | 'apk-kit' | 'installer' | 'usb-bundle' | 'pi-sd-kit' | 'launcher' | 'manifest' | 'ventoy-master';
+  kind?: 'apk' | 'apk-kit' | 'installer' | 'usb-bundle' | 'pi-sd-kit' | 'launcher' | 'manifest';
 }
 
 export interface ModelCompatibilityEntry {

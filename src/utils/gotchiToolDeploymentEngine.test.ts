@@ -10,7 +10,7 @@ import {
   evaluateToolGotchiProfile,
 } from './gotchiToolDeploymentEngine';
 
-test('buildAllToolGotchiProfiles computes 6-Gotchi proficiency ratings for every PlatyPiOS tool', () => {
+test('buildAllToolGotchiProfiles computes 7-Gotchi proficiency ratings for every PlatyPiOS tool', () => {
   const profiles = buildAllToolGotchiProfiles();
   assert.equal(Object.keys(profiles).length, PLATYPI_TOOL_CATALOG.length);
 
@@ -20,7 +20,7 @@ test('buildAllToolGotchiProfiles computes 6-Gotchi proficiency ratings for every
   for (const tool of PLATYPI_TOOL_CATALOG) {
     const prof = profiles[tool.id];
     assert.ok(prof, `Missing Gotchi profile for ${tool.id}`);
-    assert.equal(prof.ratings.length, 6, `Tool ${tool.id} must rate all 6 Gotchis`);
+    assert.equal(prof.ratings.length, 8, `Tool ${tool.id} must rate all 8 Gotchis`);
     for (const r of prof.ratings) {
       assert.ok(r.score >= 25 && r.score <= 100, `Score out of range for ${tool.id}/${r.companionId}`);
       assert.equal(r.tier, classifyProficiencyTier(r.score));

@@ -348,7 +348,7 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
               {plan.leadCallout}
             </div>
 
-            {/* Interactive 6-Gotchi Squad Roster Toggle */}
+            {/* Interactive 7-Gotchi Squad Roster Toggle */}
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-semibold text-[#CBD5E1]">

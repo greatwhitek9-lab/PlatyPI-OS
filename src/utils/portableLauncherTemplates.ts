@@ -413,7 +413,7 @@ echo "============================================================"
 
 if [ ! -f "$SERVER_JS" ] || [ ! -f "$SYS_DIR/dist/index.html" ]; then
   echo "[!] Missing platypi_system/portable-server.mjs or dist/index.html."
-  echo "    Extract the ENTIRE PlatyPi-USB.zip archive into /PlatyPi on your Ventoy drive."
+  echo "    Extract the ENTIRE PlatyPi-USB.zip archive into /PlatyPi on your external drive."
   exit 1
 fi
 
@@ -467,25 +467,6 @@ cd "$SYS_DIR"
 exec "$NODE_BIN" "$SERVER_JS"
 `;
 
-export const VENTOY_JSON_TEMPLATE = `{
-  "control": [
-    { "VTOY_DEFAULT_SEARCH_ROOT": "/PlatyPi-Images" },
-    { "VTOY_MENU_TIMEOUT": "15" }
-  ],
-  "theme": {
-    "display_mode": "GUI",
-    "gfxmode": "1920x1080"
-  },
-  "menu_alias": [
-    {
-      "image": "/PlatyPi-Images/PlatyPi-OS.img",
-      "alias": "PlatyPi OS Portable Image"
-    }
-  ],
-  "persistence": []
-}
-`;
-
 export const PLATYPI_LINUX_DESKTOP = `[Desktop Entry]
 Version=1.0
 Type=Application
@@ -497,55 +478,39 @@ Terminal=true
 Categories=Security;Network;Utility;
 `;
 
-export const USB_QUICKSTART_TXT = `PLATYPI OS — MULTI-VARIANT VENTOY USB, LOCAL AI MODELS & PERMANENT INSTALL HANDBOOK
+export const USB_QUICKSTART_TXT = `PLATYPI OS — RASPBERRY PI 5 FLAGSHIP, MULTI-OS PORTABLE KITS & ANDROID HANDBOOK
 =============================================================================
 
-DUAL-MODE ARCHITECTURE (PORTABLE OVER HOST OS + PERMANENT MACHINE INSTALL):
-Your Ventoy flash drive does NOT store raw Windows, macOS, or Linux host OS
-ISOs. Instead, it carries tailored PlatyPi OS variants that you can EITHER:
-  1) RUN PORTABLY RIGHT OFF THE FLASH DRIVE over any machine's existing OS
-     (zero changes to the host computer), OR
-  2) INSTALL PLATYPI OS PERMANENTLY onto that machine (copies PlatyPi + any
-     downloaded AI models locally so it works even with the USB unplugged —
-     or flash the dedicated Pi 5 / Pi 4 microSD OS Image Kit).
-
-Included PlatyPi OS Variants:
-  - PlatyPi OS for Windows       (PlatyPi.exe + Launch-PlatyPi.bat)
-  - PlatyPi OS for Mac           (PlatyPi-macOS.command + Launch-PlatyPi.sh)
+FLAGSHIP + COMPANION ARCHITECTURE:
+PlatyPi OS runs natively on Raspberry Pi 5 (microSD, USB 3.0 SSD, or PCIe
+NVMe HAT+) with a built-in Wi-Fi Hotspot (10.42.0.1:3000) and USB-C Ethernet
+Gadget (10.55.0.1:3000), plus portable / permanent host packages across:
+  - Flagship Raspberry Pi 5 OS   (PlatyPi-Pi5-Imager.sh + PlatyPi-Pi4-Pi5-SD-Kit.zip)
+  - Android Companion App        (PlatyPi.apk 100% local offline + Pi 5 SSH link)
   - PlatyPi OS for Kali Linux    (PlatyPi-Kali.run + Launch-PlatyPi.sh)
   - PlatyPi OS for Parrot OS     (PlatyPi-Parrot.run + Launch-PlatyPi.sh)
-  - PlatyPi OS for Raspberry Pi  (PlatyPi-PiOS.run + Pi 5/4 microSD SD Kit)
-  - PlatyPi OS for Android       (PlatyPi.apk 100% local offline + Termux)
+  - PlatyPi OS for Windows       (PlatyPi.exe + Launch-PlatyPi.bat)
+  - PlatyPi OS for Mac           (PlatyPi-macOS.command + Launch-PlatyPi.sh)
 
-PART 1 · PREPARE YOUR VENTOY FLASH DRIVE (CROSS-PLATFORM exFAT)
+PART 1 · RASPBERRY PI 5 FLAGSHIP SETUP (microSD / USB 3.0 SSD / NVMe HAT+)
 -----------------------------------------------------------------------------
-Recommended hardware: 64 GB+ USB 3.0+ flash drive (gives ~22 GB room for BOTH
-local Edge 4B + Big Brain 27B AI models alongside all PlatyPi OS variants!).
+Recommended hardware: Raspberry Pi 5 (4 GB / 8 GB / 16 GB) + 32 GB+ card/SSD.
+  1. Download PlatyPi-Pi5-Imager.sh or PlatyPi-Pi4-Pi5-SD-Kit.zip from the
+     Pi 5 OS or Guide tab inside PlatyPi.
+  2. Flash Raspberry Pi OS 64-bit Lite or run sudo bash PlatyPi-Pi5-Imager.sh
+     for custom Kali/Parrot apt integration, 5"/7" Pi Touch Display 2 auto-DPI
+     kiosk, Heltec T114 v2 udev rules, and built-in PlatyPi-5G hotspot.
 
-On Windows:
-  1. Download Ventoy from https://www.ventoy.net/en/download.html and Extract All.
-  2. Plug in your USB stick (back up existing files first — install formats it).
-  3. Right-click Ventoy2Disk.exe -> Run as administrator -> pick your USB stick.
-  4. Option -> Partition Style -> GPT | Partition Configuration -> exFAT.
-  5. Click Install -> confirm prompts -> wait for "successfully installed".
-
-On Linux:
-  1. Extract ventoy-1.x.xx-linux.tar.gz and verify your USB disk via:
-       lsblk -o NAME,SIZE,MODEL,TRAN
-  2. Initialize Ventoy (replace /dev/sdX with your actual USB disk):
-       sudo ./Ventoy2Disk.sh -i -g -s /dev/sdX
-
-PART 2 · LOAD ALL PLATYPI OS VARIANTS + LOCAL LLM & BIG BRAIN AI MODELS
+PART 2 · PORTABLE MULTI-OS BUNDLE + LOCAL AI MODEL VAULT (exFAT DRIVE)
 -----------------------------------------------------------------------------
-Step A — Extract PlatyPi-USB.zip into /PlatyPi/ on your Ventoy exFAT drive:
-  /ventoy/ventoy.json                 <- Optional clean Ventoy config
+Step A — Extract PlatyPi-USB.zip onto an exFAT external SSD/USB or workstation:
   /PlatyPi/
     PlatyPi.exe                       <- Portable PlatyPi OS for Windows
     PlatyPi-macOS.command             <- Portable PlatyPi OS for Mac
     PlatyPi-Kali.run                  <- Portable PlatyPi OS for Kali Linux
     PlatyPi-Parrot.run                <- Portable PlatyPi OS for Parrot OS
-    PlatyPi-PiOS.run                  <- Portable PlatyPi OS for Raspberry Pi OS
-    PlatyPi.apk                       <- PlatyPi OS for Android (100% offline)
+    PlatyPi-PiOS.run                  <- Raspberry Pi OS runtime launcher
+    PlatyPi.apk                       <- Maintained Android Companion APK
     PlatyPi-Termux.sh                 <- Optional Android Termux local backend
     Launch-PlatyPi.bat                <- Permanent Windows install + launch
     Launch-PlatyPi.sh                 <- Permanent Mac/Kali/Parrot/PiOS install
@@ -553,7 +518,6 @@ Step A — Extract PlatyPi-USB.zip into /PlatyPi/ on your Ventoy exFAT drive:
     Download-AI-Models-macOS.command  <- 1-Click Edge 4B & Big Brain downloader (Mac)
     Download-AI-Models.sh             <- 1-Click Edge 4B & Big Brain downloader (Linux/Pi)
     platypi_system/
-      .ventoyignore                   <- Keeps Ventoy's boot list clean
       models/                         <- AI Models Vault (.gguf files saved here!)
         README-AI-MODELS.txt          <- Direct Hugging Face links & setup guide
         models-manifest.json          <- Model metadata for Edge 4B & Big Brain 27B/14B
@@ -563,48 +527,26 @@ Step A — Extract PlatyPi-USB.zip into /PlatyPi/ on your Ventoy exFAT drive:
 
 Step B — Download Your Local LLM (Edge 4B) & Big Brain (27B / 14B) AI Models:
   Because the raw .gguf neural-network weights are ~5.0 GB (Gemma 4 E4B) plus
-  ~16.5 GB (Qwen 3.5 27B Big Brain) = ~21.5 GB total, they cannot fit inside the
-  ~29 MB PlatyPi-USB.zip web download. To pull them straight onto your Ventoy
-  stick into /PlatyPi/platypi_system/models/ (with resume support):
-    - On Windows      : Double-click /PlatyPi/Download-AI-Models.bat
-    - On Mac          : Right-click /PlatyPi/Download-AI-Models-macOS.command -> Open
-    - On Pi 5 / Linux : Run  bash /media/$USER/Ventoy/PlatyPi/Download-AI-Models.sh
+  ~16.5 GB (Qwen 3.5 27B Big Brain) = ~21.5 GB total, pull them straight into
+  platypi_system/models/ (with resume support):
+    - On Windows      : Double-click Download-AI-Models.bat
+    - On Mac          : Right-click Download-AI-Models-macOS.command -> Open
+    - On Pi 5 / Linux : Run  bash Download-AI-Models.sh
   Pick Pack [1] Edge 4B + Big Brain 27B (~21.5 GB), Pack [2] Edge 4B + Big Brain
   14B (~14.0 GB), or Pack [3] Edge 4B Only (~5.0 GB for Pi 5).
-  Both models sit dormant at 0 MB RAM until platypi_router.py wakes the right one!
 
-PART 3 · RUN PORTABLY OFF USB OR INSTALL PERMANENTLY PER OS VARIANT
+PART 3 · LAUNCH OR INSTALL PERMANENTLY PER PLATFORM
 -----------------------------------------------------------------------------
-1) PLATYPI OS FOR WINDOWS (Existing Windows 11 / 10):
-   - Run Off Flash Drive : Open /PlatyPi/ -> double-click PlatyPi.exe.
-   - Permanent Install   : Double-click Launch-PlatyPi.bat (copies PlatyPi +
-     any downloaded models into %LOCALAPPDATA%\\PlatyPi\\ for permanent use).
-
-2) PLATYPI OS FOR MAC (Existing macOS — Apple Silicon M1–M4 & Intel):
-   - Run Off Flash Drive : Finder -> Ventoy -> /PlatyPi/ -> right-click
-     PlatyPi-macOS.command -> Open (first run clears Gatekeeper).
-   - Permanent Install   : bash /Volumes/Ventoy/PlatyPi/Launch-PlatyPi.sh
-     (installs permanently under ~/Library/Application Support/PlatyPi/).
-
-3) PLATYPI OS FOR KALI LINUX (Existing Kali x64 / arm64):
-   - Run Off Flash Drive : bash /media/$USER/Ventoy/PlatyPi/PlatyPi-Kali.run
-   - Permanent Install   : bash /media/$USER/Ventoy/PlatyPi/Launch-PlatyPi.sh
-     (installs into ~/.local/share/PlatyPi/ + hardware groups dialout/bluetooth/wireshark).
-
-4) PLATYPI OS FOR PARROT OS (Existing Parrot Security / Home):
-   - Run Off Flash Drive : bash /media/$USER/Ventoy/PlatyPi/PlatyPi-Parrot.run
-   - Permanent Install   : bash /media/$USER/Ventoy/PlatyPi/Launch-PlatyPi.sh
-
-5) PLATYPI OS FOR RASPBERRY PI 5 & PI 4 (USB Over Pi OS OR Permanent Bootable SD):
-   - Run Off USB Over Pi OS : bash PlatyPi-PiOS.run (or Launch-PlatyPi.sh to install).
-   - Permanent Bootable SD  : Flash Raspberry Pi OS (64-bit) in Raspberry Pi Imager
-     ("Pi Flasher") -> run flash-sd-overlay.ps1 / flash-sd-overlay.sh from
-     PlatyPi-Pi4-Pi5-SD-Kit.zip (or build custom .img.xz via build-platypi-rpi-image.sh).
-     Includes 5" & 7" Pi Touch Display 2 auto-scaling & Heltec T114 v2 udev rules!
-
-6) PLATYPI OS FOR ANDROID (100% Local Offline APK + Optional Termux):
-   - Tap PlatyPi.apk -> Install -> Open (100% locally stored & executed offline
-     app; upgrades cleanly on every release with incremented versionCode).
+1) RASPBERRY PI 5 FLAGSHIP (microSD / USB 3 SSD / PCIe NVMe HAT+):
+   - Connect to SSID "PlatyPi-5G" -> http://10.42.0.1:3000 or http://platypi.local:3000
+   - Or plug a USB-C data cable -> http://10.55.0.1:3000 (USB-C Ethernet Gadget)
+2) PLATYPI OS FOR ANDROID (PlatyPi.apk — Maintained Companion App):
+   - Tap PlatyPi.apk -> Install -> Open (runs 100% locally offline OR links to
+     your Raspberry Pi 5 over SSH / Wi-Fi Hotspot when online).
+3) WINDOWS, MAC, KALI & PARROT WORKSTATIONS:
+   - Windows: PlatyPi.exe (portable) or Launch-PlatyPi.bat (installs to %LOCALAPPDATA%\\PlatyPi).
+   - macOS:   ./PlatyPi-macOS.command (portable) or bash Launch-PlatyPi.sh.
+   - Kali / Parrot: bash PlatyPi-Kali.run / PlatyPi-Parrot.run (or bash Launch-PlatyPi.sh).
 `;
 
 /**

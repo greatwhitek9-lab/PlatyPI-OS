@@ -20,8 +20,10 @@ export type PlatyPiWorkspaceTabId =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'bounty'
   | 'arena'
   | 'terminal'
+  | 'openwrt'
   | 'tor'
   | 'drivers'
   | 'assistant'
@@ -123,7 +125,7 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     name: 'Gotchi Cockpit & Pi 5 Dashboard',
     tabId: 'studio',
     category: 'AI & Companion',
-    summary: 'Dynamic 6-Gotchi avatar stage, Pi 5 frame pacing, live telemetry strip, and Field Operations.',
+    summary: 'Dynamic 7-Gotchi avatar stage, Pi 5 frame pacing, live telemetry strip, and Field Operations.',
     requiredPermissions: [],
     probeBinaries: ['node', 'vcgencmd'],
     pi5AptPackages: ['nodejs'],
@@ -241,6 +243,63 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     ],
   },
   {
+    id: 'ubertooth-one-ble-lab',
+    name: 'Koala Ubertooth-One Lab',
+    osRepo: 'kali-parrot',
+    kaliEquivalent: 'Ubertooth-BTLE, Ubertooth-RX & Ubertooth-SpecAn',
+    kaliDomain: 'Wireless Attacks',
+    parrotEquivalent: 'Parrot Ubertooth 2.4 GHz BT/BLE Sniffer',
+    tabId: 'ble-audio',
+    category: 'RF & Wireless',
+    summary:
+      'Accepted Great Scott Gadgets Ubertooth One (1D50:6002) suite for passive BLE Ch 37/38/39 connection-following, 2.4 GHz CC2400 spectrum sweeps, Classic BT LAP/UAP surveys, and DLT 256 PCAP export.',
+    requiredPermissions: ['deviceAccess', 'filesystemWrites', 'externalToolLaunches'],
+    probeBinaries: ['ubertooth-util', 'ubertooth-btle', 'ubertooth-rx', 'ubertooth-specan'],
+    pi5AptPackages: ['ubertooth', 'libbtbb1'],
+    cliStarterCommand: 'ubertooth-util -v',
+    keywords: [
+      'ubertooth',
+      'ubertooth-one',
+      'ubertooth-btle',
+      'ubertooth-specan',
+      'ubertooth-rx',
+      'ubertooth-util',
+      '1d50:6002',
+      'cc2400',
+      'ble',
+      'sniffer',
+      'lap',
+      'uap',
+    ],
+  },
+  {
+    id: 'biscuit-wardriver-suite',
+    name: 'Platypus Biscuit-Drive',
+    osRepo: 'kali-parrot',
+    kaliEquivalent: 'Biscuit / Biscuit Pro ESP32-S3 + gpsd + Kismet',
+    kaliDomain: 'Wireless Attacks',
+    parrotEquivalent: 'Parrot Kismet & GPSD Wardriving Board',
+    tabId: 'radar',
+    category: 'RF & Wireless',
+    summary:
+      'Native USB-C & UART drivers plus live WiGLE CSV / NMEA GNSS / JSON wardriving stream ingestion for Biscuit and Biscuit Pro hardware boards.',
+    requiredPermissions: ['deviceAccess', 'locationAccess', 'filesystemWrites'],
+    probeBinaries: ['kismet', 'gpspipe', 'tshark'],
+    pi5AptPackages: ['gpsd', 'gpsd-clients', 'kismet'],
+    cliStarterCommand: 'gpspipe -w -n 3',
+    keywords: [
+      'biscuit',
+      'biscuit pro',
+      'wardriver',
+      'wardriving',
+      'esp32-s3',
+      '303a:1001',
+      'wigle',
+      'nmea',
+      'gpsd',
+    ],
+  },
+  {
     id: 'defense-osint-suite',
     name: 'Echidna Bastion-Shield',
     osRepo: 'kali-parrot',
@@ -256,6 +315,32 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     cliStarterCommand: 'ss -tuln',
     shortcut: 'Alt+5',
     keywords: ['defense', 'osint', 'dns', 'rdap', 'spf', 'dmarc', 'hardening', 'firewall', 'ufw', 'echidnagotchi'],
+  },
+  {
+    id: 'tassie-bug-bounty-hub',
+    name: 'Tassie Bounty-Hunter & Disclosure Workbench',
+    osRepo: 'platypios',
+    tabId: 'bounty',
+    category: 'Web & Recon',
+    summary:
+      'Autonomous prompt-to-publish bug bounty triage, 6-phase Guided Co-Pilot, Manual CVSS v3.1 & Scope Validator, and Bug Bounty Resource Hub.',
+    requiredPermissions: ['filesystemWrites'],
+    probeBinaries: ['curl', 'openssl', 'dig'],
+    pi5AptPackages: ['curl', 'openssl', 'dnsutils'],
+    keywords: [
+      'bounty',
+      'bug bounty',
+      'tassiegotchi',
+      'cvss',
+      'disclosure',
+      'triage',
+      'scope',
+      'hackerone',
+      'bugcrowd',
+      'intigriti',
+      'owasp',
+      'cwe',
+    ],
   },
   {
     id: 'pvp-cyber-arena',
@@ -862,7 +947,7 @@ export const PLATYPI_KEYBOARD_SHORTCUTS: PlatyPiKeyboardShortcut[] = [
   { keys: 'Alt + A', action: 'Open Accessibility & Keyboard Settings Center', scope: 'Global' },
   { keys: 'Tab (from top)', action: 'Reveal & activate "Skip to main content" link', scope: 'Global' },
   { keys: 'Alt + 1 … Alt + 9', action: 'Jump directly to Cockpit, Radar, Captures, Audio, Defense, Arena, Kali CLI, Tor, or Pi 5 OS', scope: 'Global' },
-  { keys: 'Left / Right / Home / End', action: 'Switch between all 6 Gotchi companions or modal tabs', scope: 'Tablists' },
+  { keys: 'Left / Right / Home / End', action: 'Switch between all 7 Gotchi companions or modal tabs', scope: 'Tablists' },
   { keys: 'Up / Down + Enter', action: 'Select and launch any tool from the All Tools search box', scope: 'Tool Hub' },
   { keys: 'Escape', action: 'Close open dialogs or mobile menus and restore focus', scope: 'Dialogs' },
 ];

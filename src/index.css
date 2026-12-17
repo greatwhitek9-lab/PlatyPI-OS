@@ -369,6 +369,10 @@
   animation: gotchiIdleWombat 4.2s ease-in-out infinite;
 }
 
+.animate-gotchi-idle-tassiegotchi {
+  animation: gotchiIdleDingo 3.1s ease-in-out infinite;
+}
+
 .animate-gotchi-feed {
   animation: gotchiFeedBounce 0.65s cubic-bezier(0.16, 1, 0.3, 1);
 }

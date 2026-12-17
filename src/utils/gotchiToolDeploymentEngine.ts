@@ -106,6 +106,8 @@ const ALL_GOTCHI_IDS: CompanionId[] = [
   'dingogotchi',
   'echidnagotchi',
   'wombatgotchi',
+  'tassiegotchi',
+  'cassogotchi',
 ];
 
 const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, number>> = {
@@ -116,6 +118,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 80,
     echidnagotchi: 58,
     wombatgotchi: 74,
+    tassiegotchi: 62,
+    cassogotchi: 78,
+    netgotchi: 72,
   },
   'Packet & Crypto': {
     platygotchi: 90,
@@ -124,6 +129,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 82,
     echidnagotchi: 72,
     wombatgotchi: 76,
+    tassiegotchi: 78,
+    cassogotchi: 85,
+    netgotchi: 80,
   },
   'Web & Recon': {
     platygotchi: 70,
@@ -132,6 +140,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 86,
     echidnagotchi: 91,
     wombatgotchi: 62,
+    tassiegotchi: 95,
+    cassogotchi: 86,
+    netgotchi: 84,
   },
   'Forensics & Reverse': {
     platygotchi: 68,
@@ -140,6 +151,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 70,
     echidnagotchi: 66,
     wombatgotchi: 93,
+    tassiegotchi: 76,
+    cassogotchi: 78,
+    netgotchi: 76,
   },
   'Defense & Privacy': {
     platygotchi: 72,
@@ -148,6 +162,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 68,
     echidnagotchi: 74,
     wombatgotchi: 70,
+    tassiegotchi: 84,
+    cassogotchi: 88,
+    netgotchi: 86,
   },
   'CLI & Automation': {
     platygotchi: 86,
@@ -156,6 +173,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 82,
     echidnagotchi: 85,
     wombatgotchi: 78,
+    tassiegotchi: 84,
+    cassogotchi: 88,
+    netgotchi: 85,
   },
   'Pi 5 OS & Hardware': {
     platygotchi: 78,
@@ -164,6 +184,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 64,
     echidnagotchi: 58,
     wombatgotchi: 93,
+    tassiegotchi: 66,
+    cassogotchi: 82,
+    netgotchi: 74,
   },
   'AI & Companion': {
     platygotchi: 88,
@@ -172,6 +195,9 @@ const CATEGORY_BASE_SCORES: Record<PlatyPiToolCategory, Record<CompanionId, numb
     dingogotchi: 80,
     echidnagotchi: 80,
     wombatgotchi: 80,
+    tassiegotchi: 88,
+    cassogotchi: 86,
+    netgotchi: 85,
   },
 };
 
@@ -207,6 +233,28 @@ const TOOL_OVERRIDE_RULES: Record<string, ToolOverrideRule> = {
     squad: ['koalagotchi'],
     synergyReason:
       'Koalagotchi is a dedicated BLE GATT and audio specialist capable of running this lab at peak precision solo.',
+  },
+  'ubertooth-one-ble-lab': {
+    scores: { koalagotchi: 97, platygotchi: 90, wombatgotchi: 84, cassogotchi: 80 },
+    multiGotchi: true,
+    squad: ['koalagotchi', 'platygotchi'],
+    synergyReason:
+      'Koalagotchi dissects raw BLE Link-Layer PDUs and AD structures while Platygotchi fuses 2.4 GHz CC2400 spectrum sweeps and DLT 256 PCAP captures.',
+    roles: {
+      koalagotchi: 'BLE Link-Layer & LAP/UAP Analyst',
+      platygotchi: '2.4 GHz CC2400 SpecAn & Fusion Lead',
+    },
+  },
+  'biscuit-wardriver-suite': {
+    scores: { platygotchi: 96, dingogotchi: 91, wombatgotchi: 85, cassogotchi: 84 },
+    multiGotchi: true,
+    squad: ['platygotchi', 'dingogotchi'],
+    synergyReason:
+      'Platygotchi ingests live Biscuit / Biscuit Pro serial telemetry into Radar & Captures while Dingogotchi triangulates NMEA GNSS coordinates for WiGLE logs.',
+    roles: {
+      platygotchi: 'Biscuit Telemetry & WiGLE Export Lead',
+      dingogotchi: 'GNSS Fix & Wardrive Correlation Lead',
+    },
   },
   'discoveries-sniffer-vault': {
     scores: { platygotchi: 95, wombatgotchi: 84, gatorgotchi: 76 },
@@ -541,6 +589,36 @@ const TOOL_ROLE_BY_GOTCHI: Record<CompanionId, Record<PlatyPiToolCategory, strin
     'CLI & Automation': 'Low-Level System Engineer',
     'Pi 5 OS & Hardware': 'Pi 5 Silicon & Image Lead',
     'AI & Companion': 'Hardware Diagnostics Advisor',
+  },
+  tassiegotchi: {
+    'RF & Wireless': 'Wireless Scope Verifier',
+    'Packet & Crypto': 'TLS & Token Bounty Reviewer',
+    'Web & Recon': 'Bug Bounty & Disclosure Lead',
+    'Forensics & Reverse': 'Leak & Evidence Collector',
+    'Defense & Privacy': 'Safe Harbor & CVD Lead',
+    'CLI & Automation': 'Automated Triage Pipeline Lead',
+    'Pi 5 OS & Hardware': 'Local Study Range Coordinator',
+    'AI & Companion': 'Bug Bounty Hunter & Mentor',
+  },
+  cassogotchi: {
+    'RF & Wireless': 'Subnet, Rogue AP & Gateway Tracer',
+    'Packet & Crypto': 'BGP & ASN Path Analyst',
+    'Web & Recon': 'Network Topology & CIDR Mapper',
+    'Forensics & Reverse': 'OpenWrt, ACL & Router Configuration Auditor',
+    'Defense & Privacy': 'Firewall & Segmentation Enforcer',
+    'CLI & Automation': 'Infrastructure & Rogue AP Script Linter',
+    'Pi 5 OS & Hardware': 'OpenWrt / Pi 5 Router & Switch Bench Tester',
+    'AI & Companion': 'Network Pentest Squad Lead',
+  },
+  netgotchi: {
+    'RF & Wireless': 'Subnet & Gateway Tracer',
+    'Packet & Crypto': 'BGP & ASN Path Analyst',
+    'Web & Recon': 'Network Topology Mapper',
+    'Forensics & Reverse': 'ACL & Router Configuration Auditor',
+    'Defense & Privacy': 'Firewall & Segmentation Enforcer',
+    'CLI & Automation': 'Infrastructure Script Linter',
+    'Pi 5 OS & Hardware': 'Router & Switch Bench Tester',
+    'AI & Companion': 'Network Pentest Squad Lead',
   },
 };
 

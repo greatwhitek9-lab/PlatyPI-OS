@@ -57,8 +57,8 @@ test('formatDownloadSize formats MB, KB, bytes, and empty sizes cleanly', () => 
 
 test('appendQueryParams preserves existing query strings cleanly', () => {
   assert.equal(
-    appendQueryParams('/api/ventoy-master-pkg', { chunkOffset: 0, chunkLength: 4194304 }),
-    '/api/ventoy-master-pkg?chunkOffset=0&chunkLength=4194304'
+    appendQueryParams('/api/portable-bundle', { chunkOffset: 0, chunkLength: 4194304 }),
+    '/api/portable-bundle?chunkOffset=0&chunkLength=4194304'
   );
   assert.equal(
     appendQueryParams('/api/android-apk?mode=offline-static', { chunkOffset: 4194304, chunkLength: 4194304 }),
@@ -71,7 +71,7 @@ test('validateDownloadedHeader blocks HTML cookie-error pages disguised as ZIP o
   assert.equal(looksLikeHtmlPayload(htmlErr, 'text/html; charset=utf-8'), true);
   assert.equal(looksLikeHtmlPayload(htmlErr, 'application/zip'), true);
 
-  const zipHtmlCheck = validateDownloadedHeader('PlatyPi-Ventoy-Master-Pkg.zip', htmlErr, htmlErr.length, 'text/html');
+  const zipHtmlCheck = validateDownloadedHeader('PlatyPi-USB.zip', htmlErr, htmlErr.length, 'text/html');
   assert.equal(zipHtmlCheck.ok, false);
 
   const apkHtmlCheck = validateDownloadedHeader('PlatyPi.apk', htmlErr, htmlErr.length, 'application/octet-stream');
@@ -79,7 +79,7 @@ test('validateDownloadedHeader blocks HTML cookie-error pages disguised as ZIP o
 
   const validZip = new Uint8Array(64);
   validZip.set([0x50, 0x4b, 0x03, 0x04], 0);
-  assert.deepEqual(validateDownloadedHeader('PlatyPi-Ventoy-Master-Pkg.zip', validZip, 1024, 'application/zip'), { ok: true });
+  assert.deepEqual(validateDownloadedHeader('PlatyPi-USB.zip', validZip, 1024, 'application/zip'), { ok: true });
   assert.deepEqual(validateDownloadedHeader('PlatyPi.apk', validZip, 1024, 'application/vnd.android.package-archive'), { ok: true });
 
   const validExe = new Uint8Array([0x4d, 0x5a, 0x90, 0x00]);
@@ -284,7 +284,7 @@ test('downloadFromEndpoint falls back to HEAD when ?meta=1 returns 404, catches 
 
     // Opaqueredirect (302 session redirect) yields actionable proxy message
     globalThis.fetch = (async () => ({ type: 'opaqueredirect', status: 0, ok: false }) as unknown as Response) as typeof fetch;
-    const redirRes = await downloadFromEndpoint('/api/ventoy-master-pkg', 'PlatyPi-Ventoy-Master-Pkg.zip');
+    const redirRes = await downloadFromEndpoint('/api/portable-bundle', 'PlatyPi-USB.zip');
     assert.equal(redirRes.ok, false);
     if (!redirRes.ok) {
       assert.match(redirRes.error, /cookie expired|proxy redirected/i);
@@ -301,7 +301,7 @@ test('downloadFromEndpoint falls back to HEAD when ?meta=1 returns 404, catches 
       throw new TypeError('Failed to fetch');
     }) as typeof fetch;
 
-    const failRes = await downloadFromEndpoint('/api/ventoy-master-pkg', 'PlatyPi-Ventoy-Master-Pkg.zip');
+    const failRes = await downloadFromEndpoint('/api/portable-bundle', 'PlatyPi-USB.zip');
     assert.equal(failRes.ok, false);
     assert.equal(getFallbackCalled, false);
   } finally {

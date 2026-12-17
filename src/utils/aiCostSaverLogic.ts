@@ -39,8 +39,8 @@ export const AI_BRAIN_TIER_SPECS: Record<AiBrainTier, AiBrainTierSpec> = {
     badge: 'Included · $0 Local-First',
     priceLabel: '$0 / Built-In',
     summary:
-      'Runs free on your device via llama.cpp (:8080), Ollama (:11434), instant Response Cache, and 6-Gotchi Playbooks—with ultra-low-cost Gemini 3.5 Flash-Lite fallback only when online.',
-    engines: 'llama.cpp / Ollama / 6-Gotchi Playbooks · Flash-Lite fallback',
+      'Runs free on your device via llama.cpp (:8080), Ollama (:11434), instant Response Cache, and 7-Gotchi Playbooks—with ultra-low-cost Gemini 3.5 Flash-Lite fallback only when online.',
+    engines: 'llama.cpp / Ollama / 7-Gotchi Playbooks · Flash-Lite fallback',
     defaultRoutingMode: 'local-only',
     cloudModel: ZERO_COST_CLOUD_MODEL,
     thinkingLevel: 'minimal',
@@ -397,7 +397,7 @@ export function buildZeroCostGotchiReply(params: {
     `# Step-by-Step How-To:`,
     info.howToUsePlaybook,
     ``,
-    `# All 6 Squad Handoffs (${ALL_SIX_GOTCHI_IDS.length} Gotchis):`,
+    `# All ${ALL_SIX_GOTCHI_IDS.length} Squad Handoffs:`,
     info.squadHandoffs,
   ].join('\n');
 
@@ -409,7 +409,7 @@ export function buildZeroCostGotchiReply(params: {
     safetyChecklist: [
       `Zero-Cost Mode: 0 cloud API tokens spent.`,
       `For freeform local AI at $0, launch llama.cpp (:8080) or Ollama (:11434) on your machine.`,
-      `Need another specialist? Switch across all 6 Gotchis or ask about Wi-Fi, BLE, Firewall, OSINT, OWASP, or Firmware.`,
+      `Need another specialist? Switch across all ${ALL_SIX_GOTCHI_IDS.length} Gotchis or ask about Wi-Fi, BLE, Firewall, OSINT, OWASP, Firmware, or Bug Bounty.`,
     ],
     companionId: preferredId,
   };

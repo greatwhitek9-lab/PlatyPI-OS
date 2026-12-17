@@ -15,6 +15,8 @@ export type SensorSourceId =
   | 'host-internal-ble'
   | 'usb-wifi-adapter'
   | 'usb-ble-dongle'
+  | 'ubertooth-one'
+  | 'biscuit-wardriver'
   | 'heltec-t114-platypus'
   | 'heltec-t114-naughty-companion'
   | 'imported-capture';
@@ -22,6 +24,7 @@ export type SensorSourceId =
 export type GpsSourceId =
   | 'phone-internal-gps'
   | 'heltec-t114-gps'
+  | 'biscuit-gps'
   | 'manual'
   | 'none';
 
@@ -59,7 +62,15 @@ export interface FusedRfDetection extends LiveRfDetection {
 export interface DetectedOsAdapter {
   id: string;
   name: string;
-  kind: 'wifi-internal' | 'wifi-usb' | 'ble-internal' | 'ble-usb' | 'heltec-t114' | 'gps';
+  kind:
+    | 'wifi-internal'
+    | 'wifi-usb'
+    | 'ble-internal'
+    | 'ble-usb'
+    | 'ubertooth-one'
+    | 'biscuit-wardriver'
+    | 'heltec-t114'
+    | 'gps';
   transport: 'WIFI' | 'BLE' | 'GPS' | 'SERIAL-BLE';
   interfaceOrPort: string;
   firmwareHint?: string;
@@ -78,6 +89,8 @@ export const SENSOR_SOURCE_LABELS: Record<SensorSourceId, string> = {
   'host-internal-ble': 'Phone / Host BLE',
   'usb-wifi-adapter': 'External USB Wi-Fi',
   'usb-ble-dongle': 'External USB BLE Dongle',
+  'ubertooth-one': 'Ubertooth One (1D50:6002)',
+  'biscuit-wardriver': 'Biscuit / Biscuit Pro Wardriver',
   'heltec-t114-platypus': 'Heltec T114 v2 (Platypus)',
   'heltec-t114-naughty-companion': 'Heltec T114 v2 (NaughtyPlatypusCompanion)',
   'imported-capture': 'Imported Capture',
@@ -149,11 +162,13 @@ export function fuseGpsFixes(
     const basePriority =
       fix.source === 'heltec-t114-gps'
         ? 300
-        : fix.source === 'phone-internal-gps'
-          ? 290
-          : fix.source === 'manual'
-            ? 100
-            : 10;
+        : fix.source === 'biscuit-gps'
+          ? 295
+          : fix.source === 'phone-internal-gps'
+            ? 290
+            : fix.source === 'manual'
+              ? 100
+              : 10;
     const accuracyBonus =
       fix.accuracyM !== null && Number.isFinite(fix.accuracyM)
         ? Math.max(0, 40 - Math.min(40, fix.accuracyM))
@@ -479,7 +494,11 @@ export function filterFusedDetectionsBySource(
   }
   if (filter === 'usb-adapters') {
     return detections.filter(
-      (d) => d.sources.includes('usb-wifi-adapter') || d.sources.includes('usb-ble-dongle')
+      (d) =>
+        d.sources.includes('usb-wifi-adapter') ||
+        d.sources.includes('usb-ble-dongle') ||
+        d.sources.includes('ubertooth-one') ||
+        d.sources.includes('biscuit-wardriver')
     );
   }
   if (filter === 'heltec-t114') {
@@ -518,8 +537,10 @@ export function summarizeFusionSources(
     if (d.sources.includes('host-internal-wifi') || d.sources.includes('host-internal-ble')) {
       phoneInternalCount += 1;
     }
-    if (d.sources.includes('usb-wifi-adapter')) usbWifiCount += 1;
-    if (d.sources.includes('usb-ble-dongle')) usbBleDongleCount += 1;
+    if (d.sources.includes('usb-wifi-adapter') || d.sources.includes('biscuit-wardriver')) usbWifiCount += 1;
+    if (d.sources.includes('usb-ble-dongle') || d.sources.includes('ubertooth-one')) {
+      usbBleDongleCount += 1;
+    }
     if (
       d.sources.includes('heltec-t114-platypus') ||
       d.sources.includes('heltec-t114-naughty-companion')

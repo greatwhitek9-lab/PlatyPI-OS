@@ -148,7 +148,6 @@ export {
   START_PLATYPI_MACOS_COMMAND,
   toWindowsCrlf,
   USB_QUICKSTART_TXT,
-  VENTOY_JSON_TEMPLATE,
   WINDOWS_USB_LAUNCHER_BAT,
 } from './portableLauncherTemplates.ts';
 export { buildPlatyPiIcoBytes } from './icoBuilder.ts';

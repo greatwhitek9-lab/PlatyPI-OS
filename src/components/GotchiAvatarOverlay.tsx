@@ -16,6 +16,9 @@ const HEAD_OFFSET_Y: Record<CompanionId, number> = {
   dingogotchi: -10,
   echidnagotchi: -6,
   wombatgotchi: -8,
+  tassiegotchi: -8,
+  cassogotchi: -8,
+  netgotchi: -8,
 };
 
 const VISOR_OFFSET_Y: Record<CompanionId, number> = {
@@ -25,6 +28,9 @@ const VISOR_OFFSET_Y: Record<CompanionId, number> = {
   dingogotchi: 0,
   echidnagotchi: 4,
   wombatgotchi: 2,
+  tassiegotchi: 0,
+  cassogotchi: 0,
+  netgotchi: 0,
 };
 
 export const GotchiAvatarOverlay: React.FC<GotchiAvatarOverlayProps> = ({

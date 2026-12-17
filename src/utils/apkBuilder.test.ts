@@ -9,6 +9,7 @@ import {
   buildAndroidManifestAxml,
   buildResourcesArsc,
   buildSignedAndroidApk,
+  buildUsbDeviceFilterXmlAxml,
   buildWebViewMainActivityDex,
   generateApkSigningIdentity,
 } from './apkBuilder.ts';
@@ -46,20 +47,31 @@ describe('apkBuilder', () => {
       resIds.push(axml.readUInt32LE(o));
     }
     assert.ok(resIds.includes(0x0101001f), 'ResourceMap must include android:configChanges (0x0101001f)');
+    assert.ok(resIds.includes(0x01010025), 'ResourceMap must include android:resource (0x01010025)');
     assert.ok(resIds.includes(0x0101028e), 'ResourceMap must include android:required (0x0101028e)');
     assert.ok(resIds.includes(0x010102d3), 'ResourceMap must include android:hardwareAccelerated (0x010102d3)');
     assert.ok(axml.includes(Buffer.from('android.hardware.usb.host', 'utf16le')));
+    assert.ok(axml.includes(Buffer.from('android.hardware.usb.action.USB_DEVICE_ATTACHED', 'utf16le')));
+    assert.ok(axml.includes(Buffer.from('android.permission.ACCESS_WIFI_STATE', 'utf16le')));
     for (let i = 1; i < resIds.length; i++) {
       assert.ok(resIds[i - 1] < resIds[i], 'ResourceMap IDs must be strictly sorted ascending');
     }
+
+    const filterXml = buildUsbDeviceFilterXmlAxml();
+    assert.equal(filterXml.readUInt16LE(0), 0x0003); // RES_XML_TYPE
+    assert.ok(filterXml.includes(Buffer.from('usb-device', 'utf16le')));
+    assert.ok(filterXml.includes(Buffer.from('7504', 'utf16le')));
+    assert.ok(filterXml.includes(Buffer.from('24578', 'utf16le')));
+    assert.ok(filterXml.includes(Buffer.from('12346', 'utf16le')));
   });
 
-  it('builds valid binary resources.arsc with mipmap and string entries', () => {
+  it('builds valid binary resources.arsc with mipmap, string, and xml entries', () => {
     const arsc = buildResourcesArsc('app.platypi.companion', 'PlatyPi');
     assert.equal(arsc.readUInt16LE(0), 0x0002); // RES_TABLE_TYPE
     assert.equal(arsc.readUInt32LE(4), arsc.length);
     assert.equal(arsc.readUInt32LE(8), 1); // packageCount
     assert.ok(arsc.includes(Buffer.from('res/mipmap-xxxhdpi-v4/ic_launcher.png', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('res/xml/device_filter.xml', 'utf16le')));
     assert.ok(arsc.includes(Buffer.from('PlatyPi', 'utf16le')));
   });
 
@@ -170,10 +182,12 @@ describe('apkBuilder', () => {
       assert.equal(dex[annItemOff], 0x01, '@JavascriptInterface visibility MUST be VISIBILITY_RUNTIME (0x01)');
     }
 
-    // Verify WebViewClient, WebChromeClient & responsive touch viewport settings
+    // Verify WebViewClient, WebChromeClient, MixedContentMode & responsive touch viewport settings
     assert.ok(decodedStrings.includes('Landroid/webkit/WebViewClient;'));
     assert.ok(decodedStrings.includes('Landroid/webkit/WebChromeClient;'));
     assert.ok(decodedStrings.includes('setWebChromeClient'));
+    assert.ok(decodedStrings.includes('setMixedContentMode'));
+    assert.ok(decodedStrings.includes('setBackgroundColor'));
     assert.ok(decodedStrings.includes('setUseWideViewPort'));
     assert.ok(decodedStrings.includes('setLoadWithOverviewMode'));
 
@@ -241,6 +255,8 @@ describe('apkBuilder', () => {
 
     const decodedOnCreateStrings: string[] = [];
     const newInstInitMismatches: string[] = [];
+    let mainOnCreateTries = 0;
+    let mainOnCreateHasTextViewFallback = false;
 
     for (let c = 0; c < classDefsCount; c++) {
       const cdOff = dex.readUInt32LE(classDefsOff + c * 32 + 24);
@@ -260,19 +276,31 @@ describe('apkBuilder', () => {
           readUleb(pos); // accessFlags
           const co = readUleb(pos);
           const ownerAndName = readMethod(mIdx);
+          const regs = dex.readUInt16LE(co);
+          const ins = dex.readUInt16LE(co + 2);
+          const outs = dex.readUInt16LE(co + 4);
           const tries = dex.readUInt16LE(co + 6);
           const insnsSz = dex.readUInt32LE(co + 12);
+          assert.ok(ins <= regs, `${ownerAndName} ins (${ins}) > regs (${regs})`);
           const w = Array.from({ length: insnsSz }, (_, k) => dex.readUInt16LE(co + 16 + k * 2));
 
-          // Verify try_item catch-all handlers point to a move-exception (0x0d) opcode
+          if (ownerAndName.endsWith('MainActivity;->onCreate')) {
+            mainOnCreateTries = tries;
+          }
+
+          // Verify try_item ranges are non-overlapping, in-bounds, and catch-all handlers point to move-exception (0x0d)
           if (tries > 0) {
             const triesBase = co + 16 + insnsSz * 2 + (insnsSz % 2 === 1 ? 2 : 0);
             const handlersBase = triesBase + tries * 8;
+            let prevTryEnd = -1;
             for (let t = 0; t < tries; t++) {
               const startAddr = dex.readUInt32LE(triesBase + t * 8);
               const insnCount = dex.readUInt16LE(triesBase + t * 8 + 4);
               const hOff = dex.readUInt16LE(triesBase + t * 8 + 6);
+              assert.ok(insnCount > 0, `${ownerAndName} empty try block`);
+              assert.ok(startAddr >= prevTryEnd, `${ownerAndName} overlapping or unsorted try_item ${t}`);
               assert.ok(startAddr + insnCount <= insnsSz, `${ownerAndName} try block exceeds insnsSz`);
+              prevTryEnd = startAddr + insnCount;
               const hPos = { v: handlersBase + hOff };
               // Skip sleb128(0) = 0x00, read uleb128 catch_all_addr
               const slebZero = dex[hPos.v++];
@@ -287,13 +315,20 @@ describe('apkBuilder', () => {
           for (let pc = 0; pc < w.length; ) {
             const op = w[pc] & 0xff;
             if (op === 0x1a) {
+              const rA = (w[pc] >>> 8) & 0xff;
+              assert.ok(rA < regs, `${ownerAndName}@${pc} reg v${rA} >= regs ${regs}`);
               const sVal = decodedStrings[w[pc + 1]];
               assert.ok(sVal !== undefined, `${ownerAndName} invalid const-string idx`);
               if (ownerAndName.endsWith('MainActivity;->onCreate')) decodedOnCreateStrings.push(sVal);
               pc += 2;
             } else if (op === 0x1f || op === 0x22) {
+              const rA = (w[pc] >>> 8) & 0xff;
+              assert.ok(rA < regs, `${ownerAndName}@${pc} reg v${rA} >= regs ${regs}`);
               const tDesc = readType(w[pc + 1]);
               if (op === 0x22) pendingNewType = tDesc;
+              if (ownerAndName.endsWith('MainActivity;->onCreate') && tDesc === 'Landroid/widget/TextView;') {
+                mainOnCreateHasTextViewFallback = true;
+              }
               pc += 2;
             } else if (op === 0x23) {
               assert.equal(readType(w[pc + 1]), '[B');
@@ -302,6 +337,22 @@ describe('apkBuilder', () => {
               readField(w[pc + 1]);
               pc += 2;
             } else if ([0x6e, 0x6f, 0x70, 0x71, 0x72].includes(op)) {
+              const argCount = (w[pc] >>> 12) & 0xf;
+              assert.ok(
+                argCount <= outs,
+                `${ownerAndName}@${pc} outs (${outs}) < invoke argCount (${argCount})`
+              );
+              const regsWord = w[pc + 2];
+              const argRegs = [
+                regsWord & 0xf,
+                (regsWord >>> 4) & 0xf,
+                (regsWord >>> 8) & 0xf,
+                (regsWord >>> 12) & 0xf,
+                (w[pc] >>> 8) & 0xf,
+              ];
+              for (let a = 0; a < argCount; a++) {
+                assert.ok(argRegs[a] < regs, `${ownerAndName}@${pc} arg reg v${argRegs[a]} >= regs ${regs}`);
+              }
               const mSig = readMethod(w[pc + 1]);
               if (op === 0x70 && pendingNewType && mSig.endsWith('-><init>')) {
                 const calleeCls = mSig.split('->')[0];
@@ -324,9 +375,10 @@ describe('apkBuilder', () => {
     }
 
     assert.deepEqual(newInstInitMismatches, [], 'Every new-instance must match its <init> constructor class');
-    assert.deepEqual(decodedOnCreateStrings, [
-      'PlatyPi Companion (Android 16 Native Mode)\\nUSB Mass-Storage OTG Flasher & Gotchi Agent Active.\\n\\nUse WebUSB / OTG Cable to flash PlatyPiOS .img to Raspberry Pi 5.',
-    ]);
+    assert.equal(mainOnCreateTries, 2, 'MainActivity.onCreate must isolate WebView and UsbMassStorageBridge into 2 non-overlapping try/catch blocks');
+    assert.equal(mainOnCreateHasTextViewFallback, true, 'MainActivity.onCreate must render a visible TextView fallback if WebView throws');
+    assert.ok(decodedOnCreateStrings.includes('https://ais-pre-example.us-west1.run.app'));
+    assert.ok(decodedOnCreateStrings.includes('PlatyPiUsb'));
   });
 
   it('produces a valid zipaligned, APK-v2 + v1 PKCS#7 signed APK passing openssl and unzip verification', () => {
@@ -430,7 +482,9 @@ describe('apkBuilder', () => {
       assert.equal(checkedArsc, true);
       assert.equal(checkedDex, true);
 
-      // 3. Extract META-INF/MANIFEST.MF, META-INF/CERT.SF and META-INF/CERT.RSA and cryptographically verify
+      // 3. Extract META-INF/MANIFEST.MF, META-INF/CERT.SF and META-INF/CERT.RSA and verify res/xml/device_filter.xml
+      const listOut = execFileSync('unzip', ['-Z1', apkPath], { encoding: 'utf8' });
+      assert.ok(listOut.includes('res/xml/device_filter.xml'), 'APK must bundle res/xml/device_filter.xml');
       execFileSync('unzip', ['-qq', apkPath, 'META-INF/MANIFEST.MF', 'META-INF/CERT.SF', 'META-INF/CERT.RSA', '-d', tmpDir]);
       const mfBytes = fs.readFileSync(path.join(tmpDir, 'META-INF/MANIFEST.MF'));
       const sfBytes = fs.readFileSync(path.join(tmpDir, 'META-INF/CERT.SF'));

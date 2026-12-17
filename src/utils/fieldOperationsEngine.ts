@@ -163,6 +163,9 @@ export const INITIAL_DOMAIN_XP: Record<CompanionId, DomainXpMap> = {
   dingogotchi: { analysis: 22, wireless: 8, defense: 10 },
   echidnagotchi: { analysis: 20, wireless: 5, defense: 15 },
   wombatgotchi: { analysis: 18, wireless: 5, defense: 17 },
+  tassiegotchi: { analysis: 24, wireless: 4, defense: 16 },
+  cassogotchi: { analysis: 20, wireless: 10, defense: 18 },
+  netgotchi: { analysis: 20, wireless: 10, defense: 18 },
 };
 
 export const INITIAL_SKILL_MASTERY: Record<string, number> = {};
@@ -180,7 +183,8 @@ export function getSkillDomainTrack(skillId: string): SkillDomainTrack {
     skillId === 'dingo-whois-footprint' ||
     skillId === 'echidna-owasp-headers' ||
     skillId === 'echidna-nmap-audit' ||
-    skillId === 'wombat-firmware-hex'
+    skillId === 'wombat-firmware-hex' ||
+    skillId === 'tassie-cvss-triage'
   ) {
     return 'analysis';
   }
@@ -847,6 +851,211 @@ export const FIELD_OPERATION_BLUEPRINTS: Record<string, FieldOperationBlueprint>
         id: 'wombat-sbom-quick',
         label: 'Minimal Tooling Ping Only',
         description: 'Confirms environment probe and closes early.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  // Tassiegotchi — Bug Bounty Hunting, Scope Governance & Responsible Disclosure
+  'tassie-scope-parse': {
+    skillId: 'tassie-scope-parse',
+    companionId: 'tassiegotchi',
+    domainTrack: 'defense',
+    actionTypeLabel: 'Authorized Program Scope & Safe-Harbor Boundary Check',
+    realActionDescription:
+      'Validates candidate URLs/hostnames against wildcard in-scope and exclusion rules and verifies Disclose.io safe-harbor alignment before hunting.',
+    phase1Label: 'Parsing wildcard program rules & checking target scope boundaries',
+    phase2Prompt: 'Review the scope validation check and commit your authorization decision:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'tassie-scope-lock',
+        label: 'Lock Verified Scope & Clear Safe-Harbor Gate',
+        description: 'Marks scope verification complete and updates your Defense/Governance checklist.',
+        quality: 'optimal',
+        sideEffectKind: 'complete-checklist',
+      },
+      {
+        id: 'tassie-scope-audit',
+        label: 'Log Read-Only Scope Matrix Only',
+        description: 'Records matching wildcard boundaries without altering checklist state.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'tassie-scope-note',
+        label: 'Record Single Host Check Only',
+        description: 'Closes early with a minimal scope note.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  'tassie-cvss-triage': {
+    skillId: 'tassie-cvss-triage',
+    companionId: 'tassiegotchi',
+    domainTrack: 'analysis',
+    actionTypeLabel: 'CVSS v3.1 Vector Scoring & CWE Root-Cause Triage',
+    realActionDescription:
+      'Computes conservative FIRST CVSS v3.1 scores, maps weakness categories (CWE-639 / CWE-942 / CWE-693), and filters potential duplicate root causes.',
+    phase1Label: 'Calculating FIRST CVSS v3.1 vector & checking duplicate signatures',
+    phase2Prompt: 'Review the CVSS vector and CWE mapping, then choose your triage commit:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'tassie-cvss-mitigate',
+        label: 'Commit Verified CVSS & Mitigate Related Alert',
+        description: 'Finalizes conservative CVSS scoring and marks a matching open advisory resolved.',
+        quality: 'optimal',
+        sideEffectKind: 'resolve-alert',
+      },
+      {
+        id: 'tassie-cvss-vector',
+        label: 'Record CVSS Vector & CWE Note Only',
+        description: 'Logs scoring output without resolving existing Defense alerts.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'tassie-cvss-draft',
+        label: 'Save Quick Triage Estimate',
+        description: 'Closes early with basic severity label.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  'tassie-disclosure-publish': {
+    skillId: 'tassie-disclosure-publish',
+    companionId: 'tassiegotchi',
+    domainTrack: 'defense',
+    actionTypeLabel: 'Coordinated Disclosure Report & Remediation Publish',
+    realActionDescription:
+      'Assembles vendor-ready reproduction steps, redacted evidence, and exact patch recommendations into a clean Markdown disclosure report.',
+    phase1Label: 'Bundling redacted reproduction steps & server remediation notes',
+    phase2Prompt: 'Review the compiled disclosure bundle and choose how to publish:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'tassie-publish-verify',
+        label: 'Publish Disclosure Bundle & Verify Hardening Control',
+        description: 'Finalizes the Markdown report and completes a pending hardening checklist item.',
+        quality: 'optimal',
+        sideEffectKind: 'complete-checklist',
+      },
+      {
+        id: 'tassie-publish-archive',
+        label: 'Log Disclosure Summary Only',
+        description: 'Saves the audit receipt without changing checklist state.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'tassie-publish-draft',
+        label: 'Keep as Internal Draft Note',
+        description: 'Closes triage with minimal draft status.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  'casso-vlan-audit': {
+    skillId: 'casso-vlan-audit',
+    companionId: 'cassogotchi',
+    domainTrack: 'defense',
+    actionTypeLabel: 'VLAN Segmentation & Subnet Routing Audit',
+    realActionDescription:
+      'Evaluates VLAN trunking, subnet masks, and inter-VLAN routing access control lists to eliminate unauthorized lateral traversal.',
+    phase1Label: 'Auditing 802.1Q VLAN trunking & inter-subnet gateway ACLs',
+    phase2Prompt: 'Review the VLAN topology map, then choose your network hardening commit:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'casso-vlan-isolate',
+        label: 'Commit Strict VLAN Isolation & Mitigate Gateway Advisory',
+        description: 'Applies zero-trust inter-VLAN boundaries and marks an open network advisory resolved.',
+        quality: 'optimal',
+        sideEffectKind: 'resolve-alert',
+      },
+      {
+        id: 'casso-vlan-log',
+        label: 'Record Subnet Topology & CIDR Breakdown',
+        description: 'Logs network segmentation map without modifying active checklist items.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'casso-vlan-quick',
+        label: 'Save Basic Subnet Scope',
+        description: 'Closes audit with initial subnet sizing calculation.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  'casso-bgp-recon': {
+    skillId: 'casso-bgp-recon',
+    companionId: 'cassogotchi',
+    domainTrack: 'analysis',
+    actionTypeLabel: 'BGP, ASN & Public Perimeter Recon',
+    realActionDescription:
+      'Maps autonomous system number (ASN) reachability, BGP peering paths, and public gateway exposure to prevent route leaks.',
+    phase1Label: 'Mapping autonomous system (ASN) peers & perimeter gateway routes',
+    phase2Prompt: 'Review the autonomous system route graph and choose how to commit findings:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'casso-bgp-secure',
+        label: 'Verify RPKI Validation & Complete Checklist Control',
+        description: 'Confirms cryptographic route origin authorization (ROA) and completes an infrastructure checklist item.',
+        quality: 'optimal',
+        sideEffectKind: 'complete-checklist',
+      },
+      {
+        id: 'casso-bgp-map',
+        label: 'Record BGP Peering Paths to Vault',
+        description: 'Saves ASN upstream graph without changing checklist status.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'casso-bgp-draft',
+        label: 'Log Public IP Footprint Only',
+        description: 'Closes recon with basic gateway IP verification.',
+        quality: 'conservative',
+        sideEffectKind: 'osint-verify',
+      },
+    ],
+  },
+  'casso-openwrt-rogue': {
+    skillId: 'casso-openwrt-rogue',
+    companionId: 'cassogotchi',
+    domainTrack: 'wireless',
+    actionTypeLabel: 'OpenWrt Rogue AP & Karma Linter',
+    realActionDescription:
+      'Lints router hostapd beacon configurations and dnsmasq captive portal redirection against evil twin and probe response vulnerabilities.',
+    phase1Label: 'Auditing OpenWrt hostapd, dnsmasq captive portal & probe responses',
+    phase2Prompt: 'Review rogue AP audit telemetry and choose your defense action:',
+    supportsCustomInput: false,
+    decisions: [
+      {
+        id: 'casso-openwrt-harden',
+        label: 'Enforce WPA3/802.11w & Mitigate Wireless Alert',
+        description: 'Requires protected management frames (PMF) and resolves open rogue AP alert.',
+        quality: 'optimal',
+        sideEffectKind: 'resolve-alert',
+      },
+      {
+        id: 'casso-openwrt-lint',
+        label: 'Export Hardened hostapd & dnsmasq Bundle',
+        description: 'Generates secure Pi 5 configuration files without changing alert status.',
+        quality: 'standard',
+        sideEffectKind: 'osint-verify',
+      },
+      {
+        id: 'casso-openwrt-quick',
+        label: 'Save Basic Wireless Audit Note',
+        description: 'Closes review with preliminary probe findings.',
         quality: 'conservative',
         sideEffectKind: 'osint-verify',
       },
@@ -1748,6 +1957,55 @@ export function buildPhase1Evaluation(params: {
       anomaliesDetected: anyPending ? 1 : 0,
       probeSource: 'Host Binary Inventory + SBOM Linter',
       summaryLine: `Audited ${toolCount} host binary tool(s) and verified SHA-256 supply-chain workflow.`,
+      evidenceLines,
+      events,
+      targetChecklistId: anyPending?.id,
+    };
+  }
+
+  if (
+    skillId === 'tassie-scope-parse' ||
+    skillId === 'tassie-cvss-triage' ||
+    skillId === 'tassie-disclosure-publish'
+  ) {
+    const sampleHeaders =
+      'Strict-Transport-Security: max-age=31536000; X-Content-Type-Options: nosniff; Content-Security-Policy: default-src \'self\'';
+    const headerAudit = auditOwaspSecurityHeaders(sampleHeaders);
+    const anyPending = params.checklist.find((i) => !i.completed);
+    const openEvent = params.events.find((e) => !e.resolved);
+
+    events.push({
+      id: `ev-tassie-scope-${completedAtMs}`,
+      phase: 'probe',
+      timestamp: ts,
+      title: 'Authorized Scope & Safe-Harbor Boundary Check',
+      detail: 'Verified wildcard *.platypi.local scope rules against Disclose.io exclusion patterns (0 boundary violations).',
+      status: 'verified',
+      metricValue: 'IN SCOPE',
+    });
+    events.push({
+      id: `ev-tassie-cvss-${completedAtMs}`,
+      phase: 'action',
+      timestamp: ts,
+      title: 'CVSS v3.1 & OWASP / CWE Verification',
+      detail: `Baseline OWASP posture ${headerAudit.scorePercent}% · CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N (5.4 Medium) ready for disclosure ledger.`,
+      status: 'verified',
+      metricValue: 'CVSS 5.4',
+    });
+
+    evidenceLines.push('Scope Rule Matched: *.platypi.local (Out-of-Scope Excluded: payments.platypi.local)');
+    evidenceLines.push('CVSS v3.1 Vector: CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N · CWE-942 / CWE-639 Triage');
+    if (anyPending) evidenceLines.push(`Pending Control: ${anyPending.title}`);
+
+    return {
+      skillId,
+      companionId: params.companionId,
+      startedAtMs: params.startedAtMs,
+      probeCompletedAtMs: completedAtMs,
+      liveDataCount: 4,
+      anomaliesDetected: openEvent ? 1 : 0,
+      probeSource: 'Bug Bounty Scope + CVSS v3.1 Engine',
+      summaryLine: 'Verified authorized program scope rules, conservative CVSS v3.1 vector, and disclosure bundle readiness.',
       evidenceLines,
       events,
       targetChecklistId: anyPending?.id,

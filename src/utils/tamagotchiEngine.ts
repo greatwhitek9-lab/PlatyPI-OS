@@ -74,6 +74,9 @@ export const INITIAL_VITALS: Record<CompanionId, CompanionVitals> = {
   dingogotchi: { energy: 82, happiness: 78, bond: 34 },
   echidnagotchi: { energy: 78, happiness: 75, bond: 36 },
   wombatgotchi: { energy: 86, happiness: 74, bond: 36 },
+  tassiegotchi: { energy: 85, happiness: 78, bond: 38 },
+  cassogotchi: { energy: 83, happiness: 77, bond: 36 },
+  netgotchi: { energy: 83, happiness: 77, bond: 36 },
 };
 
 export const INITIAL_UNLOCKED_STAGES: Record<CompanionId, EvolutionStageNumber> = {
@@ -83,6 +86,9 @@ export const INITIAL_UNLOCKED_STAGES: Record<CompanionId, EvolutionStageNumber> 
   dingogotchi: 1,
   echidnagotchi: 1,
   wombatgotchi: 1,
+  tassiegotchi: 1,
+  cassogotchi: 1,
+  netgotchi: 1,
 };
 
 function clamp(value: number, min: number, max: number): number {

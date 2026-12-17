@@ -31,7 +31,13 @@ export interface LiveRfDetection {
   securityOrClass: string;
   rssiDbm: number;
   matchedSignature: string | null;
-  source: 'os-wifi-scan' | 'heltec-t114-serial' | 'web-bluetooth' | 'imported-capture';
+  source:
+    | 'os-wifi-scan'
+    | 'heltec-t114-serial'
+    | 'ubertooth-one'
+    | 'biscuit-wardriver'
+    | 'web-bluetooth'
+    | 'imported-capture';
   observedAtIso: string;
 }
 

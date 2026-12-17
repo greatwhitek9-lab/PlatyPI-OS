@@ -7,12 +7,13 @@ export const ALL_COMPANION_IDS: CompanionId[] = [
   'dingogotchi',
   'echidnagotchi',
   'wombatgotchi',
+  'tassiegotchi',
 ];
 
-export const MAX_GOTCHI_SQUAD_SIZE = ALL_COMPANION_IDS.length; // 6 total Gotchis
+export const MAX_GOTCHI_SQUAD_SIZE = ALL_COMPANION_IDS.length; // 7 total Gotchis
 export const GOTCHI_SQUAD_STORAGE_KEY = 'platypi_gotchi_squad_state_v1';
 
-export type SquadSizeCap = 'auto' | 1 | 2 | 3 | 4 | 5 | 6;
+export type SquadSizeCap = 'auto' | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export interface RealWorldSecurityTool {
   name: string;
@@ -635,6 +636,202 @@ export const GOTCHI_SPECIALTY_DOSSIERS: Record<CompanionId, GotchiSpecialtyDossi
     signatureHandoffVoice:
       'Drop the firmware dump, RAM image, or log timeline on my bench — I will run Binwalk, Ghidra, and Volatility 3 with clean SHA-256 custody.',
   },
+  tassiegotchi: {
+    companionId: 'tassiegotchi',
+    specialtyTitle: 'Bug Bounty Hunting, Triage & Responsible Disclosure',
+    shortTag: 'Bug Bounty',
+    domainFocus:
+      'Authorized program scope validation, FIRST CVSS v3.1 scoring, duplicate prevention, guided hunting workflows, and structured disclosure reporting.',
+    keywords: [
+      'bug bounty',
+      'bounty',
+      'hackerone',
+      'bugcrowd',
+      'intigriti',
+      'yeswehack',
+      'immunefi',
+      'cvss',
+      'cwe',
+      'disclose.io',
+      'safe harbor',
+      'vdp',
+      'disclosure',
+      'triage',
+      'idor',
+      'bola',
+      'in-scope',
+      'out-of-scope',
+      'remediation',
+    ],
+    realWorldTools: [
+      {
+        name: 'Program Scope & Safe Harbor Validator',
+        category: 'Scope Governance',
+        authorizedUse: 'Verify wildcard in-scope rules and Disclose.io safe-harbor terms before inspecting any endpoint.',
+        detectionOrHardeningNote: 'Prevents accidental out-of-scope testing and invalid Informative submissions.',
+      },
+      {
+        name: 'FIRST CVSS v3.1 Base Calculator',
+        category: 'Severity Assessment',
+        authorizedUse: 'Compute exact, conservative CVSS v3.1 vectors and map CWE weaknesses accurately.',
+        detectionOrHardeningNote: 'Builds triager trust by matching real security impact without inflated severity.',
+      },
+      {
+        name: 'Markdown Disclosure Publisher',
+        category: 'Coordinated Disclosure',
+        authorizedUse: 'Bundle reproduction steps, synthetic test evidence, and exact server remediation into clean reports.',
+        detectionOrHardeningNote: 'Speeds up vendor verification, patching, and retest sign-off.',
+      },
+      {
+        name: 'CORS & OWASP Header Triage Inspector',
+        category: 'Passive Response Verification',
+        authorizedUse: 'Audit HTTP security headers, wildcard credential exposure, and JWT hygiene on authorized endpoints.',
+        detectionOrHardeningNote: 'Catches weak CORS origin reflections and missing HSTS/CSP protections early.',
+      },
+    ],
+    blindSpots: [
+      {
+        area: 'Passive DNS, RDAP & external subdomain enumeration',
+        referredCompanion: 'dingogotchi',
+        reason: 'Dingogotchi maps passive OSINT domains, DMARC, and CT logs cleanly.',
+      },
+      {
+        area: 'Deep HTTP header, JWT & Nmap XML inspection',
+        referredCompanion: 'echidnagotchi',
+        reason: 'Echidnagotchi handles in-depth AppSec header and API verification.',
+      },
+    ],
+    signatureHandoffVoice:
+      'Lock the authorized scope first — I can run automated prompt triage and publish the report, guide your hunt phase-by-phase, or keep your manual bounty vault sharp.',
+  },
+  cassogotchi: {
+    companionId: 'cassogotchi',
+    specialtyTitle: 'Network Engineering, OpenWrt & Infrastructure Pentesting',
+    shortTag: 'Network Pentest',
+    domainFocus:
+      'Subnet topology, VLAN segmentation, BGP/ASN routing, router ACL hardening, and OpenWrt Pi 5 Rogue AP / WiFi Pineapple auditing.',
+    keywords: [
+      'network',
+      'subnet',
+      'vlan',
+      'bgp',
+      'asn',
+      'router',
+      'routing',
+      'gateway',
+      'switch',
+      'firewall rule',
+      'port forward',
+      'cidr',
+      'ip address',
+      'topology',
+      'ping',
+      'traceroute',
+      'openwrt',
+      'pineapple',
+      'hostapd',
+      'karma',
+    ],
+    realWorldTools: [
+      {
+        name: 'Subnet & VLAN Segmentation Auditor',
+        category: 'Network Topology',
+        authorizedUse: 'Evaluate VLAN trunking, subnet CIDR masks, and inter-VLAN routing access control lists.',
+        detectionOrHardeningNote: 'Prevents unauthorized lateral movement between isolated network zones.',
+      },
+      {
+        name: 'OpenWrt Rogue AP & Karma Linter',
+        category: 'Wireless Infrastructure',
+        authorizedUse: 'Lint hostapd and dnsmasq captive portal configurations for educational rogue AP labs.',
+        detectionOrHardeningNote: 'Hardens enterprise networks against evil twin and karma beacon probe attacks.',
+      },
+      {
+        name: 'BGP & ASN Reachability Recon',
+        category: 'Routing Intelligence',
+        authorizedUse: 'Map autonomous system numbers, BGP peering paths, and public gateway exposure.',
+        detectionOrHardeningNote: 'Hardens perimeter routing against prefix hijacking and route leaks.',
+      },
+      {
+        name: 'Router & Firewall Configuration Linter',
+        category: 'Infrastructure Hardening',
+        authorizedUse: 'Audit router ACLs, administrative access protocols, and default credentials.',
+        detectionOrHardeningNote: 'Removes plaintext telnet and exposed management interfaces.',
+      },
+    ],
+    blindSpots: [
+      {
+        area: 'Passive DNS & external OSINT threat intelligence',
+        referredCompanion: 'dingogotchi',
+        reason: 'Dingogotchi specializes in passive DNS and ASN exposure mapping.',
+      },
+      {
+        area: 'Wireless 802.11 packet captures',
+        referredCompanion: 'platygotchi',
+        reason: 'Platygotchi handles multi-band Wi-Fi and RF spectrum analysis.',
+      },
+    ],
+    signatureHandoffVoice:
+      'Check your subnet mask and VLAN trunking — I can audit routing tables, OpenWrt rogue APs, BGP peering, and router firewall rules to keep your infrastructure locked down.',
+  },
+  netgotchi: {
+    companionId: 'netgotchi',
+    specialtyTitle: 'Network Engineering, VLAN Segmentation & Infrastructure Pentesting',
+    shortTag: 'Network Pentest',
+    domainFocus:
+      'Subnet topology, VLAN segmentation, BGP/ASN routing, router ACL hardening, and infrastructure vulnerability assessment.',
+    keywords: [
+      'network',
+      'subnet',
+      'vlan',
+      'bgp',
+      'asn',
+      'router',
+      'routing',
+      'gateway',
+      'switch',
+      'firewall rule',
+      'port forward',
+      'cidr',
+      'ip address',
+      'topology',
+      'ping',
+      'traceroute',
+    ],
+    realWorldTools: [
+      {
+        name: 'Subnet & VLAN Segmentation Auditor',
+        category: 'Network Topology',
+        authorizedUse: 'Evaluate VLAN trunking, subnet CIDR masks, and inter-VLAN routing access control lists.',
+        detectionOrHardeningNote: 'Prevents unauthorized lateral movement between isolated network zones.',
+      },
+      {
+        name: 'BGP & ASN Reachability Recon',
+        category: 'Routing Intelligence',
+        authorizedUse: 'Map autonomous system numbers, BGP peering paths, and public gateway exposure.',
+        detectionOrHardeningNote: 'Hardens perimeter routing against prefix hijacking and route leaks.',
+      },
+      {
+        name: 'Router & Firewall Configuration Linter',
+        category: 'Infrastructure Hardening',
+        authorizedUse: 'Audit router ACLs, administrative access protocols, and default credentials.',
+        detectionOrHardeningNote: 'Removes plaintext telnet and exposed management interfaces.',
+      },
+    ],
+    blindSpots: [
+      {
+        area: 'Passive DNS & external OSINT threat intelligence',
+        referredCompanion: 'dingogotchi',
+        reason: 'Dingogotchi specializes in passive DNS and ASN exposure mapping.',
+      },
+      {
+        area: 'Wireless 802.11 packet captures',
+        referredCompanion: 'platygotchi',
+        reason: 'Platygotchi handles multi-band Wi-Fi and RF spectrum analysis.',
+      },
+    ],
+    signatureHandoffVoice:
+      'Check your subnet mask and VLAN trunking — I can audit routing tables, BGP peering, and router firewall rules to keep your infrastructure locked down.',
+  },
 };
 
 export const MULTI_TIER_SQUAD_SCENARIOS: MultiTierSquadScenario[] = [
@@ -676,11 +873,11 @@ export const MULTI_TIER_SQUAD_SCENARIOS: MultiTierSquadScenario[] = [
   },
   {
     id: 'scenario-full-pack-breach',
-    title: 'Full-Pack 6-Gotchi Cyber Range Capstone Audit',
-    recommendedSizeLabel: 'Full Pack (All 6 Gotchis)',
+    title: 'Full-Pack 7-Gotchi Cyber Range Capstone Audit',
+    recommendedSizeLabel: 'Full Pack (All 7 Gotchis)',
     difficulty: 'Elite Multi-Tier',
     problemText:
-      'Full authorized cyber range engagement: Amass/Shodan external recon reveals an exposed edge portal, Burp Suite & John the Ripper audit weak API tokens and password hashes, Wireshark/Ettercap lab analysis spots LAN ARP + Wi-Fi WPA2 downgrade risk, BlueZ inspects a paired BLE badge reader, Binwalk/Volatility 3 examines the embedded firmware dump, and Gatorgotchi locks everything down with Sysmon, Zeek, and Suricata.',
+      'Full authorized cyber range engagement: Amass/Shodan external recon reveals an exposed edge portal, Tassiegotchi validates bug bounty scope & triages web/API CORS/SSRF/CVSS v3.1 findings for responsible disclosure, Burp Suite & John the Ripper audit weak API tokens and password hashes, Wireshark/Ettercap lab analysis spots LAN ARP + Wi-Fi WPA2 downgrade risk, BlueZ inspects a paired BLE badge reader, Binwalk/Volatility 3 examines the embedded firmware dump, and Gatorgotchi locks everything down with Sysmon, Zeek, and Suricata.',
   },
   {
     id: 'scenario-solo-ble-audit',

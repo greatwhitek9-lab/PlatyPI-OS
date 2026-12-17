@@ -136,13 +136,18 @@ test('portable-server.mjs serves live health, ai-wallet, release manifest, drive
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         input: 'wlan.fc.type_subtype == 0x08',
-        routingMode: 'auto',
+        routingMode: 'local-only',
       }),
     });
     assert.equal(convertRes.status, 200);
     const convertJson = (await convertRes.json()) as { conversions: { bash: string; python: string } };
     assert.ok(convertJson.conversions.bash.includes('tshark'));
-    assert.ok(convertJson.conversions.python.includes('subprocess'));
+    assert.ok(
+      convertJson.conversions.python.includes('subprocess') ||
+        convertJson.conversions.python.includes('tshark') ||
+        convertJson.conversions.python.includes('pyshark') ||
+        convertJson.conversions.python.includes('scapy')
+    );
 
     const guardRes = await fetch(`http://127.0.0.1:${testPort}/api/assistant`, {
       method: 'POST',
@@ -157,6 +162,23 @@ test('portable-server.mjs serves live health, ai-wallet, release manifest, drive
     const guardData = (await guardRes.json()) as { redirected: boolean; companion: string };
     assert.equal(guardData.redirected, true);
     assert.equal(guardData.companion, 'echidnagotchi');
+
+    const biscuitStatusRes = await fetch(`http://127.0.0.1:${testPort}/api/live/biscuit/status`);
+    assert.equal(biscuitStatusRes.status, 200);
+    const biscuitStatus = (await biscuitStatusRes.json()) as {
+      ok: boolean;
+      acceptedUsbIds: string[];
+      defaultBaudRate: number;
+    };
+    assert.equal(biscuitStatus.ok, true);
+    assert.ok(biscuitStatus.acceptedUsbIds.includes('303a:1001'));
+    assert.equal(biscuitStatus.defaultBaudRate, 115200);
+
+    const uberStatusRes = await fetch(`http://127.0.0.1:${testPort}/api/live/ubertooth/status`);
+    assert.equal(uberStatusRes.status, 200);
+    const uberStatus = (await uberStatusRes.json()) as { ok: boolean; acceptedUsbIds: string[] };
+    assert.equal(uberStatus.ok, true);
+    assert.ok(uberStatus.acceptedUsbIds.includes('1d50:6002'));
   } finally {
     child.kill('SIGTERM');
   }

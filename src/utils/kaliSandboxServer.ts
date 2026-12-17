@@ -852,13 +852,28 @@ async function runSingleCliStage(
   }
 
   // Safe Allowlisted Kali / Parrot / Windows Security Tool Bridge
-  const matchedTool = CROSS_OS_SECURITY_TOOLS.find(
-    (t) =>
-      cmd === t.linuxBin ||
-      cmd === t.windowsBin ||
-      cmd === t.id ||
-      (cmd === 'powershell' && t.id === 'win-secops')
-  );
+  const ubertoothAlias =
+    cmd === 'ubertooth-btle' || cmd === 'ubertooth-rx' || cmd === 'ubertooth-specan' || cmd === 'ubertooth-util';
+  const matchedTool = ubertoothAlias
+    ? {
+        id: 'ubertooth',
+        name: 'Koala Ubertooth-One Lab',
+        kaliEquivalent: 'Ubertooth Suite',
+        linuxBin: cmd,
+        windowsBin: 'usbipd.exe',
+        kaliPackage: 'sudo apt install -y ubertooth libbtbb1',
+        parrotPackage: 'sudo apt install -y ubertooth libbtbb1',
+        windowsPackage: 'Zadig WinUSB (1D50:6002) or usbipd-win -> WSL2 Kali',
+        safeCommandExample: `${cmd} -h`,
+        windowsCommandExample: 'usbipd.exe list',
+      }
+    : CROSS_OS_SECURITY_TOOLS.find(
+        (t) =>
+          cmd === t.linuxBin ||
+          cmd === t.windowsBin ||
+          cmd === t.id ||
+          (cmd === 'powershell' && t.id === 'win-secops')
+      );
   if (matchedTool) {
     const targetBin = process.platform === 'win32' ? matchedTool.windowsBin : matchedTool.linuxBin;
     const binPath = await resolveBinaryOnHost(targetBin);
@@ -908,6 +923,12 @@ async function runSingleCliStage(
       '-sn',
       '-sV',
       '-tuln',
+      '-I',
+      '-s',
+      '-f',
+      '-n',
+      '-p',
+      '-z',
     ]);
     const sanitizedArgs: string[] = [];
     for (const a of args) {

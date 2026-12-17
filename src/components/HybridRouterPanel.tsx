@@ -16,6 +16,7 @@ import {
   Moon,
   Play,
   RefreshCw,
+  RotateCcw,
   Route,
   ShieldCheck,
   Store,
@@ -28,8 +29,12 @@ import {
 } from '../utils/aiCostSaverLogic';
 import { safeReadJsonResponse } from '../utils/geminiErrorLogic';
 import {
+  buildGotchiOllamaPullPlan,
   buildInstallModelsPi5Sh,
   buildInstallModelsWinBat,
+  DEFAULT_GOTCHI_OLLAMA_MODELS,
+  GOTCHI_AI_ACTORS,
+  type GotchiActorId,
   type GpuModelTierId,
   HARDWARE_PROFILES,
   HybridRouteDecision,
@@ -40,7 +45,9 @@ import {
   LOCAL_MODEL_TEST_PROFILES,
   LOCAL_MODEL_TEST_PROMPTS,
   type LocalTestModelProfileId,
+  OLLAMA_SPECIALIST_CATALOG,
   PORTABLE_WIN_X64_TOOLS,
+  resolveGotchiOllamaModel,
   selectStandbyModelForHost,
   STANDBY_MODEL_SLOTS,
   StandbyModelSlotId,
@@ -55,6 +62,7 @@ export interface RouterStatusState {
   localLlamaOnline: boolean;
   localOllamaOnline?: boolean;
   ollamaModel?: string | null;
+  ollamaModels?: string[];
   usbPythonRouterOnline: boolean;
   cloudConfigured: boolean;
   defaultCloudModel?: string;
@@ -96,6 +104,9 @@ interface HybridRouterPanelProps {
   lastRouteSummary: string;
   aiWallet: PublicAiWalletSnapshot | null;
   onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  preferredOllamaModels: Partial<Record<GotchiActorId, string>>;
+  onChangeGotchiOllamaModel: (gotchiId: GotchiActorId, modelTag: string) => void;
+  onResetGotchiOllamaModels: () => void;
 }
 
 type SetupDrawerTab = 'install' | 'pi5' | 'win' | 'cli';
@@ -117,6 +128,17 @@ const DOWNLOAD_FILENAMES: Record<RouterDownloadFile, string> = {
   bins: 'README-PORTABLE-BINS.txt',
 };
 
+const GOTCHI_SPECIALIST_ORDER: GotchiActorId[] = [
+  'cassogotchi',
+  'tassiegotchi',
+  'dingogotchi',
+  'echidnagotchi',
+  'gatorgotchi',
+  'wombatgotchi',
+  'platygotchi',
+  'koalagotchi',
+];
+
 export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
   aiBrainTier,
   onChangeAiBrainTier,
@@ -133,6 +155,9 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
   lastRouteSummary,
   aiWallet,
   onOpenTokenStore,
+  preferredOllamaModels,
+  onChangeGotchiOllamaModel,
+  onResetGotchiOllamaModels,
 }) => {
   const [showUsbSetup, setShowUsbSetup] = useState(false);
   const [activeTab, setActiveTab] = useState<SetupDrawerTab>('install');
@@ -142,9 +167,7 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
   // Live Local Model Test Bench state (Gemma 4 E4B / Qwen 3.5 27B / Qwen 3 14B)
   const [testProfileId, setTestProfileId] = useState<LocalTestModelProfileId>('gemma4-e4b');
   const [testPrompt, setTestPrompt] = useState<string>(LOCAL_MODEL_TEST_PROMPTS[0].prompt);
-  const [testCompanion, setTestCompanion] = useState<
-    'platygotchi' | 'koalagotchi' | 'gatorgotchi' | 'dingogotchi' | 'echidnagotchi' | 'wombatgotchi'
-  >(
+  const [testCompanion, setTestCompanion] = useState<GotchiActorId>(
     LOCAL_MODEL_TEST_PROMPTS[0].companion
   );
   const [autoWakeBeforeTest, setAutoWakeBeforeTest] = useState(true);
@@ -192,6 +215,7 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
           prompt: cleaned,
           companion: testCompanion,
           autoWake: autoWakeBeforeTest,
+          ollamaModelOverrides: preferredOllamaModels,
         }),
       });
       const { data } = await safeReadJsonResponse<Record<string, any>>(resp);
@@ -296,7 +320,15 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
             </span>{' '}
             · Ollama :11434{' '}
             <span className={status.localOllamaOnline ? 'text-[#4ADE80]' : 'text-[#94A3B8]'}>
-              [{status.localOllamaOnline ? `${status.ollamaModel || 'READY'} · $0` : 'STANDBY'}]
+              [
+              {status.localOllamaOnline
+                ? `${
+                    status.ollamaModels && status.ollamaModels.length > 0
+                      ? `${status.ollamaModels.length} models`
+                      : status.ollamaModel || 'READY'
+                  } · $0`
+                : 'STANDBY'}
+              ]
             </span>{' '}
             · Cache Saves{' '}
             <span className="text-[#5EEAD4]">
@@ -466,6 +498,165 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
           {standbyVault.vaultNotice || hostSelection.reason}
         </p>
       </div>
+
+      {/* Per-Gotchi Ollama Specialist Routing (:11434) */}
+      {(() => {
+        const installedOllamaModels = status.ollamaModels ?? [];
+        const pullPlan = buildGotchiOllamaPullPlan(preferredOllamaModels);
+        const hasOverrides = Object.keys(preferredOllamaModels).some(
+          (k) =>
+            preferredOllamaModels[k as GotchiActorId] &&
+            preferredOllamaModels[k as GotchiActorId] !==
+              DEFAULT_GOTCHI_OLLAMA_MODELS[k as GotchiActorId]
+        );
+        return (
+          <div
+            data-testid="ollama-specialist-matrix"
+            className="rounded-lg bg-[#0B0F14] border border-[#1E293B] p-3.5 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#F8FAFC]">
+                  <Terminal className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                  <span>Per-Gotchi Ollama Specialist Routing (:11434)</span>
+                </div>
+                <p className="text-[11px] text-[#8A9DB2] leading-relaxed">
+                  Automatically routes each Gotchi to its cybersecurity specialist when pulled in
+                  Ollama (forgiving plain-text +{' '}
+                  <code className="font-mono text-[#CBD5E1]">&lt;think&gt;</code> parser enabled).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="copy-all-ollama-pulls-btn"
+                  onClick={() => void handleCopyCommand('all-ollama-pulls', pullPlan.combinedScript)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-[#161E28] hover:bg-[#1E2A38] border border-[#14B8A6]/45 text-[#5EEAD4] whitespace-nowrap shrink-0"
+                >
+                  {copiedCmdId === 'all-ollama-pulls' ? (
+                    <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {copiedCmdId === 'all-ollama-pulls' ? 'Copied All' : 'Copy All Pull Commands'}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="reset-ollama-defaults-btn"
+                  disabled={!hasOverrides}
+                  onClick={onResetGotchiOllamaModels}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-[#11161D] hover:bg-[#161E28] border border-[#334155] text-[#CBD5E1] disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  Reset Defaults
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+              {GOTCHI_SPECIALIST_ORDER.map((gotchiId) => {
+                const actor = GOTCHI_AI_ACTORS[gotchiId];
+                const resolution = resolveGotchiOllamaModel(
+                  gotchiId,
+                  installedOllamaModels,
+                  preferredOllamaModels
+                );
+                const selectedSpec =
+                  OLLAMA_SPECIALIST_CATALOG.find((item) => item.tag === resolution.desiredModel) ??
+                  null;
+                const copyId = `pull-${gotchiId}`;
+
+                const statusText = resolution.matchedSpecialist
+                  ? `Matched: ${resolution.selectedModel}`
+                  : resolution.usedFallback && resolution.selectedModel
+                  ? `Fallback: ${resolution.selectedModel}`
+                  : 'Pull Pending';
+                const statusColor = resolution.matchedSpecialist
+                  ? 'text-[#4ADE80]'
+                  : resolution.usedFallback
+                  ? 'text-[#F59E0B]'
+                  : 'text-[#94A3B8]';
+
+                return (
+                  <div
+                    key={gotchiId}
+                    data-testid={`ollama-specialist-row-${gotchiId}`}
+                    className="rounded-md border border-[#1E293B] bg-[#0D1218] p-2.5 space-y-2 min-w-0"
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#F8FAFC] truncate">
+                          {actor.name}
+                        </div>
+                        <div className="text-[11px] text-[#8A9DB2] truncate">{actor.actorTitle}</div>
+                      </div>
+                      <span
+                        data-testid={`ollama-status-${gotchiId}`}
+                        title={statusText}
+                        className={`text-[10px] font-mono font-semibold max-w-[55%] truncate text-right ${statusColor}`}
+                      >
+                        {statusText}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 min-w-0">
+                      <select
+                        aria-label={`Ollama specialist model for ${actor.name}`}
+                        data-testid={`ollama-select-${gotchiId}`}
+                        value={resolution.desiredModel}
+                        onChange={(e) => onChangeGotchiOllamaModel(gotchiId, e.target.value)}
+                        className="w-full max-w-full min-w-0 rounded-md bg-[#090D12] border border-[#24303D] focus:border-[#14B8A6] focus:outline-none px-2.5 py-1.5 text-xs text-[#F8FAFC]"
+                      >
+                        {OLLAMA_SPECIALIST_CATALOG.map((option) => (
+                          <option key={option.tag} value={option.tag}>
+                            {option.label} ({option.approxSize})
+                          </option>
+                        ))}
+                        {!selectedSpec && (
+                          <option value={resolution.desiredModel}>
+                            {resolution.desiredModel}
+                          </option>
+                        )}
+                      </select>
+
+                      {selectedSpec && (
+                        <p className="text-[10px] text-[#8A9DB2] leading-snug truncate">
+                          {selectedSpec.specialty}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded bg-[#070B10] border border-[#1E293B] px-2 py-1 min-w-0">
+                      <code
+                        data-testid={`ollama-pull-cmd-${gotchiId}`}
+                        title={resolution.pullCommand}
+                        className="font-mono text-[11px] text-[#CBD5E1] truncate min-w-0 flex-1"
+                      >
+                        {resolution.pullCommand}
+                      </code>
+                      <button
+                        type="button"
+                        aria-label={`Copy pull command for ${actor.name}`}
+                        onClick={() => void handleCopyCommand(copyId, resolution.pullCommand)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-[#161E28] hover:bg-[#1E2A38] border border-[#2C3A4B] text-[#CBD5E1] whitespace-nowrap shrink-0"
+                      >
+                        {copiedCmdId === copyId ? (
+                          <Check className="w-3 h-3 text-[#4ADE80]" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        {copiedCmdId === copyId ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Live Local LLM Test Bench (Gemma 4 E4B & Qwen 3.5 27B / Qwen 3 14B) */}
       <div
@@ -779,7 +970,7 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-[#8A9DB2]">
-            Stock PlatyPiOS AI (llama.cpp :8080, Ollama :11434, Cache &amp; 6-Gotchi Playbooks):{' '}
+            Stock PlatyPiOS AI (llama.cpp :8080, Ollama :11434, Cache &amp; 7-Gotchi Playbooks):{' '}
             <span className="text-[#4ADE80] font-semibold">$0 Forever</span> · Upgraded Big Brain:{' '}
             {aiWallet?.standardCloudCost ?? 15} coins std / {aiWallet?.heavyCloudCost ?? 35} coins{' '}
             <code className="font-mono">--big</code>.

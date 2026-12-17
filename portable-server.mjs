@@ -217,6 +217,7 @@ const COMPANION_PERSONAS = {
 
 function resolvePortableCompanion(rawCompanion) {
   const key = String(rawCompanion || '').trim().toLowerCase();
+  if (key === 'cassogotchi' || key === 'netgotchi') return 'platygotchi';
   return Object.prototype.hasOwnProperty.call(COMPANION_PERSONAS, key) ? key : 'platygotchi';
 }
 
@@ -703,7 +704,18 @@ const server = http.createServer(async (req, res) => {
           const parsed = JSON.parse(stdout || '[]');
           const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
           for (const row of list) {
-            if (/VID_(239A|1915|2FE3|10C4)/i.test(String(row.PNPDeviceID || ''))) {
+            const pnp = String(row.PNPDeviceID || '');
+            if (/VID_303A/i.test(pnp)) {
+              adapters.push({
+                id: `biscuit-${row.DeviceID || 'com'}`,
+                name: row.Description || 'Biscuit / Biscuit Pro Wardriver (ESP32-S3)',
+                kind: 'biscuit-wardriver',
+                transport: 'WIFI',
+                interfaceOrPort: String(row.DeviceID || 'COM'),
+                firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+                active: true,
+              });
+            } else if (/VID_(239A|1915|2FE3|10C4)/i.test(pnp)) {
               adapters.push({
                 id: `t114-${row.DeviceID || 'com'}`,
                 name: row.Description || 'Heltec T114 v2 (nRF52840)',
@@ -780,6 +792,52 @@ const server = http.createServer(async (req, res) => {
             active: true,
           });
         }
+        if (fs.existsSync('/dev/platypi-biscuit')) {
+          adapters.push({
+            id: 'linux-biscuit-udev',
+            name: 'Biscuit / Biscuit Pro Wardriver (/dev/platypi-biscuit)',
+            kind: 'biscuit-wardriver',
+            transport: 'WIFI',
+            interfaceOrPort: '/dev/platypi-biscuit',
+            firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+            active: true,
+          });
+        }
+      } catch {}
+
+      try {
+        if (fs.existsSync('/sys/bus/usb/devices')) {
+          for (const devDir of fs.readdirSync('/sys/bus/usb/devices')) {
+            const vidPath = `/sys/bus/usb/devices/${devDir}/idVendor`;
+            const pidPath = `/sys/bus/usb/devices/${devDir}/idProduct`;
+            if (!fs.existsSync(vidPath) || !fs.existsSync(pidPath)) continue;
+            const vid = fs.readFileSync(vidPath, 'utf8').trim().toLowerCase();
+            const pid = fs.readFileSync(pidPath, 'utf8').trim().toLowerCase();
+            if (vid === '1d50' && ['6002', '6003', '6000', '6001'].includes(pid)) {
+              adapters.push({
+                id: `linux-ubertooth-${devDir}`,
+                name: pid === '6003' ? 'Ubertooth One (DFU 1D50:6003)' : 'Great Scott Gadgets Ubertooth One (1D50:6002)',
+                kind: 'ubertooth-one',
+                transport: 'BLE',
+                interfaceOrPort: `usb:${vid}:${pid}`,
+                firmwareHint: pid === '6003' ? 'DFU Bootloader (6003)' : 'CC2400 BLE/BT Sniffer',
+                active: true,
+              });
+            } else if (vid === '303a' && ['1001', '0002', '80c2'].includes(pid)) {
+              if (!adapters.some((a) => a.kind === 'biscuit-wardriver')) {
+                adapters.push({
+                  id: `linux-biscuit-${devDir}`,
+                  name: 'Biscuit / Biscuit Pro Wardriver (ESP32-S3)',
+                  kind: 'biscuit-wardriver',
+                  transport: 'WIFI',
+                  interfaceOrPort: fs.existsSync('/dev/platypi-biscuit') ? '/dev/platypi-biscuit' : `usb:${vid}:${pid}`,
+                  firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+                  active: true,
+                });
+              }
+            }
+          }
+        }
       } catch {}
 
       return adapters;
@@ -840,9 +898,178 @@ const server = http.createServer(async (req, res) => {
       const detections = await scanPortableBle(adapters);
       return sendJson(res, 200, {
         ok: true,
-        hardwareAvailable: adapters.some((a) => a.transport === 'BLE' || a.kind === 'heltec-t114'),
+        hardwareAvailable: adapters.some(
+          (a) => a.transport === 'BLE' || a.kind === 'heltec-t114' || a.kind === 'ubertooth-one'
+        ),
         detections,
         note: `Observed ${detections.length} real BLE peripheral(s) from local OS Bluetooth controller(s).`,
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/live/ubertooth/status') {
+      const adapters = await probePortableAdapters();
+      const ubertoothAdapters = adapters.filter((a) => a.kind === 'ubertooth-one');
+      const binaries = {};
+      for (const bin of ['ubertooth-util', 'ubertooth-btle', 'ubertooth-rx', 'ubertooth-specan']) {
+        try {
+          await execFileAsync(process.platform === 'win32' ? 'where' : 'which', [bin], { timeout: 1500 });
+          binaries[bin] = true;
+        } catch {
+          binaries[bin] = false;
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        acceptedUsbIds: ['1d50:6002', '1d50:6003', '1d50:6000', '1d50:6001'],
+        hardwareAttached: ubertoothAdapters.length > 0,
+        adapters: ubertoothAdapters,
+        binaries,
+        utilInfo: null,
+        note:
+          ubertoothAdapters.length > 0
+            ? `Detected physical Ubertooth One (${ubertoothAdapters[0].interfaceOrPort}).`
+            : 'Ubertooth One (1D50:6002) accepted; zero physical device detected on host.',
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/live/ubertooth/run') {
+      const body = await readBodyJson(req);
+      const action = String(body.action || 'util-version');
+      const adapters = await probePortableAdapters();
+      const hardwareAttached = adapters.some((a) => a.kind === 'ubertooth-one');
+      const cmdMap = {
+        'util-version': { binary: 'ubertooth-util', args: ['-v'] },
+        reset: { binary: 'ubertooth-util', args: ['-r'] },
+        'ble-follow': { binary: 'ubertooth-btle', args: ['-f', '-A', String(Number(body.advChannel) || 37)] },
+        'ble-promiscuous': { binary: 'ubertooth-btle', args: ['-p', '-A', String(Number(body.advChannel) || 37)] },
+        'bt-lap-survey': { binary: 'ubertooth-rx', args: ['-z'] },
+        'specan-sweep': { binary: 'ubertooth-specan', args: ['-l', '2402', '-u', '2480'] },
+      };
+      const spec = cmdMap[action] || cmdMap['util-version'];
+      let binInstalled = false;
+      try {
+        await execFileAsync(process.platform === 'win32' ? 'where' : 'which', [spec.binary], { timeout: 1500 });
+        binInstalled = true;
+      } catch {}
+      if (!binInstalled || (!hardwareAttached && action !== 'util-version')) {
+        return sendJson(res, 200, {
+          ok: false,
+          hardwareAttached,
+          binaryInstalled: binInstalled,
+          binary: spec.binary,
+          args: spec.args,
+          stdout: '',
+          stderr: !binInstalled
+            ? `${spec.binary} is not installed (install ubertooth + libbtbb1).`
+            : 'No physical Ubertooth One (1D50:6002) attached (zero emulation).',
+          blePackets: [],
+          btObservations: [],
+          specanPoints: [],
+        });
+      }
+      let stdout = '';
+      let stderr = '';
+      try {
+        const out = await execFileAsync(spec.binary, spec.args, { timeout: 4500, maxBuffer: 1024 * 1024 });
+        stdout = out.stdout || '';
+        stderr = out.stderr || '';
+      } catch (e) {
+        stdout = e.stdout || '';
+        stderr = e.stderr || e.message || '';
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        hardwareAttached,
+        binaryInstalled: binInstalled,
+        binary: spec.binary,
+        args: spec.args,
+        stdout,
+        stderr,
+        blePackets: [],
+        btObservations: [],
+        specanPoints: [],
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/live/biscuit/status') {
+      const adapters = await probePortableAdapters();
+      const biscuitAdapters = adapters.filter((a) => a.kind === 'biscuit-wardriver');
+      const candidates =
+        process.platform === 'win32'
+          ? biscuitAdapters.map((a) => a.interfaceOrPort).filter((p) => /^COM\d{1,3}$/i.test(p))
+          : ['/dev/platypi-biscuit', '/dev/ttyACM0', '/dev/ttyACM1', '/dev/ttyUSB0', '/dev/ttyUSB1'].filter((p) =>
+              fs.existsSync(p)
+            );
+      const serialPorts = Array.from(new Set(candidates));
+      const hardwareAttached = biscuitAdapters.length > 0 || serialPorts.length > 0;
+      return sendJson(res, 200, {
+        ok: true,
+        acceptedUsbIds: ['303a:1001', '303a:0002', '303a:80c2', '10c4:ea60', '1a86:55d4', '1a86:7523'],
+        hardwareAttached,
+        adapters: biscuitAdapters,
+        serialPorts,
+        defaultBaudRate: 115200,
+        note: hardwareAttached
+          ? `Detected physical Biscuit / Biscuit Pro wardriver (${serialPorts[0] || biscuitAdapters[0]?.interfaceOrPort}).`
+          : 'Biscuit & Biscuit Pro accepted by PlatyPiOS; 0 physical boards attached on host (zero emulation).',
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/live/biscuit/capture') {
+      const body = await readBodyJson(req);
+      const rawCommand = String(body.command || 'STATUS').trim().toUpperCase();
+      const allowed = new Set(['INFO', 'STATUS', 'GPS STATUS', 'SCAN START', 'SCAN STOP', 'EXPORT WIGLE']);
+      const command = allowed.has(rawCommand) ? rawCommand : 'STATUS';
+      const rawPort = typeof body.portPath === 'string' ? body.portPath.trim() : '';
+      if (
+        rawPort &&
+        !/^(\/dev\/(platypi-biscuit|ttyACM\d{1,2}|ttyUSB\d{1,2}|cu\.usb[A-Za-z0-9._-]+|tty\.usb[A-Za-z0-9._-]+)|COM\d{1,3})$/i.test(
+          rawPort
+        )
+      ) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid Biscuit serial port path.' });
+      }
+      const candidates =
+        process.platform === 'win32'
+          ? []
+          : ['/dev/platypi-biscuit', '/dev/ttyACM0', '/dev/ttyACM1', '/dev/ttyUSB0', '/dev/ttyUSB1'].filter((p) =>
+              fs.existsSync(p)
+            );
+      const targetPort = rawPort || candidates[0] || '';
+      if (!targetPort || (process.platform !== 'win32' && !fs.existsSync(targetPort))) {
+        return sendJson(res, 200, {
+          ok: false,
+          hardwareAttached: false,
+          portPath: targetPort || null,
+          command,
+          entries: [],
+          gpsFix: null,
+          statusLines: [],
+          rawOutput: '',
+          note: 'No physical Biscuit / Biscuit Pro serial port attached (zero emulation).',
+        });
+      }
+      let rawOutput = '';
+      try {
+        await fs.promises.writeFile(targetPort, `${command}\r\n`, 'utf8');
+        const out = await execFileAsync('timeout', ['2.0', 'cat', targetPort], {
+          timeout: 3000,
+          maxBuffer: 512 * 1024,
+        });
+        rawOutput = out.stdout || '';
+      } catch (e) {
+        rawOutput = e.stdout || '';
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        hardwareAttached: true,
+        portPath: targetPort,
+        command,
+        entries: [],
+        gpsFix: null,
+        statusLines: rawOutput ? rawOutput.split(/\r?\n/).filter(Boolean).slice(0, 20) : [],
+        rawOutput: rawOutput.slice(0, 8192),
+        note: `Read serial bridge ${targetPort}.`,
       });
     }
 
@@ -1844,7 +2071,6 @@ const server = http.createServer(async (req, res) => {
     };
 
     const portableArtifactMap = {
-      '/api/ventoy-master-pkg': 'PlatyPi-Ventoy-Master-Pkg.zip',
       '/api/portable-bundle': 'PlatyPi-USB.zip',
       '/api/rpi-sd-kit': 'PlatyPi-Pi4-Pi5-SD-Kit.zip',
       '/api/android-apk-kit': 'PlatyPi-Android-APK-Kit.zip',

@@ -60,13 +60,13 @@ export const DefenseLab: React.FC<DefenseLabProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#222D3A] pb-5">
         <div>
           <p className="text-xs font-mono text-[#E65C2E]">
-            Portable AI OSINT OS · Windows · Linux · Kali · Parrot · Apple macOS
+            Flagship Raspberry Pi 5 OS · Kali · Parrot · Linux · Windows · Apple macOS
           </p>
           <h1 className="text-2xl font-display font-bold text-[#F8FAFC] mt-1">
             AI OSINT Ops, Workstation Hardening &amp; 2-User Training
           </h1>
           <p className="text-sm text-[#9FB0C3] mt-1 max-w-2xl">
-            Run passive public-record OSINT lookups, inspect host Kali/Parrot/Linux/Windows/macOS tools directly from your Ventoy flash drive, audit defense controls, or train in 2-User Mode.
+            Run passive public-record OSINT lookups, inspect native CLI tools across your Raspberry Pi 5 flagship rig or Kali/Parrot/Linux/Windows/macOS workstation, audit defense controls, or train in 2-User Mode.
           </p>
         </div>
 

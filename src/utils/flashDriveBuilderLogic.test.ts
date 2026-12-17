@@ -50,8 +50,8 @@ test('validateUsbMountTarget blocks system drives, root paths, and traversal', (
 
   assert.equal(validateUsbMountTarget('E:\\').valid, true);
   assert.equal(validateUsbMountTarget('E:\\').normalizedPath, 'E:\\');
-  assert.equal(validateUsbMountTarget('/Volumes/Ventoy/').valid, true);
-  assert.equal(validateUsbMountTarget('/Volumes/Ventoy/').normalizedPath, '/Volumes/Ventoy');
+  assert.equal(validateUsbMountTarget('/Volumes/PLATYPI/').valid, true);
+  assert.equal(validateUsbMountTarget('/Volumes/PLATYPI/').normalizedPath, '/Volumes/PLATYPI');
   assert.equal(validateUsbMountTarget('/media/pi/PLATYPI').valid, true);
 });
 
@@ -60,7 +60,7 @@ test('Windows and Unix provisioning scripts embed selected origin, PKZIP guard, 
     { ...DEFAULT_FLASH_DRIVE_OPTIONS, aiPackId: 'hybrid-14b' },
     'https://platypi.local:3000/'
   );
-  assert.ok(ps1.includes('https://platypi.local:3000/api/ventoy-master-pkg'));
+  assert.ok(ps1.includes('https://platypi.local:3000/api/portable-bundle'));
   assert.ok(ps1.includes('SHA256SUMS.txt'));
   assert.ok(ps1.includes('Download-AI-Models.bat'));
   assert.ok(ps1.includes('0x50'));
@@ -69,7 +69,7 @@ test('Windows and Unix provisioning scripts embed selected origin, PKZIP guard, 
     { ...DEFAULT_FLASH_DRIVE_OPTIONS, aiPackId: 'edge-4b' },
     'https://platypi.local:3000/'
   );
-  assert.ok(sh.includes('https://platypi.local:3000/api/ventoy-master-pkg'));
+  assert.ok(sh.includes('https://platypi.local:3000/api/portable-bundle'));
   assert.ok(sh.includes('sha256sum -c SHA256SUMS.txt'));
   assert.ok(sh.includes('unzip -oq'));
 });

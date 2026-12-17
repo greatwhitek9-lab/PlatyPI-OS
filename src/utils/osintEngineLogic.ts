@@ -19,7 +19,7 @@ export const OS_BOOT_PROFILES: OsBootProfile[] = [
     usbLauncher: 'PlatyPi-Kali.run · Launch-PlatyPi.sh',
     shellLabel: 'Bash (~ $)',
     bootStrategy:
-      'Plug the Ventoy flash drive into Kali Linux and run ./PlatyPi-Kali.run (or ./Launch-PlatyPi.sh) to run portably over Kali OR install permanently with ./PlatyPi-Kali.run --install. Auto-links tshark, nmap, whois, dig, iw, and exiftool.',
+      'Run ./PlatyPi-Kali.run (or ./Launch-PlatyPi.sh) natively on Kali Linux — or enable Kali packages inside the Flagship Raspberry Pi 5 OS build. Auto-links tshark, nmap, whois, dig, iw, and exiftool.',
     coreTools: ['tshark', 'nmap', 'whois', 'dig', 'exiftool', 'airmon-ng', 'hackrf_info'],
     setupCommand: 'chmod +x PlatyPi-Kali.run && ./PlatyPi-Kali.run',
   },
@@ -30,20 +30,20 @@ export const OS_BOOT_PROFILES: OsBootProfile[] = [
     usbLauncher: 'PlatyPi-Parrot.run · Launch-PlatyPi.sh',
     shellLabel: 'Bash (~ $)',
     bootStrategy:
-      'Plug the Ventoy drive into Parrot OS (Home or Security) and run ./PlatyPi-Parrot.run to launch straight off USB over Parrot OR install permanently with --install. Keeps captures, Gotchis, AI vault, and passive OSINT alongside Anonsurf & SDR.',
+      'Run ./PlatyPi-Parrot.run natively on Parrot OS (Home or Security) — or enable Parrot OSINT/Sec repositories inside the Flagship Raspberry Pi 5 OS build. Keeps captures, Gotchis, AI vault, and passive OSINT alongside Anonsurf & SDR.',
     coreTools: ['tshark', 'nmap', 'whois', 'dig', 'exiftool', 'iw', 'rtl_test'],
     setupCommand: 'chmod +x PlatyPi-Parrot.run && ./PlatyPi-Parrot.run',
   },
   {
     id: 'linux',
-    name: 'PlatyPi OS for Raspberry Pi & Linux',
+    name: 'PlatyPi OS for Raspberry Pi 5 & Linux',
     shortLabel: 'Linux / Pi 5',
-    usbLauncher: 'PlatyPi-PiOS.run · Launch-PlatyPi.sh',
+    usbLauncher: 'PlatyPi-Pi5-Imager.sh · Launch-PlatyPi.sh',
     shellLabel: 'Bash (~ $)',
     bootStrategy:
-      'Run ./PlatyPi-PiOS.run or ./Launch-PlatyPi.sh directly from your Ventoy USB /PlatyPi folder over Ubuntu, Debian, or Raspberry Pi OS, or install permanently onto your Pi SD card with 5" & 7" Pi Touch 2 support.',
+      'Flagship Raspberry Pi 5 OS target (microSD, USB 3.0 SSD, or PCIe NVMe HAT+) with built-in Wi-Fi Hotspot (10.42.0.1:3000), USB-C Ethernet Gadget (10.55.0.1:3000), 5" & 7" Pi Touch Display 2 kiosk, and Kali/Parrot apt integration.',
     coreTools: ['tshark', 'whois', 'dig', 'nmcli', 'ss', 'hackrf_info'],
-    setupCommand: 'chmod +x PlatyPi-PiOS.run && ./PlatyPi-PiOS.run',
+    setupCommand: 'sudo bash PlatyPi-Pi5-Imager.sh',
   },
   {
     id: 'windows',
@@ -52,7 +52,7 @@ export const OS_BOOT_PROFILES: OsBootProfile[] = [
     usbLauncher: 'PlatyPi.exe · Launch-PlatyPi.bat',
     shellLabel: 'PowerShell (Win)',
     bootStrategy:
-      'Run PlatyPi.exe or Launch-PlatyPi.bat straight off your Ventoy flash drive over Windows 10/11 (zero host changes), or choose Permanent Install to pin PlatyPi OS, Wireshark/Npcap helpers, and local AI vault onto the machine.',
+      'Run PlatyPi.exe or Launch-PlatyPi.bat on Windows 10/11 (or connect directly over browser/USB-C to your Raspberry Pi 5 cockpit). Includes Wireshark/Npcap helpers and local AI vault support.',
     coreTools: ['Wireshark / tshark', 'Npcap', 'netsh wlan', 'Resolve-DnsName', 'llama-server.exe'],
     setupCommand: 'Launch-PlatyPi.bat',
   },
@@ -63,32 +63,9 @@ export const OS_BOOT_PROFILES: OsBootProfile[] = [
     usbLauncher: 'PlatyPi-macOS.command',
     shellLabel: 'Zsh / Bash (~ %)',
     bootStrategy:
-      'Plug the Ventoy drive into Intel or Apple Silicon Mac (exFAT mounts under /Volumes) and run ./PlatyPi-macOS.command to run portably over macOS OR install permanently into Applications with local Metal llama.cpp AI.',
+      'Run ./PlatyPi-macOS.command on Intel or Apple Silicon Mac (with Metal llama.cpp AI support), or pair over USB-C Ethernet / PlatyPi-5G Wi-Fi directly to your Raspberry Pi 5 rig.',
     coreTools: ['tshark', 'whois', 'dig', 'wdutil', 'lsof', 'exiftool', 'hackrf_info'],
     setupCommand: 'chmod +x PlatyPi-macOS.command && ./PlatyPi-macOS.command',
-  },
-];
-
-export const VENTOY_LIVE_FIND_COMMAND =
-  'bash -c \'F=$(find /media /mnt /run/media /Volumes -maxdepth 4 \\( -name "Launch-PlatyPi.sh" -o -name "PlatyPi-Kali.run" \\) 2>/dev/null | head -n1); echo "Found: $F"; [ -n "$F" ] && bash "$F"\'';
-
-export const VENTOY_DRIVE_FOLDERS: Array<{ folder: string; purpose: string; osScope: string }> = [
-  {
-    folder: '/PlatyPi/',
-    purpose:
-      'Tailored PlatyPi OS variants (PlatyPi.exe, PlatyPi-macOS.command, PlatyPi-Kali.run, PlatyPi-Parrot.run, PlatyPi-PiOS.run, PlatyPi.apk) — run off USB or install permanently',
-    osScope: 'Windows · Mac · Kali · Parrot · Pi 5 · Android',
-  },
-  {
-    folder: '/PlatyPi/platypi_system/models/',
-    purpose:
-      'Local LLM & Big Brain AI Vault (gemma4-e4b, qwen2.5-7b, deepseek-r1-8b, llama3.2-3b, whisper.cpp) + Download-AI-Models.sh / .bat & platypi_router.py',
-    osScope: 'Offline & Tethered Hybrid AI Engine',
-  },
-  {
-    folder: '/ventoy/',
-    purpose: 'ventoy.json display config + platypi_system/.ventoyignore (keeps Ventoy menu clean so engine files do not appear as host ISOs)',
-    osScope: 'Shared Ventoy USB Config & Exclusions',
   },
 ];
 

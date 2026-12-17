@@ -40,6 +40,9 @@ test('lookupExternalAdapterDrivers resolves USB VID:PID, Windows PnP IDs, chipse
 
   const bt = lookupExternalAdapterDrivers({ query: 'TP-Link UB500', category: 'bluetooth' });
   assert.equal(bt[0]?.id, 'bt-rtl8761b-csr8510');
+
+  const biscuit = lookupExternalAdapterDrivers({ query: '303a:1001 Biscuit Pro' });
+  assert.equal(biscuit[0]?.id, 'biscuit-wardriver');
 });
 
 test('diagnoseDetectedHardwareLines flags missing vs loaded kernel drivers accurately', () => {

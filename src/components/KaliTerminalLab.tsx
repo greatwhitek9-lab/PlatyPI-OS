@@ -4,6 +4,8 @@ import {
   Check,
   Code2,
   Copy,
+  Database,
+  Download,
   FileCode2,
   FolderOpen,
   Monitor,
@@ -12,11 +14,19 @@ import {
   Save,
   Search,
   Shield,
+  Sparkles,
   Terminal,
   Trash2,
   User,
   Users,
 } from 'lucide-react';
+import { HackersKeyboard } from './HackersKeyboard';
+import { downloadTextFile } from '../utils/browserDownload';
+import {
+  SEC_LISTS_DATABASE,
+  generateCustomWordlist,
+  type WordlistMetadata,
+} from '../utils/wordlistsDatabase';
 import type { CompanionId } from '../data/seedData';
 import {
   PLATYPI_TOOL_CATALOG,
@@ -99,6 +109,9 @@ const DEFAULT_STAGE_MAP: Record<CompanionId, number> = {
   dingogotchi: 1,
   echidnagotchi: 1,
   wombatgotchi: 1,
+  tassiegotchi: 1,
+  cassogotchi: 1,
+  netgotchi: 1,
 };
 
 const DEFAULT_XP_MAP: Record<CompanionId, number> = {
@@ -108,6 +121,9 @@ const DEFAULT_XP_MAP: Record<CompanionId, number> = {
   dingogotchi: 0,
   echidnagotchi: 0,
   wombatgotchi: 0,
+  tassiegotchi: 0,
+  cassogotchi: 0,
+  netgotchi: 0,
 };
 
 const SHORT_GOTCHI_NAME: Record<CompanionId, string> = {
@@ -117,6 +133,9 @@ const SHORT_GOTCHI_NAME: Record<CompanionId, string> = {
   dingogotchi: 'Dingo',
   echidnagotchi: 'Echidna',
   wombatgotchi: 'Wombat',
+  tassiegotchi: 'Tassie',
+  cassogotchi: 'Casso',
+  netgotchi: 'Casso',
 };
 
 const ARSENAL_CATEGORY_FILTERS: Array<{ id: 'all' | SecurityToolCategory; label: string }> = [
@@ -200,6 +219,17 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
     profile: ToolGotchiProfile;
     chosenGotchis: CompanionId[];
   } | null>(null);
+
+  // SecLists & Wordlists Vault State
+  const [wlCategory, setWlCategory] = useState<'All' | WordlistMetadata['category']>('All');
+  const [wlSearch, setWlSearch] = useState<string>('');
+  const [stagingWlId, setStagingWlId] = useState<string | null>(null);
+  const [wlNotice, setWlNotice] = useState<string>('');
+  const [customSeeds, setCustomSeeds] = useState<string>('platypi, openwrt, wireless, biscuit');
+  const [customNumbers, setCustomNumbers] = useState<boolean>(true);
+  const [customSpecial, setCustomSpecial] = useState<boolean>(true);
+  const [customLeet, setCustomLeet] = useState<boolean>(true);
+  const [customPreview, setCustomPreview] = useState<string[]>([]);
 
   const terminalBottomRef = useRef<HTMLDivElement | null>(null);
   const cliInputRef = useRef<HTMLInputElement | null>(null);
@@ -314,6 +344,61 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
     },
     [cliRunning, displayCwd, sessionId]
   );
+
+  const handleVirtualKeyInsert = useCallback((text: string) => {
+    setCliInput((prev) => prev + text);
+    cliInputRef.current?.focus();
+  }, []);
+
+  const handleVirtualSpecialKey = useCallback(
+    (keyName: string) => {
+      if (keyName === 'Backspace') {
+        setCliInput((prev) => prev.slice(0, -1));
+      } else if (keyName === 'Tab') {
+        const matched = KALI_AUTOCOMPLETE_COMMANDS.find((c) => c.startsWith(cliInput.trim()));
+        if (matched) setCliInput(matched);
+      } else if (keyName === 'Esc') {
+        setCliInput('');
+      } else if (keyName === 'ArrowUp') {
+        if (cliHistory.length === 0) return;
+        const nextIdx = historyIndex < cliHistory.length - 1 ? historyIndex + 1 : historyIndex;
+        setHistoryIndex(nextIdx);
+        setCliInput(cliHistory[cliHistory.length - 1 - nextIdx] || '');
+      } else if (keyName === 'ArrowDown') {
+        if (historyIndex > 0) {
+          const nextIdx = historyIndex - 1;
+          setHistoryIndex(nextIdx);
+          setCliInput(cliHistory[cliHistory.length - 1 - nextIdx] || '');
+        } else {
+          setHistoryIndex(-1);
+          setCliInput('');
+        }
+      } else if (keyName.startsWith('ctrl+')) {
+        const char = keyName.split('+')[1];
+        if (char === 'c') {
+          setTranscript((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-ctrlc`,
+              cwd: displayCwd,
+              command: `${cliInput}^C`,
+              stdout: '',
+              stderr: '^C',
+              exitCode: 130,
+              durationMs: 0,
+            },
+          ]);
+          setCliInput('');
+        } else if (char === 'z') {
+          setCliInput('');
+        }
+      }
+      cliInputRef.current?.focus();
+    },
+    [cliInput, cliHistory, historyIndex, displayCwd]
+  );
+
+  const [keyboardMinimized, setKeyboardMinimized] = useState(false);
 
   const handleManualLaunchTool = useCallback(
     async (tool: CrossOsToolSpec) => {
@@ -540,6 +625,79 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
     } finally {
       setCodeSaving(false);
     }
+  };
+
+  const filteredWordlists = useMemo(() => {
+    const q = wlSearch.trim().toLowerCase();
+    return SEC_LISTS_DATABASE.filter((wl) => {
+      if (wlCategory !== 'All' && wl.category !== wlCategory) return false;
+      if (!q) return true;
+      return (
+        wl.name.toLowerCase().includes(q) ||
+        wl.filename.toLowerCase().includes(q) ||
+        wl.description.toLowerCase().includes(q) ||
+        wl.category.toLowerCase().includes(q)
+      );
+    });
+  }, [wlCategory, wlSearch]);
+
+  const handleStageWordlistToSandbox = async (
+    filenameToWrite: string,
+    lines: string[],
+    sourceId: string
+  ) => {
+    setStagingWlId(sourceId);
+    setWlNotice('');
+    try {
+      const targetPath = `wordlists/${filenameToWrite.replace(/^\/+/, '')}`;
+      const res = await fetch('/api/terminal/file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          path: targetPath,
+          content: `${lines.join('\n')}\n`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setWlNotice(data?.error || `Failed to stage ${filenameToWrite}.`);
+        return;
+      }
+      if (Array.isArray(data.files)) {
+        setFiles(data.files);
+      } else {
+        await loadSnapshot();
+      }
+      setWlNotice(`Staged ~/${targetPath} (${lines.length} entries) in Kali Sandbox.`);
+    } catch {
+      setWlNotice(`Network error staging ${filenameToWrite}.`);
+    } finally {
+      setStagingWlId(null);
+    }
+  };
+
+  const handleInsertWordlistCli = (wlFilename: string) => {
+    const cmd = `wc -l ~/wordlists/${wlFilename} && head -n 10 ~/wordlists/${wlFilename}`;
+    setCliInput(cmd);
+    setWlNotice(`Inserted command for ~/wordlists/${wlFilename} into Kali CLI.`);
+    cliInputRef.current?.focus();
+  };
+
+  const handleGenerateCustomWords = () => {
+    const seeds = customSeeds
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const words = generateCustomWordlist({
+      baseWords: seeds,
+      appendNumbers: customNumbers,
+      appendSpecial: customSpecial,
+      leetSpeak: customLeet,
+      minLen: 3,
+    });
+    setCustomPreview(words);
+    setWlNotice(`Generated ${words.length} custom candidates from ${seeds.length} seed word(s).`);
   };
 
   const handleRunCode = async () => {
@@ -842,6 +1000,14 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
             <div ref={terminalBottomRef} />
           </div>
 
+          {/* Hacker's Keyboard Specialized On-Screen Terminal Keypad */}
+          <HackersKeyboard
+            onInsertText={handleVirtualKeyInsert}
+            onSendSpecialKey={handleVirtualSpecialKey}
+            isMinimized={keyboardMinimized}
+            onToggleMinimize={() => setKeyboardMinimized(!keyboardMinimized)}
+          />
+
           {/* Jailed Workspace File Explorer Strip */}
           <div className="border-t border-[#1E2631] bg-[#0B1017] p-3">
             <div className="flex items-center justify-between mb-2">
@@ -1033,6 +1199,207 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
         </section>
       </div>
 
+      {/* SecLists & Wordlists Vault + Custom Wordlist Forge */}
+      <section
+        data-testid="kali-wordlists-vault"
+        className="rounded-xl border border-[#1E2631] bg-[#0B1017] p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Database className="w-5 h-5 text-[#14B8A6]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
+                SecLists &amp; Kali Wordlists Vault (rockyou.txt + Forge)
+              </h2>
+              <span className="px-2 py-0.5 text-[11px] font-mono rounded border border-[#293545] bg-[#121923] text-teal-300 tabular-nums">
+                {filteredWordlists.length} / {SEC_LISTS_DATABASE.length} Dictionaries
+              </span>
+            </div>
+            <p className="text-xs text-[#94A3B8]">
+              Stage classic SecLists dictionaries (including <span className="font-mono text-teal-300">rockyou.txt</span> and <span className="font-mono text-teal-300">wifipass.txt</span>) directly into <span className="font-mono text-slate-200">~/wordlists/</span> or forge custom audit lists for Hydra, Aircrack-ng, ffuf, and John the Ripper.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter wordlists by category">
+            {(['All', 'Passwords', 'Web Dirs', 'Subdomains', 'WPA/Wireless', 'Tokens & API'] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={wlCategory === cat}
+                onClick={() => setWlCategory(cat)}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border whitespace-nowrap transition-colors ${
+                  wlCategory === cat
+                    ? 'border-[#14B8A6] bg-[#10262B] text-[#5EEAD4]'
+                    : 'border-[#243140] bg-[#111822] text-slate-400 hover:text-white'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="relative flex-1">
+            <label htmlFor="kali-wordlist-search" className="sr-only">
+              Search SecLists dictionaries
+            </label>
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              id="kali-wordlist-search"
+              data-testid="kali-wordlist-search"
+              type="search"
+              value={wlSearch}
+              onChange={(e) => setWlSearch(e.target.value)}
+              placeholder="Search rockyou.txt, wifipass, subdomains, jwt-secrets…"
+              className="w-full pl-9 pr-4 py-1.5 rounded-lg bg-[#080C12] border border-[#243140] text-xs text-[#F8FAFC] placeholder:text-slate-500"
+            />
+          </div>
+          {wlNotice && (
+            <div
+              role="status"
+              data-testid="kali-wordlist-status"
+              className="px-3 py-1.5 rounded-lg border border-[#14B8A6]/40 bg-[#0A181B] text-[11px] font-mono text-[#5EEAD4]"
+            >
+              {wlNotice}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          {filteredWordlists.map((wl) => (
+            <article
+              key={wl.id}
+              data-testid={`kali-wordlist-card-${wl.id}`}
+              className="rounded-lg border border-[#1D2733] bg-[#0F151D] p-3 flex flex-col justify-between gap-2.5"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-[#F8FAFC] truncate" title={wl.name}>
+                      {wl.name}
+                    </h3>
+                    <span className="text-[10px] font-mono text-[#5EEAD4]">
+                      {wl.category} · {wl.entryCount.toLocaleString()} entries · {wl.sizeKb} KB
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">{wl.description}</p>
+                <div className="rounded bg-[#070B10] border border-[#1B2532] px-2 py-1 font-mono text-[10px] text-slate-300 truncate">
+                  {wl.sampleEntries.slice(0, 5).join(', ')}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  data-testid={`stage-wordlist-${wl.id}`}
+                  disabled={stagingWlId === wl.id}
+                  onClick={() => void handleStageWordlistToSandbox(wl.filename, wl.fullContent, wl.id)}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-[#14B8A6] text-[#042F2E] text-[11px] font-bold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Save className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{stagingWlId === wl.id ? 'Staging…' : 'Stage ~/wordlists/'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInsertWordlistCli(wl.filename)}
+                  className="px-2 py-1 rounded border border-[#2A3748] bg-[#121A24] text-[11px] font-semibold text-slate-200 hover:border-sky-400"
+                >
+                  CLI Inspect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadTextFile(`${wl.fullContent.join('\n')}\n`, wl.filename)}
+                  aria-label={`Download ${wl.filename}`}
+                  className="p-1 rounded border border-[#2A3748] bg-[#121A24] text-slate-300 hover:text-white"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {/* Inline Custom Wordlist Forge */}
+        <div className="rounded-lg border border-[#1E2A37] bg-[#080C12] p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F8FAFC]">
+              <Sparkles className="w-3.5 h-3.5 text-[#E65C2E]" aria-hidden="true" />
+              <span>Custom Target Wordlist Forge (Mutations &amp; Leet Rules)</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={customNumbers}
+                  onChange={(e) => setCustomNumbers(e.target.checked)}
+                />
+                <span>+Numbers</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={customSpecial}
+                  onChange={(e) => setCustomSpecial(e.target.checked)}
+                />
+                <span>+Symbols</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={customLeet}
+                  onChange={(e) => setCustomLeet(e.target.checked)}
+                />
+                <span>L33t</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              data-testid="custom-wordlist-seeds"
+              aria-label="Custom wordlist seed tokens"
+              value={customSeeds}
+              onChange={(e) => setCustomSeeds(e.target.value)}
+              placeholder="Comma-separated target tokens (e.g. campus, guest, openwrt)"
+              className="flex-1 px-3 py-1.5 rounded-md bg-[#0F151D] border border-[#243140] font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              data-testid="forge-custom-wordlist-btn"
+              onClick={handleGenerateCustomWords}
+              className="px-3 py-1.5 rounded-md bg-[#E65C2E] hover:bg-[#D14D20] text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Generate Candidates
+            </button>
+            {customPreview.length > 0 && (
+              <button
+                type="button"
+                data-testid="stage-custom-wordlist-btn"
+                onClick={() => void handleStageWordlistToSandbox('custom_audit.txt', customPreview, 'custom')}
+                className="px-3 py-1.5 rounded-md bg-[#14B8A6] text-[#042F2E] text-xs font-bold whitespace-nowrap"
+              >
+                Stage custom_audit.txt ({customPreview.length})
+              </button>
+            )}
+          </div>
+
+          {customPreview.length > 0 && (
+            <div
+              data-testid="custom-wordlist-preview"
+              className="rounded border border-[#1B2532] bg-[#0B1017] p-2 font-mono text-[11px] text-teal-200 max-h-20 overflow-y-auto"
+            >
+              {customPreview.join(' · ')}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Cross-OS Pentesting & Security Tool Bridge: Kali Linux, Parrot OS, and Windows */}
       <section className="rounded-xl border border-[#1E2631] bg-[#0B1017] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1056,7 +1423,7 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
               )}
             </div>
             <p className="text-xs text-[#94A3B8]">
-              Every Kali Linux and Parrot OS suite wrapped in PlatyPi titles with 6-Gotchi
+              Every Kali Linux and Parrot OS suite wrapped in PlatyPi titles with 7-Gotchi
               proficiency ratings. Launch manually, with live Gotchi agent assistance, or as a
               fully Gotchi run.
             </p>
@@ -1301,7 +1668,7 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
 
                     <p className="text-xs text-slate-300 leading-relaxed">{tool.summary}</p>
 
-                    {/* 6-Gotchi Proficiency Panel (non-truncating lead + tier row) */}
+                    {/* 7-Gotchi Proficiency Panel (non-truncating lead + tier row) */}
                     <div
                       data-testid={`kali-card-proficiency-${tool.id}`}
                       className="rounded-lg border border-[#1E2B38] bg-[#0A1017] p-2.5 space-y-1.5"

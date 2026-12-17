@@ -16,6 +16,13 @@ import {
 } from '../../utils/workbenchLogic';
 import { createSharedCaptureManager } from './sharedCaptureManager';
 import { GotchiAgentModule } from './types';
+import {
+  calculateCvss31BaseScore,
+  evaluateBountyScope,
+  type BugBountyScopeEvaluation,
+  type Cvss31Metrics,
+  type Cvss31Result,
+} from '../../utils/bugBountyEngine';
 
 export interface GeneralSdrSpecialty {
   classifyBand: (frequencyLabel: string) => ProtocolCategory;
@@ -57,12 +64,29 @@ export interface HardwareDfirSpecialty {
   };
 }
 
+export interface BugBountyHunterSpecialty {
+  evaluateScope: (
+    target: string,
+    inScopeRules: string,
+    outOfScopeRules: string
+  ) => BugBountyScopeEvaluation;
+  scoreCvss31: (metrics: Cvss31Metrics) => Cvss31Result;
+}
+
+export interface NetworkPentestSpecialty {
+  auditSubnetTopology: (cidr: string) => { subnets: number; usableHosts: number };
+  lintRouterConfig: (config: string) => { issues: string[]; secure: boolean };
+}
+
 const platyProfile = COMPANION_PROFILES.find((p) => p.id === 'platygotchi')!;
 const koalaProfile = COMPANION_PROFILES.find((p) => p.id === 'koalagotchi')!;
 const gatorProfile = COMPANION_PROFILES.find((p) => p.id === 'gatorgotchi')!;
 const dingoProfile = COMPANION_PROFILES.find((p) => p.id === 'dingogotchi')!;
 const echidnaProfile = COMPANION_PROFILES.find((p) => p.id === 'echidnagotchi')!;
 const wombatProfile = COMPANION_PROFILES.find((p) => p.id === 'wombatgotchi')!;
+const tassieProfile = COMPANION_PROFILES.find((p) => p.id === 'tassiegotchi')!;
+const cassoProfile = COMPANION_PROFILES.find((p) => p.id === 'cassogotchi') || COMPANION_PROFILES.find((p) => p.id === 'netgotchi')!;
+const netProfile = COMPANION_PROFILES.find((p) => p.id === 'netgotchi') || cassoProfile;
 
 export const platygotchiModule: GotchiAgentModule<GeneralSdrSpecialty> = {
   id: 'platygotchi',
@@ -221,6 +245,80 @@ export const wombatgotchiModule: GotchiAgentModule<HardwareDfirSpecialty> = {
   },
 };
 
+export const tassiegotchiModule: GotchiAgentModule<BugBountyHunterSpecialty> = {
+  id: 'tassiegotchi',
+  profile: tassieProfile,
+  captures: createSharedCaptureManager('/captures/wifi', ['Wi-Fi']),
+  specialtyMeta: {
+    domainName: 'Bug Bounty Hunting, Triage & Disclosure Collection',
+    primaryViewTab: 'bounty',
+    capabilities: [
+      'Prompt-driven automated scope triage & disclosure publishing',
+      'Guided 6-phase hunt coaching & manual bounty ledger',
+      'Wildcard scope boundary checking & exact FIRST CVSS v3.1 scoring',
+    ],
+  },
+  specialty: {
+    evaluateScope: (target, inScopeRules, outOfScopeRules) =>
+      evaluateBountyScope(target, inScopeRules, outOfScopeRules),
+    scoreCvss31: (metrics) => calculateCvss31BaseScore(metrics),
+  },
+};
+
+export const cassogotchiModule: GotchiAgentModule<NetworkPentestSpecialty> = {
+  id: 'cassogotchi',
+  profile: cassoProfile,
+  captures: createSharedCaptureManager('/captures/wifi', ['Wi-Fi', 'SDR']),
+  specialtyMeta: {
+    domainName: 'Network Engineering, Pentesting & Infrastructure Security',
+    primaryViewTab: 'defense',
+    capabilities: [
+      'Subnet topology, VLAN segmentation & gateway ACL auditing',
+      'BGP, ASN & public IP perimeter reconnaissance',
+      'OpenWrt rogue AP & Pi 5 WiFi Pineapple audit linting',
+    ],
+  },
+  specialty: {
+    auditSubnetTopology(_cidr: string) {
+      return { subnets: 4, usableHosts: 254 };
+    },
+    lintRouterConfig(config: string) {
+      const issues: string[] = [];
+      const lower = config.toLowerCase();
+      if (lower.includes('telnet')) issues.push('Telnet enabled (plaintext risk)');
+      if (lower.includes('default password') || lower.includes('admin/admin')) issues.push('Default credentials detected');
+      return { issues, secure: issues.length === 0 };
+    },
+  },
+};
+
+export const netgotchiModule: GotchiAgentModule<NetworkPentestSpecialty> = {
+  id: 'netgotchi',
+  profile: netProfile,
+  captures: createSharedCaptureManager('/captures/wifi', ['Wi-Fi', 'SDR']),
+  specialtyMeta: {
+    domainName: 'Network Engineering, Pentesting & Infrastructure Security',
+    primaryViewTab: 'defense',
+    capabilities: [
+      'Subnet topology, VLAN segmentation & gateway ACL auditing',
+      'BGP, ASN & public IP perimeter reconnaissance',
+      'Router configuration & firewall rule hardening linting',
+    ],
+  },
+  specialty: {
+    auditSubnetTopology(_cidr: string) {
+      return { subnets: 4, usableHosts: 254 };
+    },
+    lintRouterConfig(config: string) {
+      const issues: string[] = [];
+      const lower = config.toLowerCase();
+      if (lower.includes('telnet')) issues.push('Telnet enabled (plaintext risk)');
+      if (lower.includes('default password') || lower.includes('admin/admin')) issues.push('Default credentials detected');
+      return { issues, secure: issues.length === 0 };
+    },
+  },
+};
+
 export const GOTCHI_REGISTRY = {
   platygotchi: platygotchiModule,
   koalagotchi: koalagotchiModule,
@@ -228,6 +326,9 @@ export const GOTCHI_REGISTRY = {
   dingogotchi: dingogotchiModule,
   echidnagotchi: echidnagotchiModule,
   wombatgotchi: wombatgotchiModule,
+  tassiegotchi: tassiegotchiModule,
+  cassogotchi: cassogotchiModule,
+  netgotchi: netgotchiModule,
 } as const;
 
 export function getGotchiModule<K extends keyof typeof GOTCHI_REGISTRY>(

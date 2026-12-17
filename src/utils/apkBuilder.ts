@@ -372,7 +372,9 @@ export function buildAndroidManifestAxml(options: {
     { name: 'icon', id: 0x01010002 },
     { name: 'name', id: 0x01010003 },
     { name: 'exported', id: 0x01010010 },
+    { name: 'launchMode', id: 0x0101001d },
     { name: 'configChanges', id: 0x0101001f },
+    { name: 'resource', id: 0x01010025 },
     { name: 'minSdkVersion', id: 0x0101020c },
     { name: 'versionCode', id: 0x0101021b },
     { name: 'versionName', id: 0x0101021c },
@@ -404,14 +406,17 @@ export function buildAndroidManifestAxml(options: {
   strIndex('intent-filter');
   strIndex('action');
   strIndex('category');
+  strIndex('meta-data');
   strIndex(options.packageId);
   strIndex(options.versionName);
   strIndex('android.hardware.usb.host');
   strIndex('android.permission.INTERNET');
   strIndex('android.permission.ACCESS_NETWORK_STATE');
+  strIndex('android.permission.ACCESS_WIFI_STATE');
   strIndex(activityClass);
   strIndex('android.intent.action.MAIN');
   strIndex('android.intent.category.LAUNCHER');
+  strIndex('android.hardware.usb.action.USB_DEVICE_ATTACHED');
 
   const chunks: Buffer[] = [];
   let lineNum = 1;
@@ -522,6 +527,11 @@ export function buildAndroidManifestAxml(options: {
   ]);
   pushEndTag('uses-permission');
 
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.ACCESS_WIFI_STATE' },
+  ]);
+  pushEndTag('uses-permission');
+
   pushStartTag('application', [
     { ns: ANDROID_NS, name: 'theme', type: 'ref', value: 0x01030129 }, // @android:style/Theme.DeviceDefault.NoActionBar
     { ns: ANDROID_NS, name: 'label', type: 'ref', value: 0x7f020000 }, // @string/app_name
@@ -534,6 +544,7 @@ export function buildAndroidManifestAxml(options: {
   pushStartTag('activity', [
     { ns: ANDROID_NS, name: 'name', type: 'string', value: activityClass },
     { ns: ANDROID_NS, name: 'exported', type: 'bool', value: true },
+    { ns: ANDROID_NS, name: 'launchMode', type: 'int', value: 1 }, // singleTop
     // orientation (0x0080) | screenSize (0x0400) | keyboardHidden (0x0020) = 0x04a0
     { ns: ANDROID_NS, name: 'configChanges', type: 'int', value: 0x04a0 },
   ]);
@@ -547,6 +558,17 @@ export function buildAndroidManifestAxml(options: {
   ]);
   pushEndTag('category');
   pushEndTag('intent-filter');
+  pushStartTag('intent-filter', []);
+  pushStartTag('action', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
+  ]);
+  pushEndTag('action');
+  pushEndTag('intent-filter');
+  pushStartTag('meta-data', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
+    { ns: ANDROID_NS, name: 'resource', type: 'ref', value: 0x7f030000 }, // @xml/device_filter
+  ]);
+  pushEndTag('meta-data');
   pushEndTag('activity');
 
   pushEndTag('application');
@@ -571,15 +593,119 @@ export function buildAndroidManifestAxml(options: {
   return Buffer.concat([xmlHeader, body]);
 }
 
+/**
+ * Builds Android binary XML (`res/xml/device_filter.xml`) matching USB Mass Storage devices,
+ * Great Scott Gadgets Ubertooth One (`1d50:6002` / `1d50:6003`), Heltec T114 v2 (`239a`),
+ * and Biscuit / Biscuit Pro Wardriver boards (`303a`, `10c4`, `1a86`) for OTG USB_DEVICE_ATTACHED.
+ */
+export function buildUsbDeviceFilterXmlAxml(): Buffer {
+  const stringTable: string[] = [];
+  const strIndex = (val: string): number => {
+    const existing = stringTable.indexOf(val);
+    if (existing !== -1) return existing;
+    stringTable.push(val);
+    return stringTable.length - 1;
+  };
+
+  strIndex('resources');
+  strIndex('usb-device');
+  strIndex('class');
+  strIndex('vendor-id');
+  strIndex('product-id');
+
+  const chunks: Buffer[] = [];
+  let lineNum = 1;
+
+  const pushStartTag = (tag: string, attrs: AxmlAttrSpec[]) => {
+    const attrCount = attrs.length;
+    const totalSize = 16 + 20 + attrCount * 20;
+    const buf = Buffer.alloc(totalSize);
+    buf.writeUInt16LE(0x0102, 0);
+    buf.writeUInt16LE(16, 2);
+    buf.writeUInt32LE(totalSize, 4);
+    buf.writeUInt32LE(lineNum++, 8);
+    buf.writeInt32LE(-1, 12);
+    buf.writeInt32LE(-1, 16);
+    buf.writeInt32LE(strIndex(tag), 20);
+    buf.writeUInt16LE(20, 24);
+    buf.writeUInt16LE(20, 26);
+    buf.writeUInt16LE(attrCount, 28);
+    buf.writeUInt16LE(0, 30);
+    buf.writeUInt16LE(0, 32);
+    buf.writeUInt16LE(0, 34);
+
+    for (let i = 0; i < attrCount; i++) {
+      const a = attrs[i];
+      const off = 36 + i * 20;
+      buf.writeInt32LE(-1, off);
+      buf.writeInt32LE(strIndex(a.name), off + 4);
+      const valIdx = strIndex(String(a.value));
+      buf.writeInt32LE(valIdx, off + 8);
+      buf.writeUInt16LE(8, off + 12);
+      buf.writeUInt8(0, off + 14);
+      buf.writeUInt8(0x03, off + 15); // TYPE_STRING
+      buf.writeInt32LE(valIdx, off + 16);
+    }
+    chunks.push(buf);
+  };
+
+  const pushEndTag = (tag: string) => {
+    const buf = Buffer.alloc(24);
+    buf.writeUInt16LE(0x0103, 0);
+    buf.writeUInt16LE(16, 2);
+    buf.writeUInt32LE(24, 4);
+    buf.writeUInt32LE(lineNum++, 8);
+    buf.writeInt32LE(-1, 12);
+    buf.writeInt32LE(-1, 16);
+    buf.writeInt32LE(strIndex(tag), 20);
+    chunks.push(buf);
+  };
+
+  const deviceRules: AxmlAttrSpec[][] = [
+    [{ ns: null, name: 'class', type: 'string', value: '8' }],
+    // Ubertooth One operational (0x1D50:0x6002) & DFU (0x1D50:0x6003)
+    [
+      { ns: null, name: 'vendor-id', type: 'string', value: '7504' },
+      { ns: null, name: 'product-id', type: 'string', value: '24578' },
+    ],
+    [
+      { ns: null, name: 'vendor-id', type: 'string', value: '7504' },
+      { ns: null, name: 'product-id', type: 'string', value: '24579' },
+    ],
+    // Heltec T114 v2 (0x239A)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '9114' }],
+    // Biscuit & Biscuit Pro ESP32-S3 (0x303A) & USB-UART bridges (SiLabs 0x10C4, WCH 0x1A86)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '12346' }],
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '4292' }],
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '6790' }],
+  ];
+
+  pushStartTag('resources', []);
+  for (const attrs of deviceRules) {
+    pushStartTag('usb-device', attrs);
+    pushEndTag('usb-device');
+  }
+  pushEndTag('resources');
+
+  const stringPoolChunk = buildUtf16StringPoolChunk(stringTable);
+  const body = Buffer.concat([stringPoolChunk, ...chunks]);
+  const xmlHeader = Buffer.alloc(8);
+  xmlHeader.writeUInt16LE(0x0003, 0);
+  xmlHeader.writeUInt16LE(8, 2);
+  xmlHeader.writeUInt32LE(8 + body.length, 4);
+  return Buffer.concat([xmlHeader, body]);
+}
+
 // ============================================================================
 // 4. Android Binary Resource Table (resources.arsc)
 // ============================================================================
 
 export function buildResourcesArsc(packageId: string, appName: string): Buffer {
   const iconResPath = 'res/mipmap-xxxhdpi-v4/ic_launcher.png';
-  const globalStringPool = buildUtf16StringPoolChunk([iconResPath, appName]);
-  const typeStringsPool = buildUtf16StringPoolChunk(['mipmap', 'string']);
-  const keyStringsPool = buildUtf16StringPoolChunk(['ic_launcher', 'app_name']);
+  const deviceFilterPath = 'res/xml/device_filter.xml';
+  const globalStringPool = buildUtf16StringPoolChunk([iconResPath, appName, deviceFilterPath]);
+  const typeStringsPool = buildUtf16StringPoolChunk(['mipmap', 'string', 'xml']);
+  const keyStringsPool = buildUtf16StringPoolChunk(['ic_launcher', 'app_name', 'device_filter']);
 
   const buildTypeGroup = (typeId: number, keyIdx: number, globalStrIdx: number): Buffer => {
     // ResTable_typeSpec (0x0202)
@@ -627,11 +753,12 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
 
   const mipmapGroup = buildTypeGroup(1, 0, 0); // 0x7f010000 -> iconResPath
   const stringGroup = buildTypeGroup(2, 1, 1); // 0x7f020000 -> appName
+  const xmlGroup = buildTypeGroup(3, 2, 2); // 0x7f030000 -> deviceFilterPath
 
   const pkgHeaderSize = 288;
   const typeStringsOffset = pkgHeaderSize;
   const keyStringsOffset = typeStringsOffset + typeStringsPool.length;
-  const pkgBody = Buffer.concat([typeStringsPool, keyStringsPool, mipmapGroup, stringGroup]);
+  const pkgBody = Buffer.concat([typeStringsPool, keyStringsPool, mipmapGroup, stringGroup, xmlGroup]);
   const pkgTotalSize = pkgHeaderSize + pkgBody.length;
 
   const pkgHeader = Buffer.alloc(pkgHeaderSize);
@@ -641,9 +768,9 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
   pkgHeader.writeUInt32LE(0x7f, 8); // package id
   Buffer.from(packageId.slice(0, 127), 'utf16le').copy(pkgHeader, 12);
   pkgHeader.writeUInt32LE(typeStringsOffset, 268);
-  pkgHeader.writeUInt32LE(2, 272); // lastPublicType
+  pkgHeader.writeUInt32LE(3, 272); // lastPublicType
   pkgHeader.writeUInt32LE(keyStringsOffset, 276);
-  pkgHeader.writeUInt32LE(2, 280); // lastPublicKey
+  pkgHeader.writeUInt32LE(3, 280); // lastPublicKey
   pkgHeader.writeUInt32LE(0, 284); // typeIdOffset
 
   const pkgChunk = Buffer.concat([pkgHeader, pkgBody]);
@@ -942,12 +1069,15 @@ export function buildSignedAndroidApk(options: BuildApkOptions): BuiltApkArtifac
   const resourcesArsc = buildResourcesArsc(packageId, appName);
   const classesDex = buildWebViewMainActivityDex(options.targetUrl, packageId);
 
+  const deviceFilterXml = buildUsbDeviceFilterXmlAxml();
+
   const icon512 = Buffer.from(options.iconPng512);
   const icon192 = Buffer.from(options.iconPng192 ?? options.iconPng512);
   const iconMask = Buffer.from(options.iconMaskable512 ?? options.iconPng512);
 
   const unsignedEntries: ApkRawEntry[] = [
     { path: 'AndroidManifest.xml', data: manifestXml, storeUncompressed: false, align4: false },
+    { path: 'res/xml/device_filter.xml', data: deviceFilterXml, storeUncompressed: false, align4: false },
     { path: 'classes.dex', data: classesDex, storeUncompressed: true, align4: true },
     { path: 'res/mipmap-mdpi-v4/ic_launcher.png', data: icon192, storeUncompressed: true, align4: true },
     { path: 'res/mipmap-hdpi-v4/ic_launcher.png', data: icon192, storeUncompressed: true, align4: true },

@@ -48,23 +48,23 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
   {
     area: 'Top Bar & USB',
     control: 'Touch / Touch ON (5" & 7" Pi Touch Display 2 + Android APK)',
-    whatItDoes: 'Activates thumb-friendly 44–50px tap targets, swipeable bottom Touch Control Dock, 5" vs 7" Pi Touch Display 2 density presets, one-tap 6-Gotchi Quick Deck, Fullscreen kiosk toggle, and built-in On-Screen Virtual Keyboard (with QWERTY + 123/CMD macros).',
+    whatItDoes: 'Activates thumb-friendly 44–50px tap targets, swipeable bottom Touch Control Dock, 5" vs 7" Pi Touch Display 2 density presets, one-tap 7-Gotchi Quick Deck, Fullscreen kiosk toggle, and built-in On-Screen Virtual Keyboard (with QWERTY + 123/CMD macros).',
     ruleOrCooldown: 'Auto-scales for 5" (HiDPI) & 7" Raspberry Pi Touch Display 2 + Android APK · Manual toggle on any PC',
     howToUse: 'Tap Touch in the top bar or switch between 5" Pi Touch 2, 7" Pi Touch 2, and Auto right inside the Touch Quick Control Deck.',
   },
   {
     area: 'Top Bar & USB',
-    control: 'Save to USB',
+    control: 'Save Snapshot',
     whatItDoes: 'Exports all companion XP, evolution stages, gear, captures, checklist progress, and cooldowns into platypi_usb_snapshot.json.',
-    ruleOrCooldown: 'Anytime · Resolves the USB Backup advisory once',
-    howToUse: 'Click before unplugging your portable USB drive so your entire cockpit carries over to another Windows PC.',
+    ruleOrCooldown: 'Anytime · Resolves the Backup advisory once',
+    howToUse: 'Click before wiping or reflashing your Pi 5 OS or Android Companion so your entire cockpit carries over cleanly.',
   },
   {
     area: 'Top Bar & USB',
-    control: 'Load USB Snapshot (Footer)',
+    control: 'Load Snapshot (Footer)',
     whatItDoes: 'Imports a previously exported platypi_usb_snapshot.json file and restores every companion and lab state.',
     ruleOrCooldown: 'Validates JSON structure safely before loading',
-    howToUse: 'Click Load USB Snapshot in the footer and select your saved JSON file from your USB stick.',
+    howToUse: 'Click Load Snapshot in the footer and select your saved JSON file from your Raspberry Pi 5, Android device, or workstation.',
   },
   {
     area: 'Top Bar & USB',
@@ -141,7 +141,7 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
     control: 'Passive Wardrive Mode & WiGLE / Wardrift Uploads',
     whatItDoes: 'Logs strictly real geo-tagged Wi-Fi APs, BLE beacons, drones, and camera signatures using Live GPS or Heltec T114 L76K GNSS, exporting WiGLE v1.4 CSV / Wardrift JSON or relaying over LoRa mesh.',
     ruleOrCooldown: '+14 XP one-time per area · Set WIGLE_API_NAME/TOKEN or WARDRIFT_API_URL/KEY in .env',
-    howToUse: 'Pick Live Browser GPS or Heltec T114 L76K GNSS, start logging on your portable USB machine, then export, upload, or relay sightings to the LoRa mesh.',
+    howToUse: 'Pick Live Browser GPS or Heltec T114 L76K GNSS, start logging on your Raspberry Pi 5 rig or Android phone, then export, upload, or relay sightings to the LoRa mesh.',
   },
   {
     area: 'Radar & Sky',
@@ -204,7 +204,7 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
     control: 'Mark Mitigated & Workstation Hardening Checklist',
     whatItDoes: 'Tracks verified defensive controls (WPA3, Unknown Tracker Alerts, DoH, Firewall profiles) and safety advisories.',
     ruleOrCooldown: '+18 XP per checklist item / +15 XP per advisory (strictly one-time—toggling off/on never double-pays)',
-    howToUse: 'Verify each setting on your own Windows PC and phone, then check it off to raise readiness.',
+    howToUse: 'Verify each setting on your own Pi 5, workstation, and phone, then check it off to raise readiness.',
   },
   {
     area: 'Defense',
@@ -223,9 +223,9 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
   {
     area: 'Script Studio',
     control: 'Hybrid "Big AI" Router (Local llama.cpp :8080 ↔ Frontier Cloud)',
-    whatItDoes: 'Automatically routes offline or sensitive target queries (private IPs, MACs, internal hosts) to your local llama.cpp server (127.0.0.1:8080) and routes heavy online defensive synthesis to your frontier cloud API, with a zero-dependency USB Python router (platypi_router.py) and LiteLLM config included.',
+    whatItDoes: 'Automatically routes offline or sensitive target queries (private IPs, MACs, internal hosts) to your local llama.cpp server (127.0.0.1:8080) and routes heavy online defensive synthesis to your frontier cloud API, with a zero-dependency Python router (platypi_router.py) and LiteLLM config included.',
     ruleOrCooldown: 'Privacy lock strictly blocks sending sensitive target data to the cloud · Loopback-only local endpoints',
-    howToUse: 'Pick Auto Hybrid, Local Only (:8080), or Cloud Heavy in Script Studio, toggle Sensitive Target Data when needed, or open USB Router Setup to download platypi_router.py / litellm_config.yaml.',
+    howToUse: 'Pick Auto Hybrid, Local Only (:8080), or Cloud Heavy in Script Studio, toggle Sensitive Target Data when needed, or open Router Setup to download platypi_router.py / litellm_config.yaml.',
   },
   {
     area: 'Script Studio',
@@ -420,13 +420,13 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
           </div>
           <div className="space-y-1.5 text-center sm:text-left">
             <p className="text-xs font-mono text-[#5EEAD4]">
-              Official Firmware Identity · Founding Triad &amp; 6-Gotchi Cyber Roster
+              Official Firmware Identity · Founding Triad &amp; 7-Gotchi Cyber Roster
             </p>
             <h2 className="text-lg font-display font-bold text-[#F8FAFC]">
               PlatyPi Firmware Crest
             </h2>
             <p className="text-xs text-[#9FB0C3] max-w-xl leading-relaxed">
-              Honors the founding progression crest — newborn <strong className="text-[#E2E8F0]">Platygotchi</strong>, tactical <strong className="text-[#E2E8F0]">Koalagotchi</strong>, and armored <strong className="text-[#E2E8F0]">Gatorgotchi Kaiju</strong> — leading the full 6-companion PlatyPi OS squad alongside <strong className="text-[#E2E8F0]">Dingogotchi</strong>, <strong className="text-[#E2E8F0]">Echidnagotchi</strong>, and <strong className="text-[#E2E8F0]">Wombatgotchi</strong>.
+              Honors the founding progression crest — newborn <strong className="text-[#E2E8F0]">Platygotchi</strong>, tactical <strong className="text-[#E2E8F0]">Koalagotchi</strong>, and armored <strong className="text-[#E2E8F0]">Gatorgotchi Kaiju</strong> — leading the full 7-companion PlatyPi OS squad alongside <strong className="text-[#E2E8F0]">Dingogotchi</strong>, <strong className="text-[#E2E8F0]">Echidnagotchi</strong>, <strong className="text-[#E2E8F0]">Wombatgotchi</strong>, and <strong className="text-[#E2E8F0]">Tassiegotchi</strong>.
             </p>
             {logoStatus && (
               <p className="text-xs font-mono text-[#5EEAD4] pt-1">{logoStatus}</p>

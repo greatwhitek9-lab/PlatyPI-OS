@@ -177,12 +177,16 @@ export function generateZeroPiOsStandaloneBakerSh(
   const host = sanitizePi5Hostname(config.hostname);
   const sshCfg = normalizePi5SshRemoteConfig(rawSshConfig);
   const kaliPkgs = Array.from(
-    new Set(
-      PLATYPI_TOOL_CATALOG.flatMap((t) => t.pi5AptPackages).filter((pkg) =>
+    new Set([
+      'ubertooth',
+      'libbtbb1',
+      'gpsd',
+      'gpsd-clients',
+      ...PLATYPI_TOOL_CATALOG.flatMap((t) => t.pi5AptPackages).filter((pkg) =>
         /^[a-z0-9][a-z0-9.+-]+$/i.test(pkg)
-      )
-    )
-  ).slice(0, 36);
+      ),
+    ])
+  ).slice(0, 56);
 
   return `#!/usr/bin/env bash
 set -euo pipefail

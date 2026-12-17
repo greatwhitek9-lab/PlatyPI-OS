@@ -206,7 +206,7 @@ export const CURATED_OFFLINE_PROFILES: CuratedProfileSpec[] = [
   {
     id: 'full-offline',
     name: 'Full Offline',
-    audience: '64–128 GB Ventoy USB + GPU/Workstation',
+    audience: '64–128 GB Pi 5 NVMe / SSD + GPU Workstation',
     summary: 'Every edge, coder, voice, and Big Brain GGUF weight plus all offline packs for completely air-gapped deployments.',
     recommendedDriveGb: 64,
     minRamGb: 16,

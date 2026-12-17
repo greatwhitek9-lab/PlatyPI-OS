@@ -36,6 +36,21 @@ import { diagnoseHostMissingDrivers, WIFI_DRIVER_CATALOG } from './src/utils/wif
 import { classifyGeminiUpstreamError, withGeminiRetry } from './src/utils/geminiErrorLogic.ts';
 import type { DetectedOsAdapter, SensorSourceId } from './src/utils/sensorFusionEngine.ts';
 import {
+  buildUbertoothArgv,
+  parseUbertoothBtleOutput,
+  parseUbertoothRxOutput,
+  parseUbertoothSpecanOutput,
+  parseUbertoothUtilOutput,
+  type UbertoothActionMode,
+} from './src/utils/ubertoothEngine.ts';
+import {
+  BISCUIT_HOST_SERIAL_CANDIDATES,
+  buildBiscuitSerialCommand,
+  parseBiscuitTelemetryStream,
+  validateBiscuitSerialPortPath,
+  type BiscuitSerialCommand,
+} from './src/utils/biscuitWardriverEngine.ts';
+import {
   buildRpiImagerManifestJson,
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   PLATYPI_RPI_SD_KIT_FILENAME,
@@ -117,7 +132,6 @@ import {
   START_PLATYPI_MACOS_COMMAND,
   toWindowsCrlf,
   USB_QUICKSTART_TXT,
-  VENTOY_JSON_TEMPLATE,
   type ZipInputEntry,
 } from './src/utils/zipBuilder.ts';
 import type { CodeLanguageId } from './src/utils/kaliTerminalEngine.ts';
@@ -178,7 +192,6 @@ import {
   materializeAllVariantFoldersOnDisk,
   materializeVariantFolderOnDisk,
   performAtomicUpdateAction,
-  PLATYPI_VENTOY_MASTER_PKG_FILENAME,
   provisionFlashDriveDirectorySync,
   provisionPi5AlongsideBootfsSync,
   provisionPi5BootfsDirectorySync,
@@ -291,14 +304,20 @@ import {
   buildInstallModelsWinBat,
   computeTokensPerSecond,
   decideHybridRoute,
+  DEFAULT_GOTCHI_OLLAMA_MODELS,
   DOWNLOAD_AI_MODELS_SH,
   DOWNLOAD_AI_MODELS_WIN_BAT,
+  type GotchiActorId,
   type GpuModelTierId,
   type HybridRoutingMode,
   LAUNCH_PI5_SH,
   LAUNCH_WIN_BAT,
   LITELLM_CONFIG_YAML,
   LOCAL_MODEL_TEST_PROFILES,
+  normalizeGotchiOllamaOverrides,
+  parseLocalLlmAssistantResponse,
+  resolveGotchiOllamaModel,
+  sanitizeOllamaModelTag,
   selectStandbyModelForHost,
   type StandbyModelSlotId,
   type StandbySlotRuntimeState,
@@ -390,6 +409,9 @@ const COMPANION_PERSONAS: Record<string, string> = {
   dingogotchi: buildCompanionSystemInstruction('dingogotchi'),
   echidnagotchi: buildCompanionSystemInstruction('echidnagotchi'),
   wombatgotchi: buildCompanionSystemInstruction('wombatgotchi'),
+  tassiegotchi: buildCompanionSystemInstruction('tassiegotchi'),
+  cassogotchi: buildCompanionSystemInstruction('cassogotchi'),
+  netgotchi: buildCompanionSystemInstruction('cassogotchi'),
 };
 
 async function startServer() {
@@ -583,7 +605,17 @@ async function startServer() {
         const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
         for (const row of list as Array<{ DeviceID?: string; Description?: string; PNPDeviceID?: string }>) {
           const pnp = String(row.PNPDeviceID || '');
-          if (/VID_(239A|1915|2FE3|10C4)/i.test(pnp)) {
+          if (/VID_303A/i.test(pnp)) {
+            adapters.push({
+              id: `biscuit-${row.DeviceID || 'com'}`,
+              name: row.Description || 'Biscuit / Biscuit Pro Wardriver (ESP32-S3)',
+              kind: 'biscuit-wardriver',
+              transport: 'WIFI',
+              interfaceOrPort: String(row.DeviceID || 'COM'),
+              firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+              active: true,
+            });
+          } else if (/VID_(239A|1915|2FE3|10C4)/i.test(pnp)) {
             adapters.push({
               id: `t114-${row.DeviceID || 'com'}`,
               name: row.Description || 'Heltec T114 v2 (nRF52840)',
@@ -598,6 +630,32 @@ async function startServer() {
       } catch {
         // Ignore PowerShell probe failure
       }
+      try {
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            'Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match "VID_1D50&PID_600[0-3]" } | Select-Object -Property FriendlyName,InstanceId | ConvertTo-Json -Compress',
+          ],
+          { timeout: 3000 }
+        );
+        const parsed = JSON.parse(stdout || '[]');
+        const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+        for (const row of list as Array<{ FriendlyName?: string; InstanceId?: string }>) {
+          adapters.push({
+            id: 'win-ubertooth-one',
+            name: row.FriendlyName || 'Great Scott Gadgets Ubertooth One (1D50:6002)',
+            kind: 'ubertooth-one',
+            transport: 'BLE',
+            interfaceOrPort: 'usb:1d50:6002',
+            firmwareHint: /PID_6003/i.test(String(row.InstanceId || '')) ? 'DFU Bootloader (1D50:6003)' : 'CC2400 BLE/BT Sniffer',
+            active: true,
+          });
+        }
+      } catch {
+        // Ignore Ubertooth Windows PnP probe failure
+      }
       return adapters;
     }
 
@@ -605,7 +663,7 @@ async function startServer() {
       try {
         const { stdout } = await execFileAsync(
           'system_profiler',
-          ['SPAirPortDataType', 'SPBluetoothDataType'],
+          ['SPAirPortDataType', 'SPBluetoothDataType', 'SPUSBDataType'],
           { timeout: 5500, maxBuffer: 2 * 1024 * 1024 }
         );
         if (/AirPort|Wi-Fi|en0/i.test(stdout)) {
@@ -626,6 +684,28 @@ async function startServer() {
             kind: 'ble-internal',
             transport: 'BLE',
             interfaceOrPort: 'IOBluetooth',
+            active: true,
+          });
+        }
+        if (/1d50/i.test(stdout) && /ubertooth|6002|6003/i.test(stdout)) {
+          adapters.push({
+            id: 'darwin-ubertooth-one',
+            name: 'Great Scott Gadgets Ubertooth One',
+            kind: 'ubertooth-one',
+            transport: 'BLE',
+            interfaceOrPort: 'usb:1d50:6002',
+            firmwareHint: /6003/.test(stdout) ? 'DFU Bootloader (6003)' : 'CC2400 BLE/BT Sniffer',
+            active: true,
+          });
+        }
+        if (/303a/i.test(stdout) && /1001|0002|80c2|biscuit/i.test(stdout)) {
+          adapters.push({
+            id: 'darwin-biscuit-wardriver',
+            name: 'Biscuit / Biscuit Pro Wardriver (USB-C)',
+            kind: 'biscuit-wardriver',
+            transport: 'WIFI',
+            interfaceOrPort: '/dev/cu.usbmodem*',
+            firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
             active: true,
           });
         }
@@ -697,7 +777,7 @@ async function startServer() {
       // Ignore
     }
 
-    // Check connected Heltec T114 v2 USB-C serial / udev symlink
+    // Check connected Heltec T114 v2 & Biscuit / Biscuit Pro USB-C serial / udev symlinks
     try {
       const serialCandidates = ['/dev/platypi-t114', '/dev/platypi-t114-nrf'];
       if (fs.existsSync('/dev')) {
@@ -719,8 +799,57 @@ async function startServer() {
           active: true,
         });
       }
+      if (fs.existsSync('/dev/platypi-biscuit')) {
+        adapters.push({
+          id: 'linux-biscuit-udev',
+          name: 'Biscuit / Biscuit Pro Wardriver (/dev/platypi-biscuit)',
+          kind: 'biscuit-wardriver',
+          transport: 'WIFI',
+          interfaceOrPort: '/dev/platypi-biscuit',
+          firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+          active: true,
+        });
+      }
     } catch {
       // Ignore
+    }
+
+    // Check Linux /sys/bus/usb/devices for Ubertooth One (1d50:6002/6003) and Biscuit (303a:1001/0002/80c2)
+    try {
+      if (fs.existsSync('/sys/bus/usb/devices')) {
+        for (const devDir of fs.readdirSync('/sys/bus/usb/devices')) {
+          const vidPath = `/sys/bus/usb/devices/${devDir}/idVendor`;
+          const pidPath = `/sys/bus/usb/devices/${devDir}/idProduct`;
+          if (!fs.existsSync(vidPath) || !fs.existsSync(pidPath)) continue;
+          const vid = fs.readFileSync(vidPath, 'utf8').trim().toLowerCase();
+          const pid = fs.readFileSync(pidPath, 'utf8').trim().toLowerCase();
+          if (vid === '1d50' && ['6002', '6003', '6000', '6001'].includes(pid)) {
+            adapters.push({
+              id: `linux-ubertooth-${devDir}`,
+              name: pid === '6003' ? 'Ubertooth One (DFU 1D50:6003)' : 'Great Scott Gadgets Ubertooth One (1D50:6002)',
+              kind: 'ubertooth-one',
+              transport: 'BLE',
+              interfaceOrPort: `usb:${vid}:${pid}`,
+              firmwareHint: pid === '6003' ? 'DFU Bootloader (6003)' : 'CC2400 BLE/BT Sniffer',
+              active: true,
+            });
+          } else if (vid === '303a' && ['1001', '0002', '80c2'].includes(pid)) {
+            if (!adapters.some((a) => a.kind === 'biscuit-wardriver')) {
+              adapters.push({
+                id: `linux-biscuit-${devDir}`,
+                name: pid === '80c2' || pid === '0002' ? 'Biscuit Pro Wardriver (ESP32-S3)' : 'Biscuit Wardriver (ESP32-S3 USB-C)',
+                kind: 'biscuit-wardriver',
+                transport: 'WIFI',
+                interfaceOrPort: fs.existsSync('/dev/platypi-biscuit') ? '/dev/platypi-biscuit' : `usb:${vid}:${pid}`,
+                firmwareHint: 'ESP32-S3 GNSS + WiGLE Serial',
+                active: true,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore /sys/bus/usb/devices error
     }
 
     return adapters;
@@ -847,13 +976,308 @@ async function startServer() {
     const detections = await scanHostBlePassive(adapters);
     return res.json({
       ok: true,
-      hardwareAvailable: adapters.some((a) => a.transport === 'BLE' || a.kind === 'heltec-t114'),
+      hardwareAvailable: adapters.some(
+        (a) => a.transport === 'BLE' || a.kind === 'heltec-t114' || a.kind === 'ubertooth-one'
+      ),
       detections,
       note:
         detections.length > 0
           ? `Observed ${detections.length} real BLE peripheral(s) from local OS Bluetooth controller(s).`
-          : '0 host BLE peripherals returned (zero emulation). Use Web Bluetooth or plug in Heltec T114 v2 (Platypus / NaughtyPlatypusCompanion) for live passive BLE.',
+          : '0 host BLE peripherals returned (zero emulation). Use Web Bluetooth, Ubertooth One (1D50:6002), or Heltec T114 v2 for live passive BLE.',
     });
+  });
+
+  app.get('/api/live/ubertooth/status', async (_req, res) => {
+    const adapters = await probeOsAdapters();
+    const ubertoothAdapters = adapters.filter((a) => a.kind === 'ubertooth-one');
+    const bins = ['ubertooth-util', 'ubertooth-btle', 'ubertooth-rx', 'ubertooth-specan'] as const;
+    const binaries: Record<string, boolean> = {};
+    for (const bin of bins) {
+      try {
+        await execFileAsync(process.platform === 'win32' ? 'where' : 'which', [bin], { timeout: 1500 });
+        binaries[bin] = true;
+      } catch {
+        binaries[bin] = false;
+      }
+    }
+
+    let utilInfo: ReturnType<typeof parseUbertoothUtilOutput> | null = null;
+    if (ubertoothAdapters.length > 0 && binaries['ubertooth-util']) {
+      try {
+        const { stdout, stderr } = await execFileAsync('ubertooth-util', ['-v'], { timeout: 3000 });
+        utilInfo = parseUbertoothUtilOutput(`${stdout}\n${stderr}`);
+      } catch {
+        // Device busy or requires plugdev permissions
+      }
+    }
+
+    return res.json({
+      ok: true,
+      acceptedUsbIds: ['1d50:6002', '1d50:6003', '1d50:6000', '1d50:6001'],
+      hardwareAttached: ubertoothAdapters.length > 0,
+      adapters: ubertoothAdapters,
+      binaries,
+      utilInfo,
+      note:
+        ubertoothAdapters.length > 0
+          ? `Detected physical Ubertooth One (${ubertoothAdapters[0].interfaceOrPort}).`
+          : 'Ubertooth One (1D50:6002) accepted by PlatyPiOS USB policy; zero physical device detected on host (attach via USB or WebUSB).',
+    });
+  });
+
+  app.post('/api/live/ubertooth/run', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawAction = String(body.action ?? 'util-version');
+      const allowedActions = new Set<UbertoothActionMode>([
+        'util-version',
+        'ble-follow',
+        'ble-promiscuous',
+        'bt-lap-survey',
+        'specan-sweep',
+        'reset',
+      ]);
+      const action: UbertoothActionMode = allowedActions.has(rawAction as UbertoothActionMode)
+        ? (rawAction as UbertoothActionMode)
+        : 'util-version';
+      const spec = buildUbertoothArgv({
+        action,
+        advChannel: body.advChannel !== undefined ? (Number(body.advChannel) as 37 | 38 | 39) : 37,
+        targetMac: typeof body.targetMac === 'string' ? body.targetMac : '',
+        lowMhz: body.lowMhz !== undefined ? Number(body.lowMhz) : 2402,
+        highMhz: body.highMhz !== undefined ? Number(body.highMhz) : 2480,
+      });
+
+      const adapters = await probeOsAdapters();
+      const hardwareAttached = adapters.some((a) => a.kind === 'ubertooth-one');
+
+      let binExists = false;
+      try {
+        await execFileAsync(process.platform === 'win32' ? 'where' : 'which', [spec.binary], { timeout: 1500 });
+        binExists = true;
+      } catch {
+        binExists = false;
+      }
+
+      if (!binExists || (!hardwareAttached && action !== 'util-version')) {
+        return res.json({
+          ok: false,
+          hardwareAttached,
+          binaryInstalled: binExists,
+          binary: spec.binary,
+          args: spec.args,
+          commandLine: spec.commandLine,
+          stdout: '',
+          stderr: !binExists
+            ? `${spec.binary} is not installed on this host (install with: sudo apt install -y ubertooth libbtbb1).`
+            : 'No physical Ubertooth One (1D50:6002) detected on host USB bus (zero emulation). Attach Ubertooth One via USB or WebUSB.',
+          utilInfo: null,
+          blePackets: [],
+          btObservations: [],
+          specanPoints: [],
+        });
+      }
+
+      const timeoutMs =
+        action === 'ble-follow' || action === 'ble-promiscuous' || action === 'bt-lap-survey' || action === 'specan-sweep'
+          ? 4500
+          : 3000;
+
+      let stdout = '';
+      let stderr = '';
+      try {
+        const out = await execFileAsync(spec.binary, spec.args, {
+          timeout: timeoutMs,
+          maxBuffer: 1024 * 1024,
+        });
+        stdout = out.stdout || '';
+        stderr = out.stderr || '';
+      } catch (err: unknown) {
+        const e = err as { stdout?: string; stderr?: string; killed?: boolean; message?: string };
+        stdout = typeof e.stdout === 'string' ? e.stdout : '';
+        stderr = typeof e.stderr === 'string' ? e.stderr : '';
+        if (!e.killed && !stdout) {
+          stderr = stderr || (e.message ?? 'Ubertooth capture exited cleanly with 0 frames.');
+        }
+      }
+
+      const combined = `${stdout}\n${stderr}`.trim();
+      const utilInfo = action === 'util-version' ? parseUbertoothUtilOutput(combined) : null;
+      const blePackets =
+        action === 'ble-follow' || action === 'ble-promiscuous' ? parseUbertoothBtleOutput(combined) : [];
+      const btObservations = action === 'bt-lap-survey' ? parseUbertoothRxOutput(combined) : [];
+      const specanPoints = action === 'specan-sweep' ? parseUbertoothSpecanOutput(combined) : [];
+
+      return res.json({
+        ok: true,
+        hardwareAttached,
+        binaryInstalled: binExists,
+        binary: spec.binary,
+        args: spec.args,
+        commandLine: spec.commandLine,
+        stdout,
+        stderr,
+        utilInfo,
+        blePackets,
+        btObservations,
+        specanPoints,
+      });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid Ubertooth request',
+      });
+    }
+  });
+
+  app.get('/api/live/biscuit/status', async (_req, res) => {
+    const adapters = await probeOsAdapters();
+    const biscuitAdapters = adapters.filter((a) => a.kind === 'biscuit-wardriver');
+    const candidatePorts =
+      process.platform === 'win32'
+        ? biscuitAdapters
+            .map((a) => a.interfaceOrPort)
+            .filter((p) => /^COM\d{1,3}$/i.test(p))
+        : BISCUIT_HOST_SERIAL_CANDIDATES.filter((p) => fs.existsSync(p));
+    const serialPorts = Array.from(
+      new Set([
+        ...candidatePorts,
+        ...biscuitAdapters
+          .map((a) => a.interfaceOrPort)
+          .filter((p) => validateBiscuitSerialPortPath(p).valid),
+      ])
+    );
+    const hardwareAttached = biscuitAdapters.length > 0 || serialPorts.length > 0;
+
+    return res.json({
+      ok: true,
+      acceptedUsbIds: ['303a:1001', '303a:0002', '303a:80c2', '10c4:ea60', '1a86:55d4', '1a86:7523'],
+      hardwareAttached,
+      adapters: biscuitAdapters,
+      serialPorts,
+      defaultBaudRate: 115200,
+      note: hardwareAttached
+        ? `Detected physical Biscuit / Biscuit Pro wardriver (${serialPorts[0] || biscuitAdapters[0]?.interfaceOrPort}).`
+        : 'Biscuit & Biscuit Pro (303A:1001/0002/80C2, CP210x, CH9102) accepted by PlatyPiOS; 0 physical boards attached on host (attach via USB-C or Web Serial).',
+    });
+  });
+
+  app.post('/api/live/biscuit/capture', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const allowedCommands = new Set<BiscuitSerialCommand>([
+        'INFO',
+        'STATUS',
+        'GPS STATUS',
+        'SCAN START',
+        'SCAN STOP',
+        'EXPORT WIGLE',
+      ]);
+      const rawCommand = String(body.command ?? 'STATUS').trim().toUpperCase();
+      const command: BiscuitSerialCommand = allowedCommands.has(rawCommand as BiscuitSerialCommand)
+        ? (rawCommand as BiscuitSerialCommand)
+        : 'STATUS';
+      const cmdPayload = buildBiscuitSerialCommand(command);
+
+      let requestedPort = '';
+      if (typeof body.portPath === 'string' && body.portPath.trim()) {
+        const check = validateBiscuitSerialPortPath(body.portPath);
+        if (!check.valid) {
+          return res.status(400).json({ ok: false, error: check.error });
+        }
+        requestedPort = check.sanitized;
+      }
+
+      const adapters = await probeOsAdapters();
+      const biscuitAdapters = adapters.filter((a) => a.kind === 'biscuit-wardriver');
+      const existingPorts =
+        process.platform === 'win32'
+          ? biscuitAdapters
+              .map((a) => a.interfaceOrPort)
+              .filter((p) => validateBiscuitSerialPortPath(p).valid)
+          : BISCUIT_HOST_SERIAL_CANDIDATES.filter((p) => fs.existsSync(p));
+      const targetPort = requestedPort || existingPorts[0] || '';
+
+      if (!targetPort || (process.platform !== 'win32' && !fs.existsSync(targetPort))) {
+        return res.json({
+          ok: false,
+          hardwareAttached: biscuitAdapters.length > 0,
+          portPath: targetPort || null,
+          command,
+          entries: [],
+          gpsFix: null,
+          statusLines: [],
+          modelDetected: null,
+          rawOutput: '',
+          note: 'No physical Biscuit / Biscuit Pro serial port attached (zero emulation). Connect USB-C (/dev/platypi-biscuit, /dev/ttyACM*, COM*) or import MicroSD .CSV/.LOG.',
+        });
+      }
+
+      let rawOutput = '';
+      if (process.platform === 'win32') {
+        try {
+          const { stdout } = await execFileAsync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              "$p = New-Object System.IO.Ports.SerialPort $env:PLATYPI_BISCUIT_PORT,115200,'None',8,'One'; $p.ReadTimeout = 1800; $p.WriteTimeout = 1500; $p.Open(); try { $p.Write($env:PLATYPI_BISCUIT_CMD); Start-Sleep -Milliseconds 900; $p.ReadExisting() } finally { $p.Close() }",
+            ],
+            {
+              timeout: 4500,
+              env: {
+                ...process.env,
+                PLATYPI_BISCUIT_PORT: targetPort,
+                PLATYPI_BISCUIT_CMD: cmdPayload,
+              },
+            }
+          );
+          rawOutput = stdout || '';
+        } catch {
+          rawOutput = '';
+        }
+      } else {
+        try {
+          await execFileAsync('stty', ['-F', targetPort, '115200', 'raw', '-echo'], { timeout: 1500 });
+        } catch {
+          // Ignore stty option variance across Linux/macOS
+        }
+        try {
+          await fs.promises.writeFile(targetPort, cmdPayload, 'utf8');
+        } catch {
+          // Port may be read-only without dialout perms
+        }
+        try {
+          const { stdout } = await execFileAsync('timeout', ['2.0', 'cat', targetPort], {
+            timeout: 3000,
+            maxBuffer: 512 * 1024,
+          });
+          rawOutput = stdout || '';
+        } catch (err: unknown) {
+          const e = err as { stdout?: string };
+          rawOutput = typeof e.stdout === 'string' ? e.stdout : '';
+        }
+      }
+
+      const parsed = parseBiscuitTelemetryStream(rawOutput);
+      return res.json({
+        ok: true,
+        hardwareAttached: true,
+        portPath: targetPort,
+        command,
+        ...parsed,
+        rawOutput: rawOutput.slice(0, 8192),
+        note:
+          parsed.entries.length > 0
+            ? `Captured ${parsed.entries.length} real Biscuit telemetry entry(ies) from ${targetPort}.`
+            : `Serial bridge ${targetPort} responded to ${command} with ${parsed.statusLines.length} line(s) and 0 Wi-Fi/BLE entries.`,
+      });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid Biscuit serial capture request',
+      });
+    }
   });
 
   app.get('/api/live/fusion-scan', async (_req, res) => {
@@ -1981,7 +2405,7 @@ async function startServer() {
     }
   });
 
-  // Direct server-side setup launcher download (Windows .bat, Linux/Kali/Parrot .sh, macOS .command, Ventoy JSON, or all-OS .zip)
+  // Direct server-side setup launcher download (Windows .bat, Linux/Kali/Parrot .sh, macOS .command, or all-OS .zip)
   let cachedSetupLauncherZip: Buffer | null = null;
   const sendSmallAttachmentOrMeta = (
     req: express.Request,
@@ -2037,24 +2461,12 @@ async function startServer() {
       );
     }
 
-    if (format === 'ventoy') {
-      return sendSmallAttachmentOrMeta(
-        req,
-        res,
-        Buffer.from(VENTOY_JSON_TEMPLATE, 'utf8'),
-        'ventoy.json',
-        'application/json; charset=utf-8'
-      );
-    }
-
     if (format === 'zip') {
       if (!cachedSetupLauncherZip) {
         const zipEntries: ZipInputEntry[] = [
           { path: '1-START-PLATYPI-LINUX.sh', content: START_PLATYPI_LINUX_SH },
           { path: '1-START-PLATYPI-MACOS.command', content: START_PLATYPI_MACOS_COMMAND },
           { path: '1-SETUP-PLATYPI.bat', content: crlfBat },
-          { path: 'platypi_system/.ventoyignore', content: '# Skip ISO scan inside platypi_system\n' },
-          { path: 'platypi_system/VENTOY-SETUP.json', content: VENTOY_JSON_TEMPLATE },
           { path: 'platypi_system/PlatyPi-OS.desktop', content: PLATYPI_LINUX_DESKTOP },
           { path: 'platypi_system/PlatyPiLauncher.cs', content: toWindowsCrlf(PLATYPI_LAUNCHER_CS) },
           { path: 'platypi_system/platypi.ico', content: buildPlatyPiIcoBytes() },
@@ -2740,25 +3152,6 @@ async function startServer() {
     }
   });
 
-  // Complete Ventoy Master Package containing all OS launchers, 100% offline APK, ZIP bundles, 3D/icon images, and SHA256SUMS
-  app.get('/api/ventoy-master-pkg', (req, res) => {
-    try {
-      let masterPath = getExistingReleaseFilePath(PLATYPI_VENTOY_MASTER_PKG_FILENAME);
-      if (!masterPath) {
-        getFreshReleaseManifest();
-        masterPath = getExistingReleaseFilePath(PLATYPI_VENTOY_MASTER_PKG_FILENAME);
-      }
-      if (!masterPath) {
-        return res.status(503).json({ error: 'Ventoy Master Package is still building. Retry shortly.' });
-      }
-      return sendFileOrChunk(req, res, masterPath, PLATYPI_VENTOY_MASTER_PKG_FILENAME, 'application/zip');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to package Ventoy Master archive.';
-      console.error('Ventoy Master Package error:', msg);
-      return res.status(500).json({ error: 'Unable to serve Ventoy Master Package.' });
-    }
-  });
-
   // Single-slot LRU cache with 5-minute idle eviction for the 3 unified multi-OS folder editions
   const editionBundleCache = new Map<
     PlatyPiEditionId,
@@ -2898,10 +3291,10 @@ async function startServer() {
           for (const item of list) {
             const mount = typeof item.mountpoint === 'string' ? item.mountpoint.trim() : '';
             const isRemovable = Boolean(item.rm === true || item.rm === 1 || item.tran === 'usb');
-            const isVentoy = item.label && /VENTOY|PLATYPI/i.test(String(item.label));
+            const isPlatyPiVolume = item.label && /PLATYPI/i.test(String(item.label));
             const isRemovableMount =
               mount.startsWith('/media/') || mount.startsWith('/run/media/') || mount.startsWith('/mnt/');
-            if (mount && mount !== '/' && mount !== '/boot' && (isRemovable || isVentoy || isRemovableMount)) {
+            if (mount && mount !== '/' && mount !== '/boot' && (isRemovable || isPlatyPiVolume || isRemovableMount)) {
               drives.push({
                 id: String(item.name || mount),
                 label: String(item.label || path.basename(mount) || item.name || 'USB Drive'),
@@ -2976,7 +3369,7 @@ async function startServer() {
           const letter = String(row.DriveLetter || '').toUpperCase();
           if (!letter || letter === 'C') continue;
           const isRemovable =
-            row.DriveType === 'Removable' || /VENTOY|PLATYPI/i.test(String(row.FileSystemLabel || ''));
+            row.DriveType === 'Removable' || /PLATYPI/i.test(String(row.FileSystemLabel || ''));
           drives.push({
             id: `win-drive-${letter}`,
             label: String(row.FileSystemLabel || `Drive ${letter}:`),
@@ -3049,7 +3442,6 @@ async function startServer() {
         includeAndroidKit: req.body?.includeAndroidKit !== false,
         includeOfflineApk: req.body?.includeOfflineApk !== false,
         includeWiresharkDrivers: req.body?.includeWiresharkDrivers !== false,
-        includeVentoyIgnoreConfig: req.body?.includeVentoyIgnoreConfig !== false,
         workspaceSnapshotJson,
         captureExports,
       });
@@ -3083,10 +3475,10 @@ async function startServer() {
         ? String(rawOptions.aiPackId)
         : 'hybrid-14b';
       const targetLabel =
-        String(rawOptions.targetLabel || 'VENTOY')
+        String(rawOptions.targetLabel || 'PLATYPI')
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '')
-          .slice(0, 16) || 'VENTOY';
+          .slice(0, 16) || 'PLATYPI';
 
       const workspaceSnapshotJson =
         rawOptions.includeWorkspaceSnapshot !== false &&
@@ -3118,7 +3510,6 @@ async function startServer() {
         includeAndroidKit: rawOptions.includeAndroidKit !== false,
         includeOfflineApk: rawOptions.includeOfflineApk !== false,
         includeWiresharkDrivers: rawOptions.includeWiresharkDrivers !== false,
-        includeVentoyIgnoreConfig: rawOptions.includeVentoyIgnoreConfig !== false,
         workspaceSnapshotJson,
         captureExports,
       });
@@ -4426,7 +4817,7 @@ async function startServer() {
   app.post('/api/flash-drive/bundle-overlay', (req, res) => {
     try {
       const options: FlashDriveProvisionOptions = {
-        targetLabel: String(req.body?.options?.targetLabel || 'VENTOY'),
+        targetLabel: String(req.body?.options?.targetLabel || 'PLATYPI'),
         capacityTier: req.body?.options?.capacityTier || '64gb',
         aiPackId: req.body?.options?.aiPackId || 'hybrid-27b',
         includePiSdKit: req.body?.options?.includePiSdKit !== false,
@@ -4435,7 +4826,6 @@ async function startServer() {
         includeWiresharkDrivers: req.body?.options?.includeWiresharkDrivers !== false,
         includeWorkspaceSnapshot: req.body?.options?.includeWorkspaceSnapshot !== false,
         includeCapturesFolder: req.body?.options?.includeCapturesFolder !== false,
-        includeVentoyIgnoreConfig: req.body?.options?.includeVentoyIgnoreConfig !== false,
       };
 
       const reqHost = req.get('host');
@@ -4449,7 +4839,7 @@ async function startServer() {
 ======================================================================
 This overlay contains your personalized workspace snapshot, captures,
 and automated provisioning scripts for building a ready-to-go PlatyPi
-flash drive.
+drive.
 
 OPTIONS CONFIGURED:
 - Target Label: ${options.targetLabel}
@@ -4463,13 +4853,13 @@ HOW TO USE:
 
 2. macOS / Raspberry Pi / Kali / Parrot:
    Open terminal and run:
-     bash build-platypi-flashdrive.sh /Volumes/VENTOY
-   (replace /Volumes/VENTOY with your USB stick mount path)
+     bash build-platypi-flashdrive.sh /Volumes/PLATYPI
+   (replace /Volumes/PLATYPI with your drive mount path)
 
 3. Manual Copy:
-   If you already extracted PlatyPi-Ventoy-Master-Pkg.zip to your USB drive:
-   - Copy platypi_usb_snapshot.json directly to the root of your flash drive
-   - Copy the captures/ folder to the root of your flash drive
+   If you already extracted PlatyPi-USB.zip to your drive:
+   - Copy platypi_usb_snapshot.json directly to the root of your drive
+   - Copy the captures/ folder to the root of your drive
 ======================================================================
 `;
 
@@ -5147,7 +5537,9 @@ HOW TO USE:
     return false;
   }
 
-  async function probeOllama(baseUrl: string): Promise<{ online: boolean; model: string | null }> {
+  async function probeOllama(
+    baseUrl: string
+  ): Promise<{ online: boolean; model: string | null; models: string[] }> {
     try {
       const resp = await fetch(`${baseUrl}/api/tags`, {
         method: 'GET',
@@ -5155,19 +5547,29 @@ HOW TO USE:
       });
       if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
         const data = (await resp.json()) as { models?: Array<{ name?: string }> };
-        const names = Array.isArray(data?.models)
-          ? data.models.map((m) => String(m?.name || '').trim()).filter(Boolean)
-          : [];
+        const seen = new Set<string>();
+        const names: string[] = [];
+        if (Array.isArray(data?.models)) {
+          for (const m of data.models) {
+            const clean = sanitizeOllamaModelTag(m?.name);
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              names.push(clean);
+            }
+          }
+        }
         if (names.length > 0) {
           const preferred =
-            names.find((n) => /gemma|qwen|llama|mistral|phi/i.test(n)) || names[0];
-          return { online: true, model: preferred };
+            names.find((n) =>
+              /(?:bugbounty|pentester|deephat|whiterabbit|lily|gemma|qwen|llama|mistral|phi)/i.test(n)
+            ) || names[0];
+          return { online: true, model: preferred, models: names };
         }
       }
     } catch {
       // Ollama not running on loopback
     }
-    return { online: false, model: null };
+    return { online: false, model: null, models: [] };
   }
 
   async function probePythonRouter(baseUrl: string): Promise<boolean> {
@@ -5190,34 +5592,49 @@ HOW TO USE:
     prompt: string,
     systemInstruction: string,
     targetLanguage: string,
-    opts?: { useOllamaModel?: string | null; localLlamaOnline?: boolean }
-  ): Promise<{ title: string; shell: string; explanation: string; code: string; safetyChecklist: string[]; viaPythonRouter: boolean; viaOllama?: string }> {
+    opts?: {
+      useOllamaModel?: string | null;
+      localLlamaOnline?: boolean;
+      preferOllama?: boolean;
+      companionName?: string;
+    }
+  ): Promise<{
+    title: string;
+    shell: string;
+    explanation: string;
+    code: string;
+    safetyChecklist: string[];
+    viaPythonRouter: boolean;
+    viaOllama?: string;
+    parseMode: 'json' | 'fenced-plaintext' | 'structured-plaintext' | 'raw-plaintext';
+  }> {
     const llamaUrl = getLoopbackLlamaUrl();
     const ollamaUrl = getLoopbackOllamaUrl();
     const routerUrl = getLoopbackRouterUrl();
-    const useOllama = Boolean(!opts?.localLlamaOnline && opts?.useOllamaModel);
+    const safeOllamaModel = sanitizeOllamaModelTag(opts?.useOllamaModel);
+    const useOllama = Boolean(safeOllamaModel && (opts?.preferOllama || !opts?.localLlamaOnline));
     const routerOnline = useOllama ? false : await probePythonRouter(routerUrl);
 
     let rawContent = '';
-    if (useOllama && opts?.useOllamaModel) {
+    if (useOllama && safeOllamaModel) {
       const resp = await fetch(`${ollamaUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: opts.useOllamaModel,
+          model: safeOllamaModel,
           messages: [
             {
               role: 'system',
-              content: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation, code, safetyChecklist (array of strings).`,
+              content: `${systemInstruction}\nPrefer valid JSON with keys (title, shell, explanation, code, safetyChecklist), OR crisp Title/Explanation/Checklist headings with a fenced code block.`,
             },
             { role: 'user', content: prompt },
           ],
           temperature: 0.2,
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(30000),
       });
       if (!resp.ok) {
-        throw new Error(`Local Ollama server returned HTTP ${resp.status}.`);
+        throw new Error(`Local Ollama server returned HTTP ${resp.status} for ${safeOllamaModel}.`);
       }
       const data = (await resp.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -5265,41 +5682,34 @@ HOW TO USE:
       rawContent = String(data.choices?.[0]?.message?.content ?? '').trim();
     }
 
-    // Attempt to parse JSON object from local GGUF output (stripping markdown fences if present)
-    const stripped = rawContent.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    try {
-      const parsed = JSON.parse(stripped) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object' && ('code' in parsed || 'explanation' in parsed)) {
-        return {
-          title: String(parsed.title || 'Local llama.cpp Defensive Output'),
-          shell: String(parsed.shell || (targetLanguage === 'Auto' ? 'PowerShell' : targetLanguage)),
-          explanation: String(
-            parsed.explanation || 'Generated locally via your on-device llama.cpp server (zero cloud traffic).'
-          ),
-          code:
-            typeof parsed.code === 'string'
-              ? parsed.code
-              : JSON.stringify(parsed.code ?? {}, null, 2),
-          safetyChecklist: Array.isArray(parsed.safetyChecklist)
-            ? parsed.safetyChecklist.map(String)
-            : ['Processed 100% locally via llama.cpp on 127.0.0.1:8080.', 'Verify syntax in the Dry-Run Sandbox before running.'],
-          viaPythonRouter: routerOnline,
-        };
-      }
-    } catch {
-      // Small local GGUF model responded with plain text/code instead of JSON wrapper
-    }
+    const engineLabel =
+      useOllama && safeOllamaModel
+        ? `Ollama (${safeOllamaModel})`
+        : routerOnline
+        ? 'USB Python Router -> llama.cpp (:8080)'
+        : 'llama.cpp (:8080)';
+
+    const parsed = parseLocalLlmAssistantResponse(rawContent, {
+      targetLanguage,
+      engineLabel,
+      defaultTitle: `${opts?.companionName ? `${opts.companionName} ` : ''}Local ${
+        useOllama ? 'Ollama' : 'llama.cpp'
+      } Defensive Output`,
+      defaultChecklist: [
+        `Processed 100% locally via ${engineLabel} (zero cloud traffic).`,
+        'Verify commands and authorized scope in the PlatyPi Dry-Run Sandbox before running.',
+      ],
+    });
 
     return {
-      title: 'Local llama.cpp Defensive Output',
-      shell: targetLanguage === 'Auto' ? 'PowerShell' : targetLanguage,
-      explanation: 'Generated locally via your on-device llama.cpp server (zero cloud traffic).',
-      code: rawContent || '# Local llama.cpp returned an empty response.',
-      safetyChecklist: [
-        'Processed 100% locally via llama.cpp on 127.0.0.1:8080.',
-        'Verify syntax and safety in the PlatyPi Dry-Run Sandbox.',
-      ],
-      viaPythonRouter: routerOnline,
+      title: parsed.title,
+      shell: parsed.shell,
+      explanation: parsed.explanation,
+      code: parsed.code,
+      safetyChecklist: parsed.safetyChecklist,
+      viaPythonRouter: !useOllama && routerOnline,
+      viaOllama: useOllama && safeOllamaModel ? safeOllamaModel : undefined,
+      parseMode: parsed.parseMode,
     };
   }
 
@@ -5402,6 +5812,8 @@ HOW TO USE:
       localLlamaCppRawOnline: localLlamaOnline,
       localOllamaOnline: ollamaProbe.online,
       ollamaModel: ollamaProbe.model,
+      ollamaModels: ollamaProbe.models,
+      ollamaDefaultSpecialists: DEFAULT_GOTCHI_OLLAMA_MODELS,
       usbPythonRouterOnline,
       cloudConfigured,
       defaultCloudModel: ZERO_COST_CLOUD_MODEL,
@@ -5435,7 +5847,13 @@ HOW TO USE:
       policy: 'zero-cost-local-first',
       localEngines: {
         llamaCpp: { url: llamaCppUrl, online: localLlamaOnline },
-        ollama: { url: ollamaUrl, online: ollamaProbe.online, model: ollamaProbe.model },
+        ollama: {
+          url: ollamaUrl,
+          online: ollamaProbe.online,
+          model: ollamaProbe.model,
+          models: ollamaProbe.models,
+          defaultSpecialists: DEFAULT_GOTCHI_OLLAMA_MODELS,
+        },
         builtInPlaybooks: { available: true, companions: ALL_SIX_GOTCHI_IDS.length, costUsd: 0 },
       },
       cloudFallback: {
@@ -5570,12 +5988,23 @@ HOW TO USE:
     const profile =
       LOCAL_MODEL_TEST_PROFILES.find((p) => p.id === profileId) ?? LOCAL_MODEL_TEST_PROFILES[0];
     const llamaUrl = getLoopbackLlamaUrl();
+    const ollamaUrl = getLoopbackOllamaUrl();
     const routerUrl = getLoopbackRouterUrl();
 
-    let localLlamaOnline = await probeLlamaCpp(llamaUrl);
+    const companionActorId: GotchiActorId = (
+      companion in DEFAULT_GOTCHI_OLLAMA_MODELS ? companion : 'platygotchi'
+    ) as GotchiActorId;
+    const ollamaOverrides = normalizeGotchiOllamaOverrides(req.body?.ollamaModelOverrides);
+    const preferOllamaBench = Boolean(req.body?.useOllama);
+
+    const [initialLlamaOnline, ollamaProbe] = await Promise.all([
+      probeLlamaCpp(llamaUrl),
+      probeOllama(ollamaUrl),
+    ]);
+    let localLlamaOnline = initialLlamaOnline;
     let wokeSlotNote = '';
 
-    if (!localLlamaOnline && autoWake) {
+    if (!localLlamaOnline && autoWake && !preferOllamaBench) {
       const routerOnline = await probePythonRouter(routerUrl);
       if (routerOnline) {
         try {
@@ -5594,7 +6023,18 @@ HOW TO USE:
       }
     }
 
-    if (!localLlamaOnline) {
+    const ollamaResolution = resolveGotchiOllamaModel(
+      companionActorId,
+      ollamaProbe.models,
+      ollamaOverrides
+    );
+    const useOllamaBench = Boolean(
+      ollamaProbe.online &&
+        ollamaResolution.selectedModel &&
+        (preferOllamaBench || !localLlamaOnline)
+    );
+
+    if (!localLlamaOnline && !useOllamaBench) {
       return res.status(200).json({
         ok: false,
         localOffline: true,
@@ -5604,34 +6044,40 @@ HOW TO USE:
         expectedFilename: profile.filename,
         wokeSlotNote,
         message:
-          `Local llama-server is currently offline on ${llamaUrl}. Start ${profile.label} locally with launch_win.bat / launch_pi5.sh (or the exact command below), then click Run Live Model Test again — zero cloud coins used.`,
+          `Local llama-server is currently offline on ${llamaUrl} (and Ollama ${ollamaUrl} has no pulled specialist yet). Start ${profile.label} locally or run "${ollamaResolution.pullCommand}", then click Run Live Model Test again — zero cloud coins used.`,
         winLaunchCmd: profile.winLaunchCmd,
         linuxLaunchCmd: profile.linuxLaunchCmd,
       });
     }
 
-    // Query /v1/models to identify the actual GGUF currently loaded in llama.cpp
-    let loadedModelId = profile.filename;
-    try {
-      const modelsResp = await fetch(`${llamaUrl}/v1/models`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(2000),
-      });
-      if (modelsResp.ok) {
-        const modelsJson = (await modelsResp.json()) as { data?: Array<{ id?: string }> };
-        const firstId = modelsJson?.data?.[0]?.id;
-        if (typeof firstId === 'string' && firstId.trim()) {
-          loadedModelId = firstId.trim();
+    // Query /v1/models to identify the actual GGUF currently loaded in llama.cpp (or use resolved Ollama specialist)
+    let loadedModelId = useOllamaBench && ollamaResolution.selectedModel
+      ? ollamaResolution.selectedModel
+      : profile.filename;
+    const activeEndpoint = useOllamaBench ? ollamaUrl : llamaUrl;
+
+    if (!useOllamaBench) {
+      try {
+        const modelsResp = await fetch(`${llamaUrl}/v1/models`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(2000),
+        });
+        if (modelsResp.ok) {
+          const modelsJson = (await modelsResp.json()) as { data?: Array<{ id?: string }> };
+          const firstId = modelsJson?.data?.[0]?.id;
+          if (typeof firstId === 'string' && firstId.trim()) {
+            loadedModelId = firstId.trim();
+          }
         }
+      } catch {
+        // Fall back to expected profile filename
       }
-    } catch {
-      // Fall back to expected profile filename
     }
 
-    const persona = COMPANION_PERSONAS[companion] ?? COMPANION_PERSONAS.platygotchi;
+    const persona = COMPANION_PERSONAS[companionActorId] ?? COMPANION_PERSONAS.platygotchi;
     const startedAt = Date.now();
     try {
-      const completionResp = await fetch(`${llamaUrl}/v1/chat/completions`, {
+      const completionResp = await fetch(`${activeEndpoint}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -5654,10 +6100,10 @@ HOW TO USE:
         return res.status(200).json({
           ok: false,
           localOffline: false,
-          endpoint: llamaUrl,
+          endpoint: activeEndpoint,
           loadedModelId,
           latencyMs,
-          message: `Local llama-server on ${llamaUrl} returned HTTP ${completionResp.status}. Verify the model finished loading into RAM/VRAM.`,
+          message: `Local server on ${activeEndpoint} returned HTTP ${completionResp.status}. Verify the model finished loading into RAM/VRAM.`,
         });
       }
 
@@ -5680,7 +6126,7 @@ HOW TO USE:
       return res.status(200).json({
         ok: true,
         localOffline: false,
-        endpoint: llamaUrl,
+        endpoint: activeEndpoint,
         profileId: profile.id,
         loadedModelId: data.model || loadedModelId,
         latencyMs,
@@ -7587,10 +8033,18 @@ HOW TO USE:
       });
     }
 
+    const companionActorId: GotchiActorId = (
+      companion in DEFAULT_GOTCHI_OLLAMA_MODELS ? companion : 'platygotchi'
+    ) as GotchiActorId;
+    const ollamaOverrides = normalizeGotchiOllamaOverrides(req.body?.ollamaModelOverrides);
+    const desiredOllamaModelTag =
+      ollamaOverrides[companionActorId] ?? DEFAULT_GOTCHI_OLLAMA_MODELS[companionActorId];
+
     const assistantCacheKey = normalizeAiCacheKey([
       'assistant',
-      companion,
+      companionActorId,
       targetLanguage,
+      desiredOllamaModelTag,
       rawPrompt,
     ]);
     if (routingMode !== 'cloud-heavy' && !explicitSensitive) {
@@ -7624,6 +8078,17 @@ HOW TO USE:
       probeLlamaCpp(llamaUrl),
       probeOllama(ollamaUrl),
     ]);
+    const ollamaResolution = resolveGotchiOllamaModel(
+      companionActorId,
+      ollamaProbe.models,
+      ollamaOverrides
+    );
+    const shouldPreferOllamaSpecialist = Boolean(
+      ollamaResolution.selectedModel &&
+        (ollamaResolution.matchedSpecialist ||
+          ollamaResolution.hasExplicitOverride ||
+          !rawLlamaOnline)
+    );
     const localLlamaOnline = rawLlamaOnline || ollamaProbe.online;
 
     const decision = decideHybridRoute({
@@ -7686,17 +8151,19 @@ Strict safety & intelligence boundaries:
       });
     }
 
-    // Route 2: Local llama.cpp (:8080) or Ollama (:11434) — always 0 Coins / $0 Free
+    // Route 2: Local Ollama (:11434 per-Gotchi specialist) or llama.cpp (:8080) — always 0 Coins / $0 Free
     if (decision.destination === 'local-llama') {
       try {
         const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage, {
           localLlamaOnline: rawLlamaOnline,
-          useOllamaModel: ollamaProbe.model,
+          useOllamaModel: ollamaResolution.selectedModel,
+          preferOllama: shouldPreferOllamaSpecialist,
+          companionName: companionActorId,
         });
-        const routeLabel = localRes.viaPythonRouter
+        const routeLabel = localRes.viaOllama
+          ? `Local Ollama (${localRes.viaOllama} · ${companionActorId} · $0)`
+          : localRes.viaPythonRouter
           ? 'USB Python Router -> Local llama.cpp (:8080 · $0)'
-          : !rawLlamaOnline && ollamaProbe.model
-          ? `Local Ollama (${ollamaProbe.model} · $0)`
           : decision.engineLabel;
         aiCostStats.localFreeCalls += 1;
         assistantResponseCache.set(assistantCacheKey, {
@@ -7710,7 +8177,7 @@ Strict safety & intelligence boundaries:
         const usageEntry: AiUsageEventSummary = {
           id: `u-${Date.now()}`,
           timestamp: new Date().toISOString(),
-          companion,
+          companion: companionActorId,
           routeLabel,
           coinsCharged: 0,
           paidFrom: 'local-free',
@@ -7729,6 +8196,8 @@ Strict safety & intelligence boundaries:
           routeInfo: {
             ...decision,
             engineLabel: routeLabel,
+            parseMode: localRes.parseMode,
+            ollamaSpecialist: ollamaResolution,
           },
           coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
           wallet: buildPublicWalletSnapshot(),
@@ -7737,7 +8206,7 @@ Strict safety & intelligence boundaries:
         const msg = err instanceof Error ? err.message : 'Local LLM request failed.';
         return res.status(502).json({
           error: `${msg} Ensure llama-server (${llamaUrl}) or Ollama (${ollamaUrl}) is listening.`,
-          routeInfo: decision,
+          routeInfo: { ...decision, ollamaSpecialist: ollamaResolution },
           wallet: buildPublicWalletSnapshot(),
         });
       }
@@ -7752,10 +8221,15 @@ Strict safety & intelligence boundaries:
     });
     const quota = evaluateAiQuota(walletLedger, plannedCoinCost);
     if (!quota.allowed) {
-      // Seamless zero-coin local fallback when Auto Hybrid + local llama.cpp is online
+      // Seamless zero-coin local fallback when Auto Hybrid + local llama.cpp / Ollama is online
       if (routingMode === 'auto' && !decision.bigFlagUsed && localLlamaOnline) {
         try {
-          const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage);
+          const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage, {
+            localLlamaOnline: rawLlamaOnline,
+            useOllamaModel: ollamaResolution.selectedModel,
+            preferOllama: shouldPreferOllamaSpecialist,
+            companionName: companionActorId,
+          });
           return res.status(200).json({
             redirected: false,
             title: localRes.title,
@@ -7765,11 +8239,15 @@ Strict safety & intelligence boundaries:
             safetyChecklist: localRes.safetyChecklist,
             routeInfo: {
               destination: 'local-llama',
-              engineLabel: 'Local llama.cpp (Monthly Cloud Quota Auto-Save)',
+              engineLabel: localRes.viaOllama
+                ? `Local Ollama (${localRes.viaOllama} · Quota Auto-Save)`
+                : 'Local llama.cpp (Monthly Cloud Quota Auto-Save)',
               reason:
                 'Monthly free Big Model AI coin cap reached — handled 100% locally at 0 Coin cost.',
               sensitiveDetected: false,
               sensitiveReasons: [],
+              parseMode: localRes.parseMode,
+              ollamaSpecialist: ollamaResolution,
             },
             coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
             wallet: buildPublicWalletSnapshot(),
@@ -7928,10 +8406,15 @@ Strict safety & intelligence boundaries:
         wallet: buildPublicWalletSnapshot(),
       });
     } catch (err: unknown) {
-      // Seamless hotspot failover: if cloud fails and local llama.cpp is online, fall back locally at 0 coins!
+      // Seamless hotspot failover: if cloud fails and local llama.cpp / Ollama is online, fall back locally at 0 coins!
       if (localLlamaOnline) {
         try {
-          const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage);
+          const localRes = await callLocalLlamaAssistant(rawPrompt, systemInstruction, targetLanguage, {
+            localLlamaOnline: rawLlamaOnline,
+            useOllamaModel: ollamaResolution.selectedModel,
+            preferOllama: shouldPreferOllamaSpecialist,
+            companionName: companionActorId,
+          });
           return res.status(200).json({
             redirected: false,
             title: localRes.title,
@@ -7941,10 +8424,15 @@ Strict safety & intelligence boundaries:
             safetyChecklist: localRes.safetyChecklist,
             routeInfo: {
               destination: 'local-llama',
-              engineLabel: 'Local llama.cpp (Cloud Failover)',
-              reason: 'Frontier cloud unavailable — seamlessly failed over to local llama.cpp (127.0.0.1:8080) at 0 Coins.',
+              engineLabel: localRes.viaOllama
+                ? `Local Ollama (${localRes.viaOllama} · Cloud Failover)`
+                : 'Local llama.cpp (Cloud Failover)',
+              reason:
+                'Frontier cloud unavailable — seamlessly failed over to local loopback AI at 0 Coins.',
               sensitiveDetected: false,
               sensitiveReasons: [],
+              parseMode: localRes.parseMode,
+              ollamaSpecialist: ollamaResolution,
             },
             coinCharge: { coinsCharged: 0, paidFrom: 'local-free' },
             wallet: buildPublicWalletSnapshot(),
@@ -7988,7 +8476,15 @@ Strict safety & intelligence boundaries:
       });
     }
 
-    const convertCacheKey = normalizeAiCacheKey(['convert', rawInput]);
+    const rawCompanion = typeof req.body?.companion === 'string' ? req.body.companion : 'platygotchi';
+    const companionActorId: GotchiActorId = (
+      rawCompanion in DEFAULT_GOTCHI_OLLAMA_MODELS ? rawCompanion : 'platygotchi'
+    ) as GotchiActorId;
+    const ollamaOverrides = normalizeGotchiOllamaOverrides(req.body?.ollamaModelOverrides);
+    const desiredOllamaTag =
+      ollamaOverrides[companionActorId] ?? DEFAULT_GOTCHI_OLLAMA_MODELS[companionActorId];
+
+    const convertCacheKey = normalizeAiCacheKey(['convert', companionActorId, desiredOllamaTag, rawInput]);
     if (routingMode !== 'cloud-heavy' && !explicitSensitive) {
       const cachedConv = convertResponseCache.get(convertCacheKey);
       if (cachedConv) {
@@ -8017,6 +8513,17 @@ Strict safety & intelligence boundaries:
       probeLlamaCpp(llamaUrl),
       probeOllama(ollamaUrl),
     ]);
+    const ollamaResolution = resolveGotchiOllamaModel(
+      companionActorId,
+      ollamaProbe.models,
+      ollamaOverrides
+    );
+    const preferOllama = Boolean(
+      ollamaResolution.selectedModel &&
+        (ollamaResolution.matchedSpecialist ||
+          ollamaResolution.hasExplicitOverride ||
+          !rawLlamaOnline)
+    );
     const localLlamaOnline = rawLlamaOnline || ollamaProbe.online;
 
     const decision = decideHybridRoute({
@@ -8054,13 +8561,16 @@ Rules:
 - Use idiomatic native equivalents across OSes where possible (e.g., ufw/ss on Bash, Get-NetFirewallProfile on PowerShell, netsh advfirewall on CMD, diskutil/socketfilterfw on macOS Zsh).
 - STRICT DEFENSIVE BOUNDARY: Never generate offensive, credential-cracking, reverse-shell, or destructive code.`;
 
-    // Zero-Cost Local-First conversion via llama.cpp (:8080) or Ollama (:11434) before touching cloud
+    // Zero-Cost Local-First conversion via Ollama (:11434) or llama.cpp (:8080) before touching cloud
     if (decision.destination === 'local-llama' && localLlamaOnline) {
       try {
-        const endpoint = rawLlamaOnline
-          ? `${llamaUrl}/v1/chat/completions`
-          : `${ollamaUrl}/v1/chat/completions`;
-        const localModel = rawLlamaOnline ? 'local-gguf' : (ollamaProbe.model || 'local-gguf');
+        const useOllamaForConvert = Boolean(preferOllama && ollamaResolution.selectedModel);
+        const endpoint = useOllamaForConvert
+          ? `${ollamaUrl}/v1/chat/completions`
+          : `${llamaUrl}/v1/chat/completions`;
+        const localModel = useOllamaForConvert
+          ? (ollamaResolution.selectedModel || 'local-gguf')
+          : 'local-gguf';
         const lResp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -8082,6 +8592,7 @@ Rules:
             choices?: Array<{ message?: { content?: string } }>;
           };
           const rawOut = String(lData.choices?.[0]?.message?.content ?? '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
             .replace(/^```(?:json)?\s*/i, '')
             .replace(/\s*```$/i, '')
             .trim();
@@ -8095,9 +8606,9 @@ Rules:
               .filter((v): v is string => typeof v === 'string')
               .join('\n');
             if (scanScriptSafety(allText).length === 0 && !containsRestrictedOffensiveIntent(allText)) {
-              const localLabel = rawLlamaOnline
-                ? 'Local llama.cpp (:8080 · $0)'
-                : `Local Ollama (${localModel} · $0)`;
+              const localLabel = useOllamaForConvert
+                ? `Local Ollama (${localModel} · $0)`
+                : 'Local llama.cpp (:8080 · $0)';
               aiCostStats.localFreeCalls += 1;
               convertResponseCache.set(convertCacheKey, {
                 detectedSource: parsedLocal.detectedSource || 'Local AI Detected',

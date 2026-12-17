@@ -431,6 +431,24 @@ export const DEFAULT_GOTCHI_APPEARANCES: Record<CompanionId, GotchiAppearance> =
     hairStyle: 'natural',
     headwear: 'none',
   },
+  tassiegotchi: {
+    skinTone: 'natural',
+    skinFinish: 'matte',
+    hairStyle: 'natural',
+    headwear: 'none',
+  },
+  cassogotchi: {
+    skinTone: 'natural',
+    skinFinish: 'matte',
+    hairStyle: 'natural',
+    headwear: 'none',
+  },
+  netgotchi: {
+    skinTone: 'natural',
+    skinFinish: 'matte',
+    hairStyle: 'natural',
+    headwear: 'none',
+  },
 };
 
 export interface PersistedThemePreferences {
@@ -475,6 +493,9 @@ export function normalizeGotchiAppearances(
     'dingogotchi',
     'echidnagotchi',
     'wombatgotchi',
+    'tassiegotchi',
+    'cassogotchi',
+    'netgotchi',
   ];
 
   const fallback: Record<CompanionId, GotchiAppearance> = {
@@ -484,6 +505,9 @@ export function normalizeGotchiAppearances(
     dingogotchi: { ...DEFAULT_GOTCHI_APPEARANCES.dingogotchi },
     echidnagotchi: { ...DEFAULT_GOTCHI_APPEARANCES.echidnagotchi },
     wombatgotchi: { ...DEFAULT_GOTCHI_APPEARANCES.wombatgotchi },
+    tassiegotchi: { ...DEFAULT_GOTCHI_APPEARANCES.tassiegotchi },
+    cassogotchi: { ...DEFAULT_GOTCHI_APPEARANCES.cassogotchi },
+    netgotchi: { ...DEFAULT_GOTCHI_APPEARANCES.netgotchi },
   };
 
   if (!raw) return fallback;

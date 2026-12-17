@@ -386,14 +386,14 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
               <span aria-hidden="true">·</span>
               <span>Kali Linux &amp; Parrot OS Wrapped Suites</span>
               <span aria-hidden="true">·</span>
-              <span>6-Gotchi Proficiency Levels</span>
+              <span>7-Gotchi Proficiency Levels</span>
             </div>
             <h1 className="text-xl md:text-2xl font-display font-bold tracking-tight text-[#F8FAFC]">
               Tools &amp; Gotchi Proficiency Matrix
             </h1>
             <p className="text-xs md:text-sm text-[var(--cp-muted)] max-w-3xl leading-relaxed">
               Every Kali Linux and Parrot OS security suite appears under a custom PlatyPiOS
-              wrapped title with full 6-Gotchi proficiency levels. Launch manually yourself,
+              wrapped title with full 7-Gotchi proficiency levels. Launch manually yourself,
               manually with live Gotchi agent assistance, or as a fully Gotchi autonomous run.
             </p>
           </div>
@@ -813,7 +813,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                       </p>
                     </div>
 
-                    {/* All 6 Gotchi Proficiency Ratings */}
+                    {/* All 7 Gotchi Proficiency Ratings */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
                       {profile.ratings.map((r) => {
                         const isFocused = gotchiFilter === r.companionId;

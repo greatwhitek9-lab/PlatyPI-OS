@@ -6,8 +6,6 @@ import {
   lookupMacVendorAndSignature,
   OS_BOOT_PROFILES,
   parseOsintTarget,
-  VENTOY_DRIVE_FOLDERS,
-  VENTOY_LIVE_FIND_COMMAND,
 } from './osintEngineLogic';
 
 test('parseOsintTarget accepts public domains, public IPs, and MAC/OUI while rejecting private/loopback targets', () => {
@@ -49,9 +47,12 @@ test('lookupMacVendorAndSignature identifies known OUIs and randomized MAC priva
   assert.match(randomized.vendor, /Randomized/i);
 });
 
-test('OS_BOOT_PROFILES, Ventoy layout, and buildPassiveOsintPlaybook cover Kali, Parrot, Linux, Windows, and Apple macOS', () => {
+test('OS_BOOT_PROFILES and buildPassiveOsintPlaybook cover Kali, Parrot, Linux/Pi 5, Windows, and Apple macOS without Ventoy', () => {
   const ids = OS_BOOT_PROFILES.map((p) => p.id);
   assert.deepEqual(ids, ['kali', 'parrot', 'linux', 'windows', 'macos']);
+  for (const profile of OS_BOOT_PROFILES) {
+    assert.equal(/ventoy/i.test(profile.bootStrategy), false, `${profile.id} bootStrategy must not mention Ventoy`);
+  }
 
   const kaliDns = buildPassiveOsintPlaybook('audit dns and dmarc posture', 'kali');
   assert.equal(kaliDns.shell, 'Bash (~ $)');
@@ -69,8 +70,4 @@ test('OS_BOOT_PROFILES, Ventoy layout, and buildPassiveOsintPlaybook cover Kali,
   const macDns = buildPassiveOsintPlaybook('audit dns and dmarc posture', 'macos');
   assert.equal(macDns.shell, 'Zsh / Bash (~ %)');
   assert.ok(macDns.commands.includes('dig'));
-
-  assert.ok(VENTOY_LIVE_FIND_COMMAND.includes('Launch-PlatyPi.sh'));
-  assert.equal(VENTOY_DRIVE_FOLDERS.length, 3);
-  assert.ok(VENTOY_DRIVE_FOLDERS.some((f) => f.folder.includes('/models/')));
 });

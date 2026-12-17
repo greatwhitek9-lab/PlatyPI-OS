@@ -9,10 +9,12 @@ import {
   liveDetectionToFusedDetection,
 } from '../utils/sensorFusionEngine';
 import { HeltecT114BlePanel } from './HeltecT114BlePanel';
+import { UbertoothOnePanel } from './UbertoothOnePanel';
 
 interface BleAudioLabProps {
   onCaptureCollected?: (capture: CaptureRecord, templateKey: string) => number;
   onOpenDriversFlasher?: () => void;
+  onOpenKaliCli?: (command?: string) => void;
   activeFusedGps?: FusedGpsFix | null;
   fusedDetectionCount?: number;
   onIngestFusedDetections?: (incoming: FusedRfDetection[]) => void;
@@ -36,6 +38,7 @@ const TEST_TONES = [
 export const BleAudioLab: React.FC<BleAudioLabProps> = ({
   onCaptureCollected,
   onOpenDriversFlasher,
+  onOpenKaliCli,
   activeFusedGps = null,
   fusedDetectionCount = 0,
   onIngestFusedDetections,
@@ -297,6 +300,20 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
         fusedDetectionCount={fusedDetectionCount}
         onFusedBleFrame={(detection) => onIngestFusedDetections?.([detection])}
         onFusedGpsFix={(fix) => onUpdateFusedGps?.(fix)}
+        onEarnGuardedXp={onEarnGuardedXp}
+      />
+
+      <UbertoothOnePanel
+        onLoadHexPayload={(hexPayload, sourceLabel) => {
+          setCustomHex(hexPayload);
+          setBleStatus(`Loaded Ubertooth One BLE Link-Layer payload from ${sourceLabel} into the GATT Hex Decoder below.`);
+        }}
+        onCaptureCollected={onCaptureCollected}
+        onOpenDriversFlasher={onOpenDriversFlasher}
+        onOpenKaliCli={onOpenKaliCli}
+        activeFusedGps={activeFusedGps}
+        fusedDetectionCount={fusedDetectionCount}
+        onFusedBleDetection={(detection) => onIngestFusedDetections?.([detection])}
         onEarnGuardedXp={onEarnGuardedXp}
       />
 

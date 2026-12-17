@@ -46,8 +46,8 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
     summary:
       'Just enough to boot PlatyPi straight off a pocket USB stick across Android, macOS, Windows, Kali, and Parrot OS with the smallest local on-board LLM.',
     highlights: [
-      'One complete folder (PlatyPi-Lite/) ready to boot off any 16 GB+ USB stick or external HD',
-      'All 5 OS booters (Android APK/Termux, macOS, Windows, Kali, Parrot) + UEFI/GRUB & Ventoy boot pack',
+      'One complete folder (PlatyPi-Lite/) ready to run off any 16 GB+ USB stick or external HD',
+      'All 5 OS launchers (Android APK/Termux, macOS, Windows, Kali, Parrot) + UEFI/GRUB & Live ISO pack',
       'Full 20-adapter external driver pack (Wi-Fi, BLE, SDR, LoRa, USB GbE, GPS, NFC) + Tor/DuckDuckGo starter',
       'Pre-wired for the smallest local LLM (Gemma 4 E4B · ~5 GB) + SHA-256 verification',
     ],
@@ -62,7 +62,6 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
       includeWiresharkDrivers: false,
       includeWorkspaceSnapshot: true,
       includeCapturesFolder: true,
-      includeVentoyIgnoreConfig: true,
     },
   },
   os: {
@@ -82,7 +81,7 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
     summary:
       'One complete folder for 32–64 GB USB sticks, SD cards, and external drives — boots every OS including Raspberry Pi 4/5 with all 20 external adapter drivers, Tor + DuckDuckGo, and balanced dual local AI.',
     highlights: [
-      'One complete folder (PlatyPi-OS/) with UEFI/GRUB, Ventoy & bare-metal Live ISO builder',
+      'One complete folder (PlatyPi-OS/) with UEFI/GRUB & bare-metal Live ISO builder',
       'Every OS launcher (Android, macOS, Windows, Kali, Parrot OS & Pi OS) + Pi 4/5 SD Imager Kit',
       'All 20 external adapter drivers + Wireshark/Npcap + Tor SOCKS5 + Kali/Parrot pentest pack',
       'Balanced dual local LLM profile (Edge 4B + Big Brain 14B · ~14 GB)',
@@ -98,7 +97,6 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
       includeWiresharkDrivers: true,
       includeWorkspaceSnapshot: true,
       includeCapturesFolder: true,
-      includeVentoyIgnoreConfig: true,
     },
   },
   beast: {
@@ -113,13 +111,13 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
     aiPackId: 'hybrid-27b',
     aiSummary: 'Full-Stack Offline AI (Edge 4B + Big Brain 27B · ~21.5 GB)',
     aiSizeGb: 21.5,
-    offlineScope: 'Everything included in one master folder to boot and run 100% offline off USB or external HD',
-    bootOsList: ['Android', 'macOS', 'Windows', 'Kali', 'Parrot OS', 'Pi OS', 'Ventoy'],
+    offlineScope: 'Everything included in one master folder to run 100% offline off external SSD, Pi 5, or workstation',
+    bootOsList: ['Android', 'macOS', 'Windows', 'Kali', 'Parrot OS', 'Pi OS', 'UEFI/ISO'],
     summary:
-      'The complete 100% offline external hard-drive and large USB powerhouse — packs every OS booter, UEFI/Ventoy/ISO builders, all 20 external adapter drivers, Tor, pentest tools, Pi SD & Android source kits, and 4B + 27B AI.',
+      'The complete 100% offline external hard-drive and workstation powerhouse — packs every OS launcher, UEFI/ISO builders, all 20 external adapter drivers, Tor, pentest tools, Pi SD & Android source kits, and 4B + 27B AI.',
     highlights: [
-      'One complete master folder (PlatyPi-Beast/) ready to boot off any external HDD/SSD or large USB',
-      'Every OS launcher + offline APK + UEFI/GRUB, Ventoy & bare-metal Live ISO builder',
+      'One complete master folder (PlatyPi-Beast/) ready to run off any external HDD/SSD or large USB',
+      'Every OS launcher + offline APK + UEFI/GRUB & bare-metal Live ISO builder',
       'All 20 external adapter drivers + Wireshark/Npcap + Tor daemon + Kali/Parrot/Arch pentest pack',
       'Full-stack local AI vault (Edge 4B + Big Brain 27B · ~21.5 GB) + Pi SD & Android Gradle kits',
     ],
@@ -134,7 +132,6 @@ export const PLATYPI_EDITIONS: Record<PlatyPiEditionId, PlatyPiEditionSpec> = {
       includeWiresharkDrivers: true,
       includeWorkspaceSnapshot: true,
       includeCapturesFolder: true,
-      includeVentoyIgnoreConfig: true,
     },
   },
 };
@@ -176,8 +173,8 @@ export function shouldIncludeMasterEntryInEdition(
     return true;
   }
 
-  // PlatyPi Lite: boots on Android, macOS, Windows, Kali & Parrot from a small USB stick
-  // with core offline runtime, APK, launchers, Ventoy menu, and smallest LLM puller.
+  // PlatyPi Lite: boots on Android, macOS, Windows, Kali & Parrot from a compact drive
+  // with core offline runtime, APK, launchers, and smallest LLM puller.
   if (p === 'PlatyPi-PiOS.run') return false;
   if (p.startsWith('downloads/')) return false;
   if (p.startsWith('wireshark/')) return false;

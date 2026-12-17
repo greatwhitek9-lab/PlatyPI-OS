@@ -73,6 +73,9 @@ export const SPECIES_ACCENT_HEX: Record<CompanionId, string> = {
   dingogotchi: '#F59E0B',
   echidnagotchi: '#A78BFA',
   wombatgotchi: '#34D399',
+  tassiegotchi: '#F59E0B',
+  cassogotchi: '#0284C7',
+  netgotchi: '#0284C7',
 };
 
 export function computePi5AvatarBudget(

@@ -69,6 +69,7 @@ const ALL_COMPANION_IDS: CompanionId[] = [
   'dingogotchi',
   'echidnagotchi',
   'wombatgotchi',
+  'tassiegotchi',
 ];
 
 export const STAGE_EVOLUTION_POINTS_THRESHOLD: Record<EvolutionStageNumber, number> = {
@@ -593,6 +594,9 @@ export function createInitialMonthlyCtfState(): MonthlyCtfWorkspaceState {
       dingogotchi: 0,
       echidnagotchi: 0,
       wombatgotchi: 0,
+      tassiegotchi: 0,
+      cassogotchi: 0,
+      netgotchi: 0,
     },
     solvedByCompanion: {
       platygotchi: [],
@@ -601,6 +605,9 @@ export function createInitialMonthlyCtfState(): MonthlyCtfWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     claimedMonthBonuses: {
       platygotchi: [],
@@ -609,6 +616,9 @@ export function createInitialMonthlyCtfState(): MonthlyCtfWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     revealedHints: {},
   };

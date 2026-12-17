@@ -178,8 +178,8 @@ describe('fieldOperationsEngine', () => {
     assert.equal(ready.completedPercent, 100);
   });
 
-  it('executes and tallies new specialist operations for Dingogotchi, Echidnagotchi, and Wombatgotchi', () => {
-    assert.equal(Object.keys(FIELD_OPERATION_BLUEPRINTS).length, 18);
+  it('executes and tallies specialist operations for Dingogotchi, Echidnagotchi, Wombatgotchi, and Tassiegotchi', () => {
+    assert.equal(Object.keys(FIELD_OPERATION_BLUEPRINTS).length, 24);
 
     // Echidnagotchi OWASP HTTP header audit
     const echidna = COMPANION_PROFILES.find((p) => p.id === 'echidnagotchi')!;
@@ -241,5 +241,19 @@ describe('fieldOperationsEngine', () => {
     });
     assert.equal(fwTally.receipt.grade, 'S');
     assert.ok(fwTally.receipt.workspaceEffectApplied?.includes('ELF'));
+
+    // Tassiegotchi scope check
+    const tassie = COMPANION_PROFILES.find((p) => p.id === 'tassiegotchi')!;
+    const scopeSkill = tassie.skills.find((s) => s.id === 'tassie-scope-parse')!;
+    const scopePhase1 = buildPhase1Evaluation({
+      skill: scopeSkill,
+      companionId: 'tassiegotchi',
+      startedAtMs: 5_000_000,
+      completedAtMs: 5_000_350,
+      captures: INITIAL_CAPTURES,
+      checklist: INITIAL_DEFENSE_CHECKLIST,
+      events: INITIAL_DEFENSE_EVENTS,
+    });
+    assert.equal(scopePhase1.events[0].metricValue, 'IN SCOPE');
   });
 });

@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildGotchiOllamaPullPlan,
   buildInstallModelsPi5Sh,
   buildInstallModelsWinBat,
   computeTokensPerSecond,
   decideHybridRoute,
+  DEFAULT_GOTCHI_OLLAMA_MODELS,
   detectHeavySynthesisNeed,
   detectSensitiveTargetData,
   GOTCHI_AI_ACTORS,
@@ -16,8 +18,13 @@ import {
   LITELLM_CONFIG_YAML,
   LOCAL_MODEL_TEST_PROFILES,
   LOCAL_MODEL_TEST_PROMPTS,
+  normalizeGotchiOllamaOverrides,
+  OLLAMA_SPECIALIST_CATALOG,
+  parseLocalLlmAssistantResponse,
   PORTABLE_WIN_X64_TOOLS,
+  resolveGotchiOllamaModel,
   routeCompanionActor,
+  sanitizeOllamaModelTag,
   sanitizePromptForCloud,
   selectStandbyModelForHost,
   STANDBY_MODEL_SLOTS,
@@ -178,8 +185,16 @@ test('dual-model standby vault selects edge-4b (Gemma 4 E4B) on Pi 5 ARM64 and g
   assert.equal(computeTokensPerSecond(0, 4000), null);
 });
 
-test('routeCompanionActor casts all 6 specialized Gotchi AI actors accurately', () => {
-  assert.equal(Object.keys(GOTCHI_AI_ACTORS).length, 6);
+test('routeCompanionActor casts all 8 specialized Gotchi AI actors accurately', () => {
+  assert.equal(Object.keys(GOTCHI_AI_ACTORS).length, 8);
+
+  const netCast = routeCompanionActor('Audit subnet VLAN routing tables and configure an OpenWrt rogue AP with hostapd', 'platygotchi', true);
+  assert.equal(netCast.actorId, 'cassogotchi');
+  assert.equal(netCast.autoSwitched, true);
+
+  const bountyCast = routeCompanionActor('Score CVSS v3.1 and validate in-scope HackerOne bug bounty report', 'platygotchi', true);
+  assert.equal(bountyCast.actorId, 'tassiegotchi');
+  assert.equal(bountyCast.autoSwitched, true);
 
   const bleCast = routeCompanionActor('Decode Bluetooth GATT UUID 0x2A19 battery level', 'platygotchi', true);
   assert.equal(bleCast.actorId, 'koalagotchi');
@@ -217,4 +232,91 @@ test('validateLoopbackEndpoint strictly restricts local endpoints to loopback ht
   assert.equal(validateLoopbackEndpoint('https://evil.example.com:8080', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080');
   assert.ok(LITELLM_CONFIG_YAML.includes('127.0.0.1:8080'));
   assert.ok(LITELLM_CONFIG_YAML.includes('os.environ/GEMINI_API_KEY'));
+});
+
+test('per-Gotchi Ollama specialist routing resolves specialists, aliases, overrides, and fallbacks cleanly', () => {
+  assert.equal(DEFAULT_GOTCHI_OLLAMA_MODELS.tassiegotchi, 'xploiter/bugbounty-ai');
+  assert.equal(DEFAULT_GOTCHI_OLLAMA_MODELS.dingogotchi, 'xploiter/pentester');
+  assert.equal(DEFAULT_GOTCHI_OLLAMA_MODELS.echidnagotchi, 'xploiter/pentester');
+  assert.ok(OLLAMA_SPECIALIST_CATALOG.some((m) => m.tag.includes('DeepHat')));
+  assert.ok(OLLAMA_SPECIALIST_CATALOG.some((m) => m.tag.includes('whiterabbitneo')));
+  assert.ok(OLLAMA_SPECIALIST_CATALOG.some((m) => m.tag.includes('Lily-Cybersecurity')));
+
+  // Security: reject malformed or injection-containing model tags
+  assert.equal(sanitizeOllamaModelTag('xploiter/bugbounty-ai; rm -rf /'), null);
+  assert.equal(sanitizeOllamaModelTag('../secret'), null);
+  assert.equal(sanitizeOllamaModelTag('hf.co/DeepHat/DeepHat-V1-7B-GGUF'), 'hf.co/DeepHat/DeepHat-V1-7B-GGUF');
+
+  const installed = [
+    'xploiter/bugbounty-ai:latest',
+    'xploiter/pentester:latest',
+    'deephat-v1-7b:Q4_K_M',
+    'llama3.1:8b',
+  ];
+
+  const tassieMatch = resolveGotchiOllamaModel('tassiegotchi', installed);
+  assert.equal(tassieMatch.matchedSpecialist, true);
+  assert.equal(tassieMatch.selectedModel, 'xploiter/bugbounty-ai:latest');
+
+  const gatorAlias = resolveGotchiOllamaModel('gatorgotchi', installed);
+  assert.equal(gatorAlias.matchedSpecialist, true);
+  assert.equal(gatorAlias.selectedModel, 'deephat-v1-7b:Q4_K_M');
+
+  // Override Tassiegotchi to WhiteRabbitNeo when not pulled yet -> falls back cleanly
+  const overrides = normalizeGotchiOllamaOverrides({
+    tassiegotchi: 'whiterabbitneo',
+    badActor: 'evil;id',
+  });
+  const tassieFallback = resolveGotchiOllamaModel('tassiegotchi', ['gemma4:e4b'], overrides);
+  assert.equal(tassieFallback.matchedSpecialist, false);
+  assert.equal(tassieFallback.usedFallback, true);
+  assert.equal(tassieFallback.selectedModel, 'gemma4:e4b');
+  assert.equal(tassieFallback.pullCommand, 'ollama pull whiterabbitneo');
+
+  const pullPlan = buildGotchiOllamaPullPlan(overrides);
+  assert.ok(pullPlan.entries.some((e) => e.pullCommand === 'ollama pull whiterabbitneo'));
+  assert.ok(pullPlan.entries.some((e) => e.pullCommand === 'ollama pull xploiter/pentester'));
+  assert.ok(pullPlan.combinedScript.includes('ollama pull'));
+});
+
+test('parseLocalLlmAssistantResponse handles JSON, <think> tags, fenced markdown, and unstructured plain text', () => {
+  // 1. Reasoning tag + JSON inside markdown fence
+  const jsonWithThink = `<think>Reasoning about CORS headers...</think>
+Here is the structured payload:
+\`\`\`json
+{"title":"CORS Policy Check","shell":"Bash","explanation":"Checks Access-Control-Allow-Origin safely.","code":"curl -sI https://example.local | grep -i access-control","safetyChecklist":["Authorized targets only"]}
+\`\`\``;
+  const res1 = parseLocalLlmAssistantResponse(jsonWithThink, { targetLanguage: 'Bash' });
+  assert.equal(res1.parseMode, 'json');
+  assert.equal(res1.title, 'CORS Policy Check');
+  assert.ok(res1.code.includes('curl -sI'));
+  assert.equal(res1.explanation.includes('<think>'), false);
+
+  // 2. Plain prose + fenced bash block (typical xploiter/pentester & WhiteRabbitNeo style)
+  const fencedProse = `Title: Authorized Header Audit
+Explanation: Inspect HSTS and CSP headers with curl before writing your report.
+\`\`\`bash
+curl -sI https://api.platypi.local/health
+\`\`\`
+Safety Checklist:
+- Confirm domain matches program scope
+- Avoid sending state-changing requests`;
+  const res2 = parseLocalLlmAssistantResponse(fencedProse, { targetLanguage: 'Auto' });
+  assert.equal(res2.parseMode, 'fenced-plaintext');
+  assert.equal(res2.title, 'Authorized Header Audit');
+  assert.equal(res2.shell, 'Bash');
+  assert.ok(res2.code.includes('curl -sI https://api.platypi.local/health'));
+  assert.equal(res2.safetyChecklist.length, 2);
+
+  // 3. Raw plain text without fences (typical xploiter/bugbounty-ai triage prose)
+  const rawProse = `CORS Misconfiguration Triage.
+Verify whether Access-Control-Allow-Origin echoes arbitrary origins while Access-Control-Allow-Credentials is true.
+curl -sI -H "Origin: https://test.invalid" https://api.platypi.local/profile`;
+  const res3 = parseLocalLlmAssistantResponse(rawProse, {
+    targetLanguage: 'Bash',
+    engineLabel: 'Local Ollama (xploiter/bugbounty-ai)',
+  });
+  assert.equal(res3.parseMode, 'raw-plaintext');
+  assert.ok(res3.explanation.includes('Access-Control-Allow-Credentials'));
+  assert.ok(res3.code.includes('curl -sI -H'));
 });

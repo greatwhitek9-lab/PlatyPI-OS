@@ -1059,7 +1059,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#9FB0C3]">
-                  Combines phone/host internal Wi-Fi, BLE &amp; GPS with attached USB Wi-Fi adapters, USB BLE dongles, and Heltec T114 v2 (Platypus / NaughtyPlatypusCompanion).
+                  Combines phone/host internal Wi-Fi, BLE &amp; GPS with attached USB Wi-Fi adapters, Ubertooth One (1D50:6002), Biscuit / Biscuit Pro wardrivers, and Heltec T114 v2 (Platypus / NaughtyPlatypusCompanion).
                 </p>
               </div>
 
@@ -1855,6 +1855,8 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
           }}
           onOpenMeshtasticTab={() => setSubSection('meshtastic')}
           onOpenApiKeysPage={onOpenApiKeysPage}
+          onIngestFusedDetections={onIngestFusedDetections}
+          onUpdateFusedGps={onUpdateFusedGps}
           onEarnWardriveXp={(rewardKey, amount, reason) =>
             onEarnGuardedXp?.(rewardKey, amount, 'one-time', reason)
           }

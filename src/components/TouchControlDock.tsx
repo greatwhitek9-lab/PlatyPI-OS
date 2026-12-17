@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   ArrowUp,
   BookOpen,
+  Bug,
   ChevronLeft,
   ChevronRight,
   Delete,
@@ -15,6 +16,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Terminal,
+  Usb,
   Wifi,
   X,
 } from 'lucide-react';
@@ -33,8 +35,10 @@ export type TouchDockTab =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'bounty'
   | 'arena'
   | 'terminal'
+  | 'openwrt'
   | 'tor'
   | 'drivers'
   | 'assistant'
@@ -78,8 +82,10 @@ const ORDERED_ALL_TABS: TouchDockTab[] = [
   'captures',
   'ble-audio',
   'defense',
+  'bounty',
   'arena',
   'terminal',
+  'openwrt',
   'tor',
   'drivers',
   'assistant',
@@ -403,7 +409,7 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
               </div>
             </div>
 
-            {/* 6-Gotchi Large Touch Tiles */}
+            {/* 7-Gotchi Large Touch Tiles */}
             <div className="space-y-1.5">
               <p className="text-[11px] font-mono text-[#8A9DB2]">ACTIVE GOTCHI (TAP TO SWITCH)</p>
               <div className={`grid gap-1.5 sm:gap-2 ${is5In ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
@@ -435,7 +441,31 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
             </div>
 
             {/* Secondary Tabs + Hardware Controls */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+              <button
+                type="button"
+                data-testid="touch-open-bug-bounty"
+                onClick={() => {
+                  onSelectTab('bounty');
+                  setPadOpen(false);
+                }}
+                className="min-h-[48px] px-3 rounded-xl bg-[#291322] border border-[#F43F5E]/70 text-[#FDA4AF] font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Bug className="w-4 h-4 text-[#F43F5E]" aria-hidden="true" />
+                <span>Bug Bounty Hub</span>
+              </button>
+              <button
+                type="button"
+                data-testid="touch-open-pi5-flasher"
+                onClick={() => {
+                  onSelectTab('flash-drive');
+                  setPadOpen(false);
+                }}
+                className="min-h-[48px] px-3 rounded-xl bg-[#26140D] border border-[#E65C2E] text-[#FDBA74] font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Usb className="w-4 h-4 text-[#E65C2E]" aria-hidden="true" />
+                <span>Pi 5 USB Flasher</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {

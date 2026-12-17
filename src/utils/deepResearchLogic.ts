@@ -87,7 +87,7 @@ export const FOCUS_CATEGORY_META: Record<
   architecture: {
     label: 'Complex Tech & Systems',
     shortLabel: 'Complex Tech',
-    description: 'Deep troubleshooting across Linux/Kali/Parrot/Windows/macOS kernels, drivers, Ventoy, and networking.',
+    description: 'Deep troubleshooting across Raspberry Pi 5 OS, Kali/Parrot/Linux, Windows/macOS kernels, drivers, and networking.',
   },
   'wireless-protocol': {
     label: 'Wi-Fi, BLE & RF Protocols',
@@ -125,13 +125,13 @@ export const DEEP_RESEARCH_PRESETS: ResearchMissionPreset[] = [
     summary: 'WPA3 transition risks, 802.11w PMF verification & Wireshark filters',
   },
   {
-    id: 'preset-ventoy-boot',
-    label: 'Multi-OS Ventoy & Hardware Compatibility',
+    id: 'preset-pi5-hardware-matrix',
+    label: 'Pi 5 OS & RF Hardware Compatibility',
     focusCategory: 'architecture',
     depth: 'max',
     query:
-      'Research Secure Boot, UEFI vs Legacy BIOS, exFAT persistence, and USB Wi-Fi/RTL-SDR chipset driver compatibility (MT7612U, RTL8812AU, HackRF One) when running Kali Linux, Parrot OS, Windows, and macOS diagnostics from a single Ventoy flash drive.',
-    summary: 'Ventoy Secure Boot, persistence & USB RF chipset driver matrix',
+      'Research Raspberry Pi 5 Bookworm/Trixie boot storage (microSD, USB 3.0 SSD, PCIe NVMe HAT+), Linux kernel 6.x USB Wi-Fi/RTL-SDR chipset driver compatibility (MT7612U, RTL8812AU, HackRF One, Heltec T114 v2 CP2102/nRF52840), and Kali/Parrot apt tool integration.',
+    summary: 'Pi 5 microSD/NVMe boot, Kali/Parrot repos & USB RF driver matrix',
   },
 ];
 

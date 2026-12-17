@@ -731,6 +731,9 @@ const ALL_COMPANION_IDS: CompanionId[] = [
   'dingogotchi',
   'echidnagotchi',
   'wombatgotchi',
+  'tassiegotchi',
+  'cassogotchi',
+  'netgotchi',
 ];
 
 export function createInitialCyberBondState(): CyberBondWorkspaceState {
@@ -743,6 +746,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: 'red-team',
       echidnagotchi: 'ethical-hacker',
       wombatgotchi: 'purple-mentor',
+      tassiegotchi: 'ethical-hacker',
+      cassogotchi: 'blue-team',
+      netgotchi: 'blue-team',
     },
     cyberIq: {
       platygotchi: { red: 30, blue: 45, ethical: 35 },
@@ -751,6 +757,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: { red: 55, blue: 30, ethical: 45 },
       echidnagotchi: { red: 45, blue: 35, ethical: 60 },
       wombatgotchi: { red: 35, blue: 55, ethical: 40 },
+      tassiegotchi: { red: 48, blue: 40, ethical: 65 },
+      cassogotchi: { red: 50, blue: 60, ethical: 50 },
+      netgotchi: { red: 50, blue: 60, ethical: 50 },
     },
     bondMemories: {
       platygotchi: [],
@@ -759,6 +768,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     completedDrillIds: {
       platygotchi: [],
@@ -767,6 +779,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     learnedCodex: {
       platygotchi: [],
@@ -775,6 +790,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     bondStreaks: {
       platygotchi: 0,
@@ -783,6 +801,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: 0,
       echidnagotchi: 0,
       wombatgotchi: 0,
+      tassiegotchi: 0,
+      cassogotchi: 0,
+      netgotchi: 0,
     },
     ritualLogs: {
       platygotchi: [],
@@ -791,6 +812,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
     conversationHistory: {
       platygotchi: [],
@@ -799,6 +823,9 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       dingogotchi: [],
       echidnagotchi: [],
       wombatgotchi: [],
+      tassiegotchi: [],
+      cassogotchi: [],
+      netgotchi: [],
     },
   };
 }

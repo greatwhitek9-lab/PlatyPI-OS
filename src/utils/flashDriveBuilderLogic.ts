@@ -11,7 +11,6 @@ export interface FlashDriveProvisionOptions {
   includeWiresharkDrivers: boolean;
   includeWorkspaceSnapshot: boolean;
   includeCapturesFolder: boolean;
-  includeVentoyIgnoreConfig: boolean;
 }
 
 export interface FlashDriveInventoryGroup {
@@ -63,7 +62,6 @@ const CUSTOM_OPTION_KEYS: ReadonlyArray<keyof FlashDriveProvisionOptions> = [
   'includeWiresharkDrivers',
   'includeWorkspaceSnapshot',
   'includeCapturesFolder',
-  'includeVentoyIgnoreConfig',
 ];
 
 export function countActiveCustomDifferences(
@@ -200,7 +198,7 @@ export const AI_PACK_META: Record<
 };
 
 export const DEFAULT_FLASH_DRIVE_OPTIONS: FlashDriveProvisionOptions = {
-  targetLabel: 'VENTOY',
+  targetLabel: 'PLATYPI',
   capacityTier: '64gb',
   aiPackId: 'hybrid-27b',
   includePiSdKit: true,
@@ -209,7 +207,6 @@ export const DEFAULT_FLASH_DRIVE_OPTIONS: FlashDriveProvisionOptions = {
   includeWiresharkDrivers: true,
   includeWorkspaceSnapshot: true,
   includeCapturesFolder: true,
-  includeVentoyIgnoreConfig: true,
 };
 
 export function computeFlashDrivePlan(
@@ -284,16 +281,14 @@ export function computeFlashDrivePlan(
       included: options.includeWiresharkDrivers,
     },
     {
-      id: 'ventoy-config',
-      folder: '/ventoy/ & .ventoyignore',
-      title: 'Clean Ventoy Boot Menu & Checksum Verifiers',
+      id: 'integrity-verifiers',
+      folder: '/ (SHA-256 Verifiers)',
+      title: 'Cryptographic Checksum Verifiers',
       contents: [
-        'ventoy/ventoy.json',
-        '.ventoyignore markers in platypi_system/, downloads/, images/, models/',
         'SHA256SUMS.txt, VERIFY-FLASH-DRIVE.bat, verify-flash-drive.sh',
       ],
       estimatedMb: 1,
-      included: options.includeVentoyIgnoreConfig,
+      included: true,
     },
     {
       id: 'workspace-snapshot',
@@ -334,11 +329,10 @@ export function computeFlashDrivePlan(
       } GB+ stick or step down the AI Model Pack.`;
 
   const readinessChecks = [
-    `exFAT partition labeled ${options.targetLabel || 'VENTOY'} with >= ${(
+    `exFAT partition labeled ${options.targetLabel || 'PLATYPI'} with >= ${(
       totalEstimatedGb + 0.5
     ).toFixed(1)} GB free`,
     'Root launchers (PlatyPi.exe, Launch-PlatyPi.sh/.bat, PlatyPi.apk) extracted alongside platypi_system/',
-    'ventoy/ventoy.json & .ventoyignore placed so Ventoy only lists bootable ISOs',
     options.includeWorkspaceSnapshot
       ? 'Live workspace snapshot (platypi_usb_snapshot.json) ready to restore via Load USB Snapshot'
       : 'Fresh starter workspace (no personal snapshot embedded)',
@@ -368,7 +362,7 @@ export function validateUsbMountTarget(rawPath: string): {
     return {
       valid: false,
       normalizedPath: '',
-      error: 'Enter or select a mounted USB drive path (e.g. E:\\, /Volumes/Ventoy, or /media/user/Ventoy).',
+      error: 'Enter or select a mounted USB drive path (e.g. E:\\, /Volumes/PLATYPI, or /media/user/PLATYPI).',
     };
   }
   if (/[\0\r\n]/.test(trimmed) || trimmed.includes('..')) {
@@ -379,7 +373,7 @@ export function validateUsbMountTarget(rawPath: string): {
     };
   }
 
-  // Windows drive root or subfolder on non-C drive (e.g. D:\, E:\, E:\Ventoy)
+  // Windows drive root or subfolder on non-C drive (e.g. D:\, E:\, E:\PlatyPi)
   if (/^[a-zA-Z]:[\\/]?/.test(trimmed)) {
     const driveLetter = trimmed[0].toUpperCase();
     if (driveLetter === 'C') {
@@ -428,12 +422,12 @@ export function buildWindowsFlashDrivePs1(
         ? 'PlatyPi-OS-Folder.zip'
         : editionId === 'beast'
           ? 'PlatyPi-Beast-Folder.zip'
-          : 'PlatyPi-Ventoy-Master-Pkg.zip';
+          : 'PlatyPi-USB.zip';
   const defaultSourceUrl = editionId
     ? `${cleanOrigin}/api/edition-bundle/${editionId}`
-    : `${cleanOrigin}/api/ventoy-master-pkg`;
+    : `${cleanOrigin}/api/portable-bundle`;
 
-  return `# PlatyPi Ready-to-Go Flash Drive Builder (Windows PowerShell 5.1 / 7)
+  return `# PlatyPi Ready-to-Go Drive Builder (Windows PowerShell 5.1 / 7)
 # Run directly on Windows: Right-click -> Run with PowerShell (or: powershell -ExecutionPolicy Bypass -File .\\Build-PlatyPi-FlashDrive.ps1)
 param(
   [string]$DriveLetter = "",
@@ -442,13 +436,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  PlatyPi Ready-to-Go Flash Drive Builder (Windows)" -ForegroundColor Cyan
+Write-Host "  PlatyPi Ready-to-Go Drive Builder (Windows)" -ForegroundColor Cyan
 Write-Host "  Payload Tier: ${aiMeta.label}" -ForegroundColor Gray
 Write-Host "=================================================================" -ForegroundColor Cyan
 
 # 1. Discover removable USB drives safely (never targets C:)
 $usbVolumes = Get-Volume | Where-Object {
-  $_.DriveLetter -and $_.DriveLetter -ne 'C' -and ($_.DriveType -eq 'Removable' -or $_.FileSystemLabel -match 'VENTOY|PLATYPI')
+  $_.DriveLetter -and $_.DriveLetter -ne 'C' -and ($_.DriveType -eq 'Removable' -or $_.FileSystemLabel -match 'PLATYPI')
 } | Sort-Object DriveLetter
 
 if (-not $DriveLetter) {
@@ -481,7 +475,7 @@ if ($freeMb -lt ${minRequiredMb}) {
   Write-Warning "Free space ($freeMb MB) is below recommended ${minRequiredMb} MB for ${aiMeta.shortLabel}."
 }
 if ($vol.FileSystem -eq 'FAT32' -and ${aiMeta.sizeGb} -ge 4) {
-  Write-Warning "FAT32 has a 4 GB max file size limit. Format your Ventoy/USB data partition as exFAT before loading >4 GB .gguf AI models."
+  Write-Warning "FAT32 has a 4 GB max file size limit. Format your USB/SSD data partition as exFAT before loading >4 GB .gguf AI models."
 }
 
 # 2. Locate local ${zipFilename} next to this script OR download verified archive
@@ -503,7 +497,7 @@ $sig = New-Object byte[] 4
 [void]$fs.Read($sig, 0, 4)
 $fs.Close()
 if ($sig[0] -ne 0x50 -or $sig[1] -ne 0x4B) {
-  throw "Downloaded file does not begin with PKZIP magic bytes (PK). Check your connection or re-download PlatyPi-Ventoy-Master-Pkg.zip."
+  throw "Downloaded file does not begin with PKZIP magic bytes (PK). Check your connection or re-download ${zipFilename}."
 }
 
 Write-Host "[2/4] Extracting full PlatyPi multi-OS runtime onto $targetRoot..." -ForegroundColor Cyan
@@ -574,21 +568,21 @@ export function buildUnixFlashDriveSh(
         ? 'PlatyPi-OS-Folder.zip'
         : editionId === 'beast'
           ? 'PlatyPi-Beast-Folder.zip'
-          : 'PlatyPi-Ventoy-Master-Pkg.zip';
+          : 'PlatyPi-USB.zip';
   const defaultSourceUrl = editionId
     ? `${cleanOrigin}/api/edition-bundle/${editionId}`
-    : `${cleanOrigin}/api/ventoy-master-pkg`;
+    : `${cleanOrigin}/api/portable-bundle`;
 
   return `#!/usr/bin/env bash
 set -euo pipefail
 
-# PlatyPi Ready-to-Go Flash Drive Builder (macOS / Kali / Parrot / Raspberry Pi OS)
+# PlatyPi Ready-to-Go Drive Builder (macOS / Kali / Parrot / Raspberry Pi OS)
 TARGET_MOUNT="\${1:-}"
 SOURCE_URL="\${2:-${defaultSourceUrl}}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "================================================================="
-echo "  PlatyPi Ready-to-Go Flash Drive Builder (macOS / Linux / Pi)"
+echo "  PlatyPi Ready-to-Go Drive Builder (macOS / Linux / Pi)"
 echo "  Payload Tier: ${aiMeta.label}"
 echo "================================================================="
 
@@ -606,7 +600,7 @@ if [ -z "$TARGET_MOUNT" ]; then
       done < <(find "$base" -maxdepth 1 -mindepth 1 -type d 2>/dev/null || true)
     fi
   done
-  read -r -p "Enter target USB mount path (e.g. /Volumes/Ventoy or /media/$USER/Ventoy): " TARGET_MOUNT
+  read -r -p "Enter target drive mount path (e.g. /Volumes/PLATYPI or /media/$USER/PLATYPI): " TARGET_MOUNT
 fi
 
 if [ -z "$TARGET_MOUNT" ] || [ ! -d "$TARGET_MOUNT" ] || [ "$TARGET_MOUNT" = "/" ]; then

@@ -16,9 +16,9 @@ import {
   recordSquadCollaboration,
 } from './gotchiSquadEngine.ts';
 
-test('all 6 Gotchis have real-world tools, blind spots, and 15 unique pairwise synergies initialized', () => {
-  assert.equal(ALL_COMPANION_IDS.length, 6);
-  assert.equal(MAX_GOTCHI_SQUAD_SIZE, 6);
+test('all 7 Gotchis have real-world tools, blind spots, and 21 unique pairwise synergies initialized', () => {
+  assert.equal(ALL_COMPANION_IDS.length, 7);
+  assert.equal(MAX_GOTCHI_SQUAD_SIZE, 7);
 
   for (const id of ALL_COMPANION_IDS) {
     const dossier = GOTCHI_SPECIALTY_DOSSIERS[id];
@@ -28,8 +28,8 @@ test('all 6 Gotchis have real-world tools, blind spots, and 15 unique pairwise s
   }
 
   const initial = createInitialGotchiSquadState();
-  // 6 choose 2 = 15 unique pairs
-  assert.equal(Object.keys(initial.pairSynergies).length, 15);
+  // 7 choose 2 = 21 unique pairs
+  assert.equal(Object.keys(initial.pairSynergies).length, 21);
   assert.equal(makeGotchiPairKey('wombatgotchi', 'koalagotchi'), 'koalagotchi::wombatgotchi');
 });
 
@@ -48,7 +48,7 @@ test('Koalagotchi automatically seeks out specialists for multi-tiered Ettercap,
   assert.ok(plan.squadMembers.includes('platygotchi'), 'Should recruit Platygotchi for Ettercap/ARP LAN layer');
   assert.ok(plan.squadMembers.includes('echidnagotchi'), 'Should recruit Echidnagotchi for Burp/JWT/John the Ripper audit');
   assert.ok(plan.squadMembers.includes('wombatgotchi'), 'Should recruit Wombatgotchi for SquashFS/Binwalk firmware triage');
-  assert.ok(plan.squadMembers.length >= 4 && plan.squadMembers.length <= 6);
+  assert.ok(plan.squadMembers.length >= 4 && plan.squadMembers.length <= 7);
   assert.equal(plan.uncoveredGaps.length, 0);
   assert.ok(plan.leadCallout.includes('Koalagotchi'));
 });
@@ -133,7 +133,7 @@ test('buildCompanionSquadContext and formatSquadAwarenessSystemAugment inject si
     squadState: state,
   });
 
-  assert.equal(ctx.teammates.length, 5);
+  assert.equal(ctx.teammates.length, 6);
   assert.ok(ctx.recruitedForPrompt.some((r) => r.companionId === 'echidnagotchi'));
   const augment = formatSquadAwarenessSystemAugment(ctx);
   assert.ok(augment.includes('BlueZ'));
@@ -141,5 +141,5 @@ test('buildCompanionSquadContext and formatSquadAwarenessSystemAugment inject si
   assert.ok(augment.includes('MULTI-TIERED PROBLEM DETECTED'));
 
   const normalized = normalizeGotchiSquadState(JSON.parse(JSON.stringify(state)));
-  assert.equal(Object.keys(normalized.pairSynergies).length, 15);
+  assert.equal(Object.keys(normalized.pairSynergies).length, 21);
 });

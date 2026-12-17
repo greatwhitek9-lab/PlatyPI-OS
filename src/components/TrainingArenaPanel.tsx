@@ -281,6 +281,9 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
                         <option value="dingogotchi">Dingogotchi (OSINT / Recon)</option>
                         <option value="echidnagotchi">Echidnagotchi (AppSec / Pentest)</option>
                         <option value="wombatgotchi">Wombatgotchi (Firmware / DFIR)</option>
+                        <option value="tassiegotchi">Tassiegotchi (Bug Bounty / CVD)</option>
+                        <option value="cassogotchi">CassoGotchi (Network Pentest & Infrastructure)</option>
+                        <option value="netgotchi">Netgotchi (Legacy Alias)</option>
                       </select>
                     </div>
                   </div>

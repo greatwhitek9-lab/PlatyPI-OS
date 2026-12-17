@@ -399,7 +399,7 @@ export const RELEASE_NOTES_HISTORY: ReleaseChangelogEntry[] = [
     channel: 'stable',
     highlights: [
       'Zero-simulation live RF radar, captures lab, BLE/audio monitor, OSINT & defense workbench, and 100% local offline Android APK.',
-      'Tailored Ventoy USB packages for Windows, Mac, Kali, Parrot, Raspberry Pi, and Android.',
+      'Flagship Raspberry Pi 5 OS and multi-OS companion kits for Windows, Mac, Kali, Parrot, Raspberry Pi, and Android.',
     ],
     knownIssues: [
       'Replaced scattered per-OS model downloaders with the consolidated Model Vault Manager in 1.1.0.',

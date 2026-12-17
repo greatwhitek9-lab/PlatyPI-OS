@@ -24,6 +24,19 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="2fe3", MODE="0666", GROUP="bluetooth"
 # Silicon Labs CP210x USB-UART Bridge
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", MODE="0666", GROUP="dialout"
 
+# Great Scott Gadgets Ubertooth One (operational 1d50:6002, DFU 1d50:6003, legacy 6000/6001)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6002", MODE="0666", GROUP="plugdev", SYMLINK+="platypi-ubertooth"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6003", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6000", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6001", MODE="0666", GROUP="plugdev"
+
+# Biscuit & Biscuit Pro Wardriver Boards (Espressif ESP32-S3 USB-C & WCH/SiLabs Bridges)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0666", GROUP="dialout", SYMLINK+="platypi-biscuit"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="0002", MODE="0666", GROUP="dialout", SYMLINK+="platypi-biscuit"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="80c2", MODE="0666", GROUP="dialout", SYMLINK+="platypi-biscuit"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", MODE="0666", GROUP="dialout"
+
 # Great Scott Gadgets HackRF One & RTL-SDR Dongles
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6089", MODE="0666", GROUP="plugdev"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", MODE="0666", GROUP="plugdev"
@@ -233,11 +246,11 @@ if [ -f "$BOOT_DIR/platypi_os/touch2.conf" ]; then
   cp -f "$BOOT_DIR/platypi_os/touch2.conf" /opt/platypi/touch2.conf
 fi
 
-# Ensure Node.js, BlueZ, NetworkManager, touch utilities (wlr-randr/squeekboard), and passive tools are present (if online)
-if ! command -v node >/dev/null 2>&1 || ! command -v wlr-randr >/dev/null 2>&1; then
-  echo "[PlatyPi OS] Installing Node.js, BlueZ, and Pi Touch Display 2 utilities..."
+# Ensure Node.js, BlueZ, Ubertooth, gpsd, NetworkManager, touch utilities (wlr-randr/squeekboard), and passive tools are present (if online)
+if ! command -v node >/dev/null 2>&1 || ! command -v wlr-randr >/dev/null 2>&1 || ! command -v ubertooth-util >/dev/null 2>&1; then
+  echo "[PlatyPi OS] Installing Node.js, BlueZ, Ubertooth, gpsd, and Pi Touch Display 2 utilities..."
   apt-get update -qq || true
-  apt-get install -y -qq nodejs npm bluez usbutils wireless-tools network-manager tshark wlr-randr squeekboard || true
+  apt-get install -y -qq nodejs npm bluez ubertooth libbtbb1 gpsd gpsd-clients usbutils wireless-tools network-manager tshark wlr-randr squeekboard || true
 fi
 
 # Add default user to dialout, bluetooth, plugdev, wireshark, input groups for non-root hardware & touch access

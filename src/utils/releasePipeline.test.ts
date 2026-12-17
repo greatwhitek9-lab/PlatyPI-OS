@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import {
   buildAllReleaseFiles,
@@ -17,7 +18,6 @@ import {
   LAUNCH_PLATYPI_AUTO_SH,
   LAUNCH_PLATYPI_WIN_BAT,
   loadOrCreateReleaseSigningIdentity,
-  PLATYPI_VENTOY_MASTER_PKG_FILENAME,
   provisionFlashDriveDirectorySync,
   provisionPi5AlongsideBootfsSync,
   provisionPi5BootfsDirectorySync,
@@ -86,6 +86,11 @@ describe('releasePipeline', () => {
       assert.ok(apkEntries.includes('assets/www/offline-app.js'));
       assert.ok(apkEntries.includes('assets/www/release.json'));
 
+      const apkIndexHtml = execFileSync('unzip', ['-p', apkPath, 'assets/www/index.html'], { encoding: 'utf8' });
+      const inlineScriptMatch = apkIndexHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(inlineScriptMatch && inlineScriptMatch[1].length > 50, 'APK index.html must contain offline shim script');
+      new vm.Script(inlineScriptMatch[1]);
+
       const dexBytes = execFileSync('unzip', ['-p', apkPath, 'classes.dex']);
       const dexAscii = dexBytes.toString('latin1');
       assert.ok(
@@ -114,11 +119,11 @@ describe('releasePipeline', () => {
         PLATYPI_RPI_SD_KIT_FILENAME,
         PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
         'PlatyPi-USB.zip',
-        PLATYPI_VENTOY_MASTER_PKG_FILENAME,
       ];
       for (const name of expectedNames) {
         assert.ok(fs.existsSync(path.join(tmpRoot, 'releases', name)), `missing release artifact ${name}`);
       }
+      assert.equal(fs.existsSync(path.join(tmpRoot, 'releases', 'PlatyPi-Ventoy-Master-Pkg.zip')), false);
 
       const usbListing = execFileSync('unzip', ['-Z1', path.join(tmpRoot, 'releases', 'PlatyPi-USB.zip')], {
         encoding: 'utf8',
@@ -133,39 +138,7 @@ describe('releasePipeline', () => {
       assert.ok(usbListing.includes('platypi_system/models/README-AI-MODELS.txt'));
       assert.ok(usbListing.includes('platypi_system/models/models-manifest.json'));
       assert.ok(usbListing.includes('platypi_system/release-info.json'));
-
-      const masterPkgPath = path.join(tmpRoot, 'releases', PLATYPI_VENTOY_MASTER_PKG_FILENAME);
-      execFileSync('unzip', ['-t', masterPkgPath], { stdio: 'pipe' });
-      const masterListing = execFileSync('unzip', ['-Z1', masterPkgPath], { encoding: 'utf8' })
-        .trim()
-        .split('\n');
-      assert.equal(new Set(masterListing).size, masterListing.length, 'Ventoy Master Pkg must have zero duplicate entries');
-      for (const requiredEntry of [
-        'PlatyPi.apk',
-        'PlatyPi.exe',
-        'PlatyPi-macOS.command',
-        'PlatyPi-Kali.run',
-        'PlatyPi-Parrot.run',
-        'PlatyPi-PiOS.run',
-        'PlatyPi-Termux.sh',
-        'Launch-PlatyPi.sh',
-        'Launch-PlatyPi.bat',
-        'platypi-vault.sh',
-        'ventoy/ventoy.json',
-        'downloads/PlatyPi-Pi4-Pi5-SD-Kit.zip',
-        'downloads/PlatyPi-Android-APK-Kit.zip',
-        'downloads/platypi-rpi-imager.json',
-        'downloads/PlatyPi-Firmware-Logo.jpg',
-        'downloads/README-DOWNLOADS.txt',
-        'images/gotchi-3d/platypi_firmware_logo_1796663874803.jpg',
-        'images/icons/pwa-512x512.png',
-        'platypi_system/.ventoyignore',
-        'platypi_system/release-info.json',
-        'SHA256SUMS.txt',
-        'START-HERE-VENTOY-MASTER.txt',
-      ]) {
-        assert.ok(masterListing.includes(requiredEntry), `Ventoy Master Pkg missing ${requiredEntry}`);
-      }
+      assert.equal(usbListing.includes('.ventoyignore'), false);
 
       const dlAiScript = execFileSync(
         'unzip',
@@ -267,9 +240,22 @@ describe('releasePipeline', () => {
       indexHtml.includes('wiresharkInstalled: false') && indexHtml.includes('findings: []'),
       'Offline shim must include schema-complete responses for Wireshark status and Wi-Fi adapter findings'
     );
+    assert.ok(
+      indexHtml.includes('data-platypi-boot-shell="1"') && indexHtml.includes('Loading Offline Companion...'),
+      'Offline APK index.html must render an immediate visible boot shell instead of an empty root'
+    );
+    assert.ok(
+      indexHtml.includes('__platypi_ls_probe__') &&
+        indexHtml.includes('showBootFailurePanel') &&
+        indexHtml.includes('__PLATYPI_REACT_MOUNTED__') &&
+        indexHtml.includes('beginFileSave') &&
+        indexHtml.includes('appendFileChunk') &&
+        indexHtml.includes('finishFileSave'),
+      'Offline shim must guard localStorage access and surface fatal boot errors instead of a silent black screen'
+    );
   });
 
-  it('provisions a complete ready-to-go flash drive directory directly with verifiers, ventoyignore, and live snapshot', () => {
+  it('provisions a complete ready-to-go flash drive directory directly with verifiers and live snapshot', () => {
     const repoRoot = process.cwd();
     const tmpUsbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-test-usb-'));
     try {
@@ -288,7 +274,6 @@ describe('releasePipeline', () => {
         includeAndroidKit: true,
         includeOfflineApk: true,
         includeWiresharkDrivers: true,
-        includeVentoyIgnoreConfig: true,
         workspaceSnapshotJson: mockSnapshot,
         captureExports: [
           { filename: 'deauth_sample.pcapng', content: 'PCAP_TEST_DATA_FRAME' },
@@ -309,15 +294,12 @@ describe('releasePipeline', () => {
       assert.ok(fs.existsSync(path.join(tmpUsbDir, 'PlatyPi.apk')));
       assert.ok(fs.existsSync(path.join(tmpUsbDir, 'platypi_usb_snapshot.json')));
 
-      // Check verification and Ventoy helpers
+      // Check verification helpers and confirm zero legacy Ventoy files
       assert.ok(fs.existsSync(path.join(tmpUsbDir, 'VERIFY-FLASH-DRIVE.bat')));
       assert.ok(fs.existsSync(path.join(tmpUsbDir, 'verify-flash-drive.sh')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'ventoy', 'ventoy.json')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'platypi_system', '.ventoyignore')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'downloads', '.ventoyignore')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'wireshark', '.ventoyignore')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'images', '.ventoyignore')));
-      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'captures', '.ventoyignore')));
+      assert.ok(fs.existsSync(path.join(tmpUsbDir, 'START-HERE-PLATYPI.txt')));
+      assert.equal(fs.existsSync(path.join(tmpUsbDir, 'ventoy')), false);
+      assert.equal(fs.existsSync(path.join(tmpUsbDir, 'platypi_system', '.ventoyignore')), false);
       assert.ok(fs.existsSync(path.join(tmpUsbDir, 'captures', 'deauth_sample.pcapng')));
       assert.ok(fs.existsSync(path.join(tmpUsbDir, '.platypi-flash-receipt.json')));
 

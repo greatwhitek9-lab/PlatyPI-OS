@@ -12,7 +12,7 @@ import {
   resolveInteractionModelId,
 } from './geminiInteractionsLogic.ts';
 
-test('includes all 6 Aussie cyber Gotchis with tech tools, firmware, software, and how-to playbooks', () => {
+test('includes all 7 Aussie cyber Gotchis with tech tools, firmware, software, and how-to playbooks', () => {
   assert.deepEqual(ALL_SIX_GOTCHI_IDS, [
     'platygotchi',
     'koalagotchi',
@@ -20,6 +20,9 @@ test('includes all 6 Aussie cyber Gotchis with tech tools, firmware, software, a
     'dingogotchi',
     'echidnagotchi',
     'wombatgotchi',
+    'tassiegotchi',
+    'cassogotchi',
+    'netgotchi',
   ]);
   for (const id of ALL_SIX_GOTCHI_IDS) {
     const info = GOTCHI_SUMMARY_CATALOG[id];

@@ -12,10 +12,9 @@ import {
   START_PLATYPI_LINUX_SH,
   START_PLATYPI_MACOS_COMMAND,
   toWindowsCrlf,
-  VENTOY_JSON_TEMPLATE,
 } from './zipBuilder';
 
-test('START_PLATYPI_LINUX_SH & START_PLATYPI_MACOS_COMMAND use Unix LF endings and valid Ventoy JSON', () => {
+test('START_PLATYPI_LINUX_SH & START_PLATYPI_MACOS_COMMAND use Unix LF endings and valid desktop/launcher metadata', () => {
   assert.ok(START_PLATYPI_LINUX_SH.startsWith('#!/usr/bin/env bash\n'));
   assert.equal(/\r\n/.test(START_PLATYPI_LINUX_SH), false);
   assert.ok(START_PLATYPI_LINUX_SH.includes('/etc/os-release'));
@@ -25,10 +24,6 @@ test('START_PLATYPI_LINUX_SH & START_PLATYPI_MACOS_COMMAND use Unix LF endings a
   assert.ok(START_PLATYPI_MACOS_COMMAND.startsWith('#!/usr/bin/env bash\n'));
   assert.equal(/\r\n/.test(START_PLATYPI_MACOS_COMMAND), false);
   assert.ok(START_PLATYPI_MACOS_COMMAND.includes('darwin'));
-
-  const parsedVentoy = JSON.parse(VENTOY_JSON_TEMPLATE);
-  assert.ok(Array.isArray(parsedVentoy.control));
-  assert.ok(Array.isArray(parsedVentoy.persistence));
 });
 
 test('computeCrc32 matches standard IEEE 802.3 test vector "123456789"', () => {

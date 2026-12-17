@@ -124,6 +124,7 @@ class DalvikAsm {
   }> = [];
   private tryStack: number[] = [];
   readonly tries: DexTryBlock[] = [];
+  private maxOutArgs = 0;
 
   get offset(): number {
     return this.words.length;
@@ -154,6 +155,7 @@ class DalvikAsm {
       if (r < 0 || r > 15) throw new Error(`Register out of 4-bit bounds in 35c: v${r}`);
     }
     const count = args.length;
+    if (count > this.maxOutArgs) this.maxOutArgs = count;
     const c = args[0] ?? 0;
     const d = args[1] ?? 0;
     const e = args[2] ?? 0;
@@ -358,6 +360,9 @@ class DalvikAsm {
   }
 
   finalize(regs: number, ins: number, outs: number): DexCompiledCode {
+    if (outs < this.maxOutArgs) {
+      throw new Error(`Dalvik outs (${outs}) < max invoked args (${this.maxOutArgs})`);
+    }
     for (const f of this.fixups) {
       const target = this.labels.get(f.label);
       if (target === undefined) {
@@ -982,7 +987,6 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   const extraStrings = [
     targetUrl,
     'PlatyPiUsb',
-    'PlatyPi Companion (Android 16 Native Mode)\\nUSB Mass-Storage OTG Flasher & Gotchi Agent Active.\\n\\nUse WebUSB / OTG Cable to flash PlatyPiOS .img to Raspberry Pi 5.',
     'usb',
     permissionAction,
     'UsbManagerMassStorage',
@@ -1028,12 +1032,12 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     'cswRead',
     'dataBase64',
     'cswBase64',
+    'PlatyPi WebView initialization failed',
     '',
   ];
 
   const extraTypes = [
     'Landroid/webkit/JavascriptInterface;',
-    'Landroid/widget/TextView;',
     '[B',
   ];
 
@@ -1150,8 +1154,12 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
       params: ['Ljava/lang/Object;'],
     },
     { cls: 'Lorg/json/JSONArray;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Landroid/view/View;', name: 'setBackgroundColor', ret: 'V', params: ['I'] },
+    { cls: 'Landroid/view/View;', name: 'setPadding', ret: 'V', params: ['I', 'I', 'I', 'I'] },
+    { cls: 'Landroid/view/View;', name: 'requestFocus', ret: 'Z', params: [] },
     { cls: 'Landroid/widget/TextView;', name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
     { cls: 'Landroid/widget/TextView;', name: 'setText', ret: 'V', params: ['Ljava/lang/CharSequence;'] },
+    { cls: 'Landroid/widget/TextView;', name: 'setTextColor', ret: 'V', params: ['I'] },
     { cls: 'Landroid/webkit/WebChromeClient;', name: '<init>', ret: 'V', params: [] },
     { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccess', ret: 'V', params: ['Z'] },
     { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccessFromFileURLs', ret: 'V', params: ['Z'] },
@@ -1160,6 +1168,8 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     { cls: 'Landroid/webkit/WebSettings;', name: 'setDomStorageEnabled', ret: 'V', params: ['Z'] },
     { cls: 'Landroid/webkit/WebSettings;', name: 'setJavaScriptEnabled', ret: 'V', params: ['Z'] },
     { cls: 'Landroid/webkit/WebSettings;', name: 'setLoadWithOverviewMode', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setLoadsImagesAutomatically', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setMixedContentMode', ret: 'V', params: ['I'] },
     { cls: 'Landroid/webkit/WebSettings;', name: 'setUseWideViewPort', ret: 'V', params: ['Z'] },
     { cls: 'Landroid/webkit/WebView;', name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
     {
@@ -1173,6 +1183,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     { cls: 'Landroid/webkit/WebView;', name: 'setWebChromeClient', ret: 'V', params: ['Landroid/webkit/WebChromeClient;'] },
     { cls: 'Landroid/webkit/WebView;', name: 'setWebViewClient', ret: 'V', params: ['Landroid/webkit/WebViewClient;'] },
     { cls: 'Landroid/webkit/WebViewClient;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Ljava/lang/Throwable;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
     // Bridge self-methods also called internally
     { cls: bridgeDesc, name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
     { cls: bridgeDesc, name: 'errJson', ret: 'Ljava/lang/String;', params: ['Ljava/lang/String;'] },
@@ -1290,19 +1301,77 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   mainInit.returnVoid();
 
   const mainOnCreate = new DalvikAsm();
-  // regs=6: v0..v3 locals, v4(this), v5(bundle)
+  // regs=7: v0..v4 locals, v5(this), v6(bundle)
+  mainOnCreate.invokeSuper(M('Landroid/app/Activity;', 'onCreate', ['Landroid/os/Bundle;']), [5, 6]);
+  // Block 1: Initialize and attach full-screen WebView first so window metrics are active
   mainOnCreate.tryStart();
-  mainOnCreate.invokeSuper(M('Landroid/app/Activity;', 'onCreate', ['Landroid/os/Bundle;']), [4, 5]);
-  // Android 16 / S26 Ultra Direct Native USB Mass-Storage Flasher & Dashboard UI
-  mainOnCreate.newInstance(0, T('Landroid/widget/TextView;'));
-  mainOnCreate.invokeDirect(M('Landroid/widget/TextView;', '<init>', ['Landroid/content/Context;']), [0, 4]);
-  mainOnCreate.constString(1, S('PlatyPi Companion (Android 16 Native Mode)\\nUSB Mass-Storage OTG Flasher & Gotchi Agent Active.\\n\\nUse WebUSB / OTG Cable to flash PlatyPiOS .img to Raspberry Pi 5.'));
-  mainOnCreate.invokeVirtual(M('Landroid/widget/TextView;', 'setText', ['Ljava/lang/CharSequence;']), [0, 1]);
-  mainOnCreate.invokeVirtual(M('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), [4, 0]);
-  mainOnCreate.returnVoid();
-  mainOnCreate.label('onCreate_catch');
-  mainOnCreate.tryEndJumpHandler('onCreate_catch');
+  mainOnCreate.newInstance(0, T('Landroid/webkit/WebView;'));
+  mainOnCreate.invokeDirect(M('Landroid/webkit/WebView;', '<init>', ['Landroid/content/Context;']), [0, 5]);
+  mainOnCreate.const32(1, 0xff090c10);
+  mainOnCreate.invokeVirtual(M('Landroid/view/View;', 'setBackgroundColor', ['I']), [0, 1]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebView;', 'getSettings', []), [0]);
+  mainOnCreate.moveResultObject(1);
+  mainOnCreate.const4(2, 1);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setJavaScriptEnabled', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setDomStorageEnabled', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setDatabaseEnabled', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowFileAccess', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowFileAccessFromFileURLs', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowUniversalAccessFromFileURLs', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setUseWideViewPort', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setLoadWithOverviewMode', ['Z']), [1, 2]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setLoadsImagesAutomatically', ['Z']), [1, 2]);
+  mainOnCreate.const4(2, 0);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setMixedContentMode', ['I']), [1, 2]);
+  mainOnCreate.newInstance(1, T('Landroid/webkit/WebViewClient;'));
+  mainOnCreate.invokeDirect(M('Landroid/webkit/WebViewClient;', '<init>', []), [1]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebView;', 'setWebViewClient', ['Landroid/webkit/WebViewClient;']), [0, 1]);
+  mainOnCreate.newInstance(1, T('Landroid/webkit/WebChromeClient;'));
+  mainOnCreate.invokeDirect(M('Landroid/webkit/WebChromeClient;', '<init>', []), [1]);
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebView;', 'setWebChromeClient', ['Landroid/webkit/WebChromeClient;']), [0, 1]);
+  mainOnCreate.invokeVirtual(M('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), [5, 0]);
+  mainOnCreate.invokeVirtual(M('Landroid/view/View;', 'requestFocus', []), [0]);
+  mainOnCreate.goto16('try_usb_bridge');
+
+  mainOnCreate.label('webview_catch');
+  mainOnCreate.tryEndJumpHandler('webview_catch');
   mainOnCreate.moveException(0);
+  mainOnCreate.newInstance(1, T('Landroid/widget/TextView;'));
+  mainOnCreate.invokeDirect(M('Landroid/widget/TextView;', '<init>', ['Landroid/content/Context;']), [1, 5]);
+  mainOnCreate.const32(2, 0xff090c10);
+  mainOnCreate.invokeVirtual(M('Landroid/view/View;', 'setBackgroundColor', ['I']), [1, 2]);
+  mainOnCreate.const32(2, 0xffffffff);
+  mainOnCreate.invokeVirtual(M('Landroid/widget/TextView;', 'setTextColor', ['I']), [1, 2]);
+  mainOnCreate.const16(2, 48);
+  mainOnCreate.const16(3, 96);
+  mainOnCreate.invokeVirtual(M('Landroid/view/View;', 'setPadding', ['I', 'I', 'I', 'I']), [1, 2, 3, 2, 2]);
+  mainOnCreate.invokeVirtual(M('Ljava/lang/Throwable;', 'toString', []), [0]);
+  mainOnCreate.moveResultObject(0);
+  mainOnCreate.ifNez(0, 'has_err_text');
+  mainOnCreate.constString(0, S('PlatyPi WebView initialization failed'));
+  mainOnCreate.label('has_err_text');
+  mainOnCreate.invokeVirtual(M('Landroid/widget/TextView;', 'setText', ['Ljava/lang/CharSequence;']), [1, 0]);
+  mainOnCreate.invokeVirtual(M('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), [5, 1]);
+  mainOnCreate.returnVoid();
+
+  // Block 2 (non-overlapping): Attach native UsbMassStorageBridge; if blocked, still load WebView UI
+  mainOnCreate.label('try_usb_bridge');
+  mainOnCreate.tryStart();
+  mainOnCreate.newInstance(1, T(bridgeDesc));
+  mainOnCreate.invokeDirect(M(bridgeDesc, '<init>', ['Landroid/content/Context;']), [1, 5]);
+  mainOnCreate.constString(2, S('PlatyPiUsb'));
+  mainOnCreate.invokeVirtual(
+    M('Landroid/webkit/WebView;', 'addJavascriptInterface', ['Ljava/lang/Object;', 'Ljava/lang/String;']),
+    [0, 1, 2]
+  );
+  mainOnCreate.goto16('do_load_url');
+  mainOnCreate.label('usb_catch');
+  mainOnCreate.tryEndJumpHandler('usb_catch');
+  mainOnCreate.moveException(1);
+
+  mainOnCreate.label('do_load_url');
+  mainOnCreate.constString(1, S(targetUrl));
+  mainOnCreate.invokeVirtual(M('Landroid/webkit/WebView;', 'loadUrl', ['Ljava/lang/String;']), [0, 1]);
   mainOnCreate.returnVoid();
 
   // ---------------------------------------------------------------------------
@@ -2059,7 +2128,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
           ret: 'V',
           params: ['Landroid/os/Bundle;'],
           accessFlags: 0x0004, // ACC_PROTECTED
-          code: mainOnCreate.finalize(6, 2, 3),
+          code: mainOnCreate.finalize(7, 2, 5),
         },
       ],
     },
@@ -2106,7 +2175,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
           params: [],
           accessFlags: 0x0001,
           runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
-          code: closeDevAsm.finalize(4, 1, 2),
+          code: closeDevAsm.finalize(4, 1, 3),
         },
         {
           name: 'getModuleInfo',

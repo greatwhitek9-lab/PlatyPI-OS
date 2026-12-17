@@ -17,7 +17,7 @@ import {
 import { COMPANION_PROFILES, GEAR_CATALOG } from '../data/seedData';
 
 test('all companions have 6 evolution stages and Tier 1-3 modular gear across all 3 slots', () => {
-  assert.equal(COMPANION_PROFILES.length, 6);
+  assert.equal(COMPANION_PROFILES.length, 8);
   for (const profile of COMPANION_PROFILES) {
     assert.equal(profile.evolutionStages.length, 6);
     assert.deepEqual(
@@ -85,6 +85,7 @@ test('normalizeThemePreferences and normalizeGotchiAppearances sanitize invalid 
   assert.deepEqual(normalized.dingogotchi, DEFAULT_GOTCHI_APPEARANCES.dingogotchi);
   assert.deepEqual(normalized.echidnagotchi, DEFAULT_GOTCHI_APPEARANCES.echidnagotchi);
   assert.deepEqual(normalized.wombatgotchi, DEFAULT_GOTCHI_APPEARANCES.wombatgotchi);
+  assert.deepEqual(normalized.tassiegotchi, DEFAULT_GOTCHI_APPEARANCES.tassiegotchi);
 });
 
 test('buildGotchiImageFilter combines skin tone and finish filters cleanly', () => {

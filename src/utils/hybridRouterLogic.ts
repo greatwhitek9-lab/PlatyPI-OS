@@ -301,10 +301,10 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
       destination: 'offline-fallback',
       engineLabel: sensitiveDetected
         ? 'Local Privacy Lock (llama.cpp / Ollama Offline)'
-        : 'Stock PlatyPiOS ($0 Built-In 6-Gotchi Playbooks)',
+        : 'Stock PlatyPiOS ($0 Built-In 7-Gotchi Playbooks)',
       reason: sensitiveDetected
         ? `Sensitive target data kept off the cloud (${sensitiveReasons[0] ?? 'sensitive data'}). Start local llama.cpp (:8080) or Ollama (:11434), use Built-In Playbooks, or prepend --big to escalate a redacted prompt.`
-        : 'Stock Local ($0) active — answers instantly at $0 using built-in 6-Gotchi hardware/firmware/software playbooks, or automatically switches to llama.cpp (:8080) / Ollama (:11434) when running.',
+        : 'Stock Local ($0) active — answers instantly at $0 using built-in 7-Gotchi hardware/firmware/software playbooks, or automatically switches to llama.cpp (:8080) / Ollama (:11434) when running.',
       sensitiveDetected,
       sensitiveReasons,
       heavyDetected: heavyScan.isHeavy,
@@ -407,7 +407,7 @@ export function decideHybridRoute(input: HybridRouteDecisionInput): HybridRouteD
     destination: 'offline-fallback',
     engineLabel: 'Zero-Cost Built-In Gotchi Playbook ($0 Offline)',
     reason:
-      'Local llama.cpp/Ollama stopped and cloud unavailable — using built-in 6-Gotchi hardware/firmware/software playbooks at $0.',
+      'Local llama.cpp/Ollama stopped and cloud unavailable — using built-in 7-Gotchi hardware/firmware/software playbooks at $0.',
     sensitiveDetected: false,
     sensitiveReasons: [],
     heavyDetected: heavyScan.isHeavy,
@@ -861,7 +861,9 @@ export type GotchiActorId =
   | 'gatorgotchi'
   | 'dingogotchi'
   | 'echidnagotchi'
-  | 'wombatgotchi';
+  | 'wombatgotchi'
+  | 'tassiegotchi'
+  | 'cassogotchi';
 
 export interface GotchiAiActorProfile {
   id: GotchiActorId;
@@ -961,6 +963,34 @@ export const GOTCHI_AI_ACTORS: Record<GotchiActorId, GotchiAiActorProfile> = {
     keywords:
       /\b(?:firmware|uart|jtag|spi|i2c|binwalk|squashfs|elf\s+header|magic\s+byte|dfir|forensic|forensics|timeline|sbom|sha-?256|supply\s+chain|reverse\s+engineer|hex\s+dump|incident\s+response)\b/i,
   },
+  tassiegotchi: {
+    id: 'tassiegotchi',
+    name: 'Tassiegotchi',
+    actorTitle: 'Bug Bounty & Disclosure AI Actor',
+    specialtyBadge: 'Bug Bounty · CVSS · Scope',
+    preferredStandbySlot: 'gpu-14b',
+    voiceStyle:
+      'Sharp, disciplined Tasmanian bug bounty hunter & disclosure specialist who validates authorized scope, calculates FIRST CVSS v3.1 vectors, avoids duplicates, and publishes clean remediation reports.',
+    thinkingLine: 'Tassiegotchi is checking scope rules, CVSS v3.1 & CWE disclosure criteria...',
+    standbyCue: 'Bug bounty scope validation, CVSS v3.1 & disclosure reports',
+    accentHex: '#F59E0B',
+    keywords:
+      /\b(?:bug\s*bounty|bounty|hackerone|bugcrowd|intigriti|yeswehack|immunefi|cvss|cwe|disclose\.io|safe\s+harbor|idor|bola|vdp|disclosure|triage|in-?scope|out-?of-?scope)\b/i,
+  },
+  cassogotchi: {
+    id: 'cassogotchi',
+    name: 'CassoGotchi',
+    actorTitle: 'Network Engineering & Pentest AI Actor',
+    specialtyBadge: 'Subnets · VLANs · OpenWrt / Rogue AP',
+    preferredStandbySlot: 'gpu-14b',
+    voiceStyle:
+      'Expert Australian Cassowary network engineer & infrastructure pentester who knows the ins and outs of building, hardening, and pentesting network architectures, VLAN segmentation, BGP routing, and OpenWrt Pi 5 Rogue AP / WiFi Pineapple auditing.',
+    thinkingLine: 'CassoGotchi is analyzing subnet topology, VLANs, OpenWrt & routing tables on the active AI model...',
+    standbyCue: 'Network pentesting, VLAN segmentation, BGP/ASN & OpenWrt rogue AP',
+    accentHex: '#0284C7',
+    keywords:
+      /\b(?:network|subnet|vlan|bgp|asn|router|routing|gateway|switch|firewall\s+rule|port\s+forward|cidr|ip\s+address|topology|ping|traceroute|wireshark\s+filter|infrastructure\s+security|openwrt|hostapd|pineapple|karma|rogue\s+ap|dnsmasq)\b/i,
+  },
 };
 
 export interface CompanionActorCastResult {
@@ -970,7 +1000,7 @@ export interface CompanionActorCastResult {
 }
 
 /**
- * Automatically casts the best Gotchi AI actor across all 6 specialists
+ * Automatically casts the best Gotchi AI actor across all specialists
  * as the face and voice for a prompt when autoCast is enabled, or preserves the pinned actor.
  */
 export function routeCompanionActor(
@@ -989,10 +1019,12 @@ export function routeCompanionActor(
   }
 
   const order: GotchiActorId[] = [
+    'tassiegotchi',
     'koalagotchi',
     'dingogotchi',
     'echidnagotchi',
     'wombatgotchi',
+    'cassogotchi',
     'gatorgotchi',
     'platygotchi',
   ];
@@ -1154,7 +1186,7 @@ export function buildModelsVaultManifestJson(): string {
   return JSON.stringify(
     {
       vaultPath: 'platypi_system/models',
-      note: 'Raw .gguf weights (~5 GB to ~21.5 GB) are too large for the ~29 MB browser ZIP download. Run Download-AI-Models.bat (Windows), Download-AI-Models-macOS.command (Mac), or bash Download-AI-Models.sh (Pi 5 / Kali / Parrot / Linux) from your Ventoy USB root to download them directly into this folder with resume support.',
+      note: 'Raw .gguf weights (~5 GB to ~21.5 GB) are too large for the ~29 MB browser ZIP download. Run Download-AI-Models.bat (Windows), Download-AI-Models-macOS.command (Mac), or bash Download-AI-Models.sh (Pi 5 / Kali / Parrot / Linux) from your PlatyPi drive root to download them directly into this folder with resume support.',
       models: [
         {
           slot: 'edge-4b',
@@ -1197,12 +1229,12 @@ WHY ARE THE .GGUF FILES NOT PRE-PACKED INSIDE PLATYPI-USB.ZIP?
 The local AI neural-network weights total ~5.0 GB (Edge LLM) to ~21.5 GB
 (Edge LLM + Big Brain 27B), which is far too large to embed inside the ~29 MB
 PlatyPi-USB.zip browser download. Instead, PlatyPi includes 1-click resumeable
-downloaders right on your Ventoy stick that save the exact .gguf files straight
+downloaders right on your portable drive that save the exact .gguf files straight
 into THIS folder (platypi_system/models/).
 
-HOW TO LOAD THE AI MODELS ONTO YOUR VENTOY STICK (1-CLICK):
+HOW TO LOAD THE AI MODELS ONTO YOUR PLATYPI DRIVE (1-CLICK):
 -----------------------------------------------------------------------------
-From your Ventoy /PlatyPi/ folder:
+From your /PlatyPi/ drive folder:
   - Windows PC      : Double-click Download-AI-Models.bat
   - Apple Mac       : Right-click Download-AI-Models-macOS.command -> Open
   - Pi 5/Kali/Linux : Run  bash Download-AI-Models.sh
@@ -1228,7 +1260,7 @@ OR MANUAL DOWNLOAD (Drop .gguf files directly into this models/ folder):
 
 PORTABLE USB + PERMANENT MACHINE INSTALL:
 -----------------------------------------------------------------------------
-- Run off Ventoy USB over your existing OS: PlatyPi automatically detects every
+- Run directly from your Pi 5 / portable drive: PlatyPi automatically detects every
   .gguf file in this folder and wakes the right model (Edge 4B on Pi 5, Big
   Brain on your workstation) while keeping dormant models at 0 MB RAM.
 - Install PlatyPi permanently onto a machine (via Launch-PlatyPi.bat or
@@ -1239,7 +1271,7 @@ PORTABLE USB + PERMANENT MACHINE INSTALL:
 
 export const DOWNLOAD_AI_MODELS_WIN_BAT = `@echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title PlatyPi Ventoy USB - Download Local LLM & Big Brain AI Models
+title PlatyPi Portable Drive - Download Local LLM & Big Brain AI Models
 cd /d "%~dp0"
 
 set "MODELS_DIR=%~dp0platypi_system\\models"
@@ -1310,7 +1342,7 @@ export const DOWNLOAD_AI_MODELS_SH = `#!/usr/bin/env bash
 set -euo pipefail
 
 # ==============================================================================
-# PlatyPi Ventoy USB — Download Local LLM (Edge 4B) & Big Brain (27B/14B) Models
+# PlatyPi Portable & Pi 5 Drive — Download Local LLM (Edge 4B) & Big Brain (27B/14B) Models
 # Works on Raspberry Pi 5, Kali Linux, Parrot OS, Linux, and macOS (.command)
 # ==============================================================================
 
@@ -1364,5 +1396,509 @@ echo "     - Run portably off USB over existing OS : bash PlatyPi-PiOS.run / Pla
 echo "     - Install permanently on this machine   : bash Launch-PlatyPi.sh"
 echo "     - Start local AI auto-wake router       : python3 platypi_system/platypi_router.py"
 `;
+
+// ============================================================================
+// Per-Gotchi Ollama Specialist Routing & Forgiving Plain-Text Response Parser
+// ============================================================================
+
+export const PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY = 'platypi_ollama_specialists_v1';
+
+export interface OllamaSpecialistModelOption {
+  tag: string;
+  label: string;
+  specialty: string;
+  approxSize: string;
+  recommendedFor: GotchiActorId[];
+  matchTokens: string[];
+  notes: string;
+}
+
+export const OLLAMA_SPECIALIST_CATALOG: OllamaSpecialistModelOption[] = [
+  {
+    tag: 'xploiter/bugbounty-ai',
+    label: 'xploiter/bugbounty-ai',
+    specialty: 'Bug Bounty Scope, OWASP Triage & Disclosure',
+    approxSize: '~4.7 GB',
+    recommendedFor: ['tassiegotchi'],
+    matchTokens: ['xploiter/bugbounty-ai', 'bugbounty-ai', 'bugbounty'],
+    notes: 'Tuned for bug bounty triage, CVSS scoring, duplicate avoidance, and clean vendor reports.',
+  },
+  {
+    tag: 'xploiter/pentester',
+    label: 'xploiter/pentester',
+    specialty: 'Authorized Pentest, OSINT & API Auditing',
+    approxSize: '~4.7 GB',
+    recommendedFor: ['dingogotchi', 'echidnagotchi', 'cassogotchi'],
+    matchTokens: ['xploiter/pentester', 'pentester'],
+    notes: 'Focused on OWASP Web/API security checks, passive recon workflows, and remediation advice.',
+  },
+  {
+    tag: 'hf.co/DeepHat/DeepHat-V1-7B-GGUF',
+    label: 'DeepHat 7B (CyberOps)',
+    specialty: 'DeepHat V1 7B · Hardening, Red/Blue & SOC Rules',
+    approxSize: '~4.5 GB',
+    recommendedFor: ['gatorgotchi', 'echidnagotchi'],
+    matchTokens: ['deephat', 'deephat-v1-7b'],
+    notes: '7B cybersecurity specialist for defensive hardening, Sigma/firewall engineering, and security ops.',
+  },
+  {
+    tag: 'whiterabbitneo',
+    label: 'WhiteRabbitNeo (7B/8B)',
+    specialty: 'WhiteRabbitNeo · Purple Team & AppSec Copilot',
+    approxSize: '~4.9 GB',
+    recommendedFor: ['platygotchi', 'tassiegotchi'],
+    matchTokens: ['whiterabbitneo', 'white-rabbit-neo'],
+    notes: 'Versatile security co-pilot for Wireshark/Nmap workflows, AppSec audits, and MITRE mapping.',
+  },
+  {
+    tag: 'hf.co/segolilylabs/Lily-Cybersecurity-7B-v0.2-GGUF',
+    label: 'Lily-Cybersecurity 7B v0.2',
+    specialty: 'Lily-Cybersecurity 7B · DFIR, Firmware & NetSec',
+    approxSize: '~4.4 GB',
+    recommendedFor: ['wombatgotchi', 'platygotchi'],
+    matchTokens: ['lily-cybersecurity', 'segolilylabs/lily'],
+    notes: 'Compact 7B security analyst tuned for DFIR logs, UART/firmware context, and network defense.',
+  },
+  {
+    tag: 'gemma4:e4b',
+    label: 'Gemma 4 E4B (Pi 5 Edge)',
+    specialty: 'Fast Edge Generalist (8GB Pi 5 / BLE / Audio)',
+    approxSize: '~5.0 GB',
+    recommendedFor: ['koalagotchi'],
+    matchTokens: ['gemma4', 'gemma3', 'gemma'],
+    notes: 'Low-memory edge model ideal for 8GB Raspberry Pi 5 BLE/GATT and quick terminal diagnostics.',
+  },
+  {
+    tag: 'qwen2.5-coder:7b',
+    label: 'Qwen 2.5 Coder 7B',
+    specialty: 'Defensive Scripts, Bash, PowerShell & JSON',
+    approxSize: '~4.7 GB',
+    recommendedFor: ['gatorgotchi', 'platygotchi'],
+    matchTokens: ['qwen2.5-coder', 'qwen3', 'qwen'],
+    notes: 'High-accuracy code generation for safe PowerShell, Bash, tshark, and JSON schema tasks.',
+  },
+];
+
+export const DEFAULT_GOTCHI_OLLAMA_MODELS: Record<GotchiActorId, string> = {
+  tassiegotchi: 'xploiter/bugbounty-ai',
+  dingogotchi: 'xploiter/pentester',
+  echidnagotchi: 'xploiter/pentester',
+  gatorgotchi: 'hf.co/DeepHat/DeepHat-V1-7B-GGUF',
+  wombatgotchi: 'hf.co/segolilylabs/Lily-Cybersecurity-7B-v0.2-GGUF',
+  platygotchi: 'whiterabbitneo',
+  koalagotchi: 'gemma4:e4b',
+  cassogotchi: 'xploiter/pentester',
+};
+
+const VALID_OLLAMA_TAG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/;
+
+export function sanitizeOllamaModelTag(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('..')) return null;
+  return VALID_OLLAMA_TAG_RE.test(trimmed) ? trimmed : null;
+}
+
+export function normalizeGotchiOllamaOverrides(
+  raw: unknown
+): Partial<Record<GotchiActorId, string>> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Partial<Record<GotchiActorId, string>> = {};
+  const actorIds = Object.keys(DEFAULT_GOTCHI_OLLAMA_MODELS) as GotchiActorId[];
+  for (const id of actorIds) {
+    const cleanTag = sanitizeOllamaModelTag((raw as Record<string, unknown>)[id]);
+    if (cleanTag) {
+      out[id] = cleanTag;
+    }
+  }
+  return out;
+}
+
+export function parseOllamaOverridesJson(rawJson: string | null): Partial<Record<GotchiActorId, string>> {
+  if (!rawJson) return {};
+  try {
+    return normalizeGotchiOllamaOverrides(JSON.parse(rawJson));
+  } catch {
+    return {};
+  }
+}
+
+export interface GotchiOllamaResolution {
+  companionId: GotchiActorId;
+  desiredModel: string;
+  selectedModel: string | null;
+  matchedSpecialist: boolean;
+  usedFallback: boolean;
+  hasExplicitOverride: boolean;
+  pullCommand: string;
+  reason: string;
+}
+
+function stripLatestSuffix(tag: string): string {
+  return tag.toLowerCase().replace(/:latest$/, '');
+}
+
+function findMatchingInstalledOllamaTag(desiredTag: string, installedModels: string[]): string | null {
+  if (installedModels.length === 0) return null;
+  const desiredLower = desiredTag.toLowerCase();
+  const desiredBase = stripLatestSuffix(desiredTag);
+
+  // 1. Exact or :latest match
+  for (const installed of installedModels) {
+    const instLower = installed.toLowerCase();
+    if (instLower === desiredLower || stripLatestSuffix(installed) === desiredBase) {
+      return installed;
+    }
+  }
+
+  // 2. Catalog alias match (e.g. deephat:latest matches hf.co/DeepHat/DeepHat-V1-7B-GGUF)
+  const catalogSpec = OLLAMA_SPECIALIST_CATALOG.find(
+    (item) => stripLatestSuffix(item.tag) === desiredBase
+  );
+  const tokens = catalogSpec?.matchTokens ?? [desiredBase.split('/').pop() || desiredBase];
+  for (const installed of installedModels) {
+    const instLower = installed.toLowerCase();
+    if (tokens.some((tok) => tok && instLower.includes(tok.toLowerCase()))) {
+      return installed;
+    }
+  }
+
+  return null;
+}
+
+export function resolveGotchiOllamaModel(
+  companionId: GotchiActorId,
+  installedModels: string[],
+  overrides?: Partial<Record<GotchiActorId, string>>
+): GotchiOllamaResolution {
+  const actor = GOTCHI_AI_ACTORS[companionId] ?? GOTCHI_AI_ACTORS.platygotchi;
+  const overrideTag = sanitizeOllamaModelTag(overrides?.[companionId]);
+  const desiredModel = overrideTag ?? DEFAULT_GOTCHI_OLLAMA_MODELS[actor.id];
+  const pullCommand = `ollama pull ${desiredModel}`;
+
+  if (installedModels.length === 0) {
+    return {
+      companionId: actor.id,
+      desiredModel,
+      selectedModel: null,
+      matchedSpecialist: false,
+      usedFallback: false,
+      hasExplicitOverride: Boolean(overrideTag),
+      pullCommand,
+      reason: `Ollama offline or no models pulled yet — run "${pullCommand}" to equip ${actor.name}.`,
+    };
+  }
+
+  const exactOrAlias = findMatchingInstalledOllamaTag(desiredModel, installedModels);
+  if (exactOrAlias) {
+    return {
+      companionId: actor.id,
+      desiredModel,
+      selectedModel: exactOrAlias,
+      matchedSpecialist: true,
+      usedFallback: false,
+      hasExplicitOverride: Boolean(overrideTag),
+      pullCommand,
+      reason: `${actor.name} matched installed Ollama specialist "${exactOrAlias}".`,
+    };
+  }
+
+  // Fall back cleanly to general cybersecurity / coding / base model on Ollama
+  const fallback =
+    installedModels.find((m) =>
+      /(?:bugbounty|pentester|deephat|whiterabbit|lily|gemma|qwen|llama|mistral|phi)/i.test(m)
+    ) || installedModels[0];
+
+  return {
+    companionId: actor.id,
+    desiredModel,
+    selectedModel: fallback,
+    matchedSpecialist: false,
+    usedFallback: true,
+    hasExplicitOverride: Boolean(overrideTag),
+    pullCommand,
+    reason: `${actor.name} prefers "${desiredModel}" (not pulled yet) — using installed Ollama fallback "${fallback}".`,
+  };
+}
+
+export interface OllamaPullPlanEntry {
+  modelTag: string;
+  label: string;
+  pullCommand: string;
+  gotchiIds: GotchiActorId[];
+  gotchiNames: string[];
+}
+
+export function buildGotchiOllamaPullPlan(
+  overrides?: Partial<Record<GotchiActorId, string>>
+): { entries: OllamaPullPlanEntry[]; combinedScript: string } {
+  const grouped = new Map<string, GotchiActorId[]>();
+  const actorIds: GotchiActorId[] = [
+    'cassogotchi',
+    'tassiegotchi',
+    'dingogotchi',
+    'echidnagotchi',
+    'gatorgotchi',
+    'wombatgotchi',
+    'platygotchi',
+    'koalagotchi',
+  ];
+
+  for (const id of actorIds) {
+    const tag = sanitizeOllamaModelTag(overrides?.[id]) ?? DEFAULT_GOTCHI_OLLAMA_MODELS[id];
+    const list = grouped.get(tag) ?? [];
+    list.push(id);
+    grouped.set(tag, list);
+  }
+
+  const entries: OllamaPullPlanEntry[] = Array.from(grouped.entries()).map(([modelTag, gotchiIds]) => {
+    const spec = OLLAMA_SPECIALIST_CATALOG.find(
+      (item) => stripLatestSuffix(item.tag) === stripLatestSuffix(modelTag)
+    );
+    return {
+      modelTag,
+      label: spec?.label ?? modelTag,
+      pullCommand: `ollama pull ${modelTag}`,
+      gotchiIds,
+      gotchiNames: gotchiIds.map((gid) => GOTCHI_AI_ACTORS[gid].name),
+    };
+  });
+
+  const combinedScript = [
+    '# PlatyPi Per-Gotchi Ollama Specialist Pull Script',
+    ...entries.map(
+      (entry) => `${entry.pullCommand}   # ${entry.gotchiNames.join(', ')}`
+    ),
+  ].join('\n');
+
+  return { entries, combinedScript };
+}
+
+export interface ParsedLocalAssistantResult {
+  title: string;
+  shell: string;
+  explanation: string;
+  code: string;
+  safetyChecklist: string[];
+  parseMode: 'json' | 'fenced-plaintext' | 'structured-plaintext' | 'raw-plaintext';
+}
+
+function inferShellFromFenceLang(fenceLang: string, fallbackShell: string): string {
+  const norm = fenceLang.trim().toLowerCase();
+  if (!norm) return fallbackShell;
+  if (norm === 'bash' || norm === 'sh' || norm === 'zsh' || norm === 'shell') return 'Bash';
+  if (norm === 'powershell' || norm === 'ps1' || norm === 'pwsh') return 'PowerShell';
+  if (norm === 'json') return 'JSON';
+  if (norm === 'gs' || norm === 'javascript' || norm === 'js') return 'GS';
+  if (norm === 'wireshark' || norm === 'tshark') return 'Wireshark';
+  if (norm === 'ducky' || norm === 'duckyscript') return 'DuckyScript';
+  return fallbackShell;
+}
+
+function extractFirstJsonObject(text: string): Record<string, unknown> | null {
+  const fenceMatches = Array.from(text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
+  for (const m of fenceMatches) {
+    try {
+      const candidate = JSON.parse(m[1].trim());
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        return candidate as Record<string, unknown>;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  // Try raw or first balanced { ... } block in prose-wrapped JSON
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const slice = text.slice(firstBrace, lastBrace + 1);
+    try {
+      const parsed = JSON.parse(slice);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON and fall back to forgiving plain-text parser
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Forgiving parser for local GGUF / Ollama models (e.g. xploiter/bugbounty-ai,
+ * xploiter/pentester, DeepHat, WhiteRabbitNeo, Lily-Cybersecurity) that often
+ * emit plain text, <think> traces, markdown sections, or fenced code blocks
+ * instead of strict JSON.
+ */
+export function parseLocalLlmAssistantResponse(
+  rawContent: string,
+  opts: {
+    targetLanguage?: string;
+    engineLabel?: string;
+    defaultTitle?: string;
+    defaultChecklist?: string[];
+  } = {}
+): ParsedLocalAssistantResult {
+  const fallbackShell =
+    !opts.targetLanguage || opts.targetLanguage === 'Auto' ? 'PowerShell' : opts.targetLanguage;
+  const fallbackTitle = opts.defaultTitle || 'Local AI Defensive Output';
+  const defaultChecklist = opts.defaultChecklist ?? [
+    'Processed 100% locally with zero cloud traffic.',
+    'Verify commands and scope boundaries in the PlatyPi Dry-Run Sandbox before running.',
+  ];
+
+  // Strip reasoning traces like <think>...</think> emitted by DeepHat/Qwen reasoning checkpoints
+  let cleaned = String(rawContent || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
+
+  if (!cleaned) {
+    return {
+      title: fallbackTitle,
+      shell: fallbackShell,
+      explanation: 'Local model returned an empty completion.',
+      code: '# Local model returned an empty response.',
+      safetyChecklist: defaultChecklist,
+      parseMode: 'raw-plaintext',
+    };
+  }
+
+  // 1. Try JSON or prose-wrapped JSON
+  const jsonObj = extractFirstJsonObject(cleaned);
+  if (jsonObj && ('code' in jsonObj || 'explanation' in jsonObj || 'title' in jsonObj)) {
+    return {
+      title: String(jsonObj.title || fallbackTitle).trim(),
+      shell: String(jsonObj.shell || fallbackShell).trim(),
+      explanation: String(
+        jsonObj.explanation ||
+          `Generated locally via ${opts.engineLabel || 'local AI'} (zero cloud traffic).`
+      ).trim(),
+      code:
+        typeof jsonObj.code === 'string'
+          ? jsonObj.code
+          : jsonObj.code !== undefined
+          ? JSON.stringify(jsonObj.code, null, 2)
+          : '',
+      safetyChecklist:
+        Array.isArray(jsonObj.safetyChecklist) && jsonObj.safetyChecklist.length > 0
+          ? jsonObj.safetyChecklist.map(String)
+          : defaultChecklist,
+      parseMode: 'json',
+    };
+  }
+
+  // 2. Forgiving Markdown / Fenced Code Block Extractor
+  const codeBlocks: Array<{ lang: string; body: string; fullMatch: string }> = [];
+  for (const match of cleaned.matchAll(/```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g)) {
+    const body = match[2].trim();
+    if (body) {
+      codeBlocks.push({
+        lang: match[1] || '',
+        body,
+        fullMatch: match[0],
+      });
+    }
+  }
+
+  // Extract optional structured headings (Title:, Shell:, Explanation:, Safety Checklist:)
+  const titleMatch = cleaned.match(/^(?:\*\*|#{1,3}\s*)?Title(?:\*\*)?:\s*(.+)$/im);
+  const shellMatch = cleaned.match(/^(?:\*\*|#{1,3}\s*)?Shell(?:\*\*)?:\s*(.+)$/im);
+  const explanationMatch = cleaned.match(
+    /^(?:\*\*|#{1,3}\s*)?(?:Explanation|Summary|Analysis)(?:\*\*)?:\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?|Safety Checklist|Checklist|Verification)(?:\*\*)?:|\n```|(?![\s\S]))/im
+  );
+  const checklistSectionMatch = cleaned.match(
+    /^(?:\*\*|#{1,3}\s*)?(?:Safety Checklist|Checklist|Verification)(?:\*\*)?:\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?)(?:\*\*)?:|\n```|(?![\s\S]))/im
+  );
+
+  const extractedChecklist = checklistSectionMatch
+    ? checklistSectionMatch[1]
+        .split('\n')
+        .map((line) => line.replace(/^\s*[-*•\d.)]+\s*/, '').trim())
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
+
+  if (codeBlocks.length > 0) {
+    const primaryBlock = codeBlocks[0];
+    let prose = cleaned;
+    for (const block of codeBlocks) {
+      prose = prose.replace(block.fullMatch, '');
+    }
+    if (titleMatch) prose = prose.replace(titleMatch[0], '');
+    if (shellMatch) prose = prose.replace(shellMatch[0], '');
+    if (checklistSectionMatch) prose = prose.replace(checklistSectionMatch[0], '');
+    prose = prose
+      .replace(/^(?:\*\*|#{1,3}\s*)?(?:Explanation|Summary|Code|Script|Commands?)(?:\*\*)?:\s*/gim, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    const firstHeading = cleaned.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim();
+    return {
+      title: (titleMatch?.[1] || firstHeading || fallbackTitle).trim(),
+      shell: shellMatch?.[1]?.trim() || inferShellFromFenceLang(primaryBlock.lang, fallbackShell),
+      explanation:
+        (explanationMatch?.[1] || prose).trim() ||
+        `Parsed from ${opts.engineLabel || 'local AI'} plain-text response (zero cloud traffic).`,
+      code: codeBlocks.map((b) => b.body).join('\n\n'),
+      safetyChecklist: extractedChecklist.length > 0 ? extractedChecklist : defaultChecklist,
+      parseMode: 'fenced-plaintext',
+    };
+  }
+
+  // 3. Structured Plain-Text without markdown fences (Title: / Explanation: / Code:)
+  const codeSectionMatch = cleaned.match(
+    /^(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?)(?:\*\*)?:\s*\n?([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Safety Checklist|Checklist|Verification)(?:\*\*)?:|(?![\s\S]))/im
+  );
+  if (titleMatch || explanationMatch || codeSectionMatch) {
+    const explanationText = (
+      explanationMatch?.[1] ||
+      cleaned
+        .replace(titleMatch?.[0] || '', '')
+        .replace(shellMatch?.[0] || '', '')
+        .replace(codeSectionMatch?.[0] || '', '')
+        .replace(checklistSectionMatch?.[0] || '', '')
+    ).trim();
+
+    return {
+      title: (titleMatch?.[1] || fallbackTitle).trim(),
+      shell: shellMatch?.[1]?.trim() || fallbackShell,
+      explanation:
+        explanationText ||
+        `Parsed from ${opts.engineLabel || 'local AI'} plain-text response (zero cloud traffic).`,
+      code: (codeSectionMatch?.[1] || '').trim(),
+      safetyChecklist: extractedChecklist.length > 0 ? extractedChecklist : defaultChecklist,
+      parseMode: 'structured-plaintext',
+    };
+  }
+
+  // 4. Raw Unstructured Plain-Text fallback (extract command-like lines if any, preserve full text as explanation)
+  const lines = cleaned.split('\n');
+  const commandLines = lines.filter((line) =>
+    /^(?:\s*(?:#|\$|Get-|Set-|nmap\b|tshark\b|nmcli\b|iw\b|ss\b|ip\b|curl\b|sudo\b|ollama\b|ufw\b|netsh\b|python3?\b))/i.test(
+      line
+    )
+  );
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
+  const derivedTitle =
+    firstSentence.length <= 72 && !firstSentence.includes('\n')
+      ? firstSentence.replace(/^[#*\s-]+/, '').trim()
+      : fallbackTitle;
+
+  return {
+    title: derivedTitle || fallbackTitle,
+    shell: fallbackShell,
+    explanation: cleaned,
+    code:
+      commandLines.length > 0
+        ? commandLines.join('\n')
+        : `# Local Specialist Advisory (${opts.engineLabel || 'Ollama / llama.cpp'})\n# Review plain-text guidance above — zero cloud calls made.`,
+    safetyChecklist: extractedChecklist.length > 0 ? extractedChecklist : defaultChecklist,
+    parseMode: 'raw-plaintext',
+  };
+}
+
 
 

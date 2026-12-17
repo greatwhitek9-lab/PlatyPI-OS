@@ -171,6 +171,35 @@ fi
 
 npx cap sync android
 
+# Configure Android USB OTG Host permissions, USB_DEVICE_ATTACHED filter, and device_filter.xml
+mkdir -p android/app/src/main/res/xml
+cat > android/app/src/main/res/xml/device_filter.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <usb-device class="8" />
+  <usb-device vendor-id="7504" product-id="24578" />
+  <usb-device vendor-id="7504" product-id="24579" />
+  <usb-device vendor-id="9114" />
+  <usb-device vendor-id="12346" />
+  <usb-device vendor-id="4292" />
+  <usb-device vendor-id="6790" />
+</resources>
+EOF
+node -e '
+const fs = require("fs");
+const p = "android/app/src/main/AndroidManifest.xml";
+if (fs.existsSync(p)) {
+  let xml = fs.readFileSync(p, "utf8");
+  if (!xml.includes("android.hardware.usb.host")) {
+    xml = xml.replace("<application", "    <uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />\n    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />\n\n    <application");
+  }
+  if (!xml.includes("USB_DEVICE_ATTACHED")) {
+    xml = xml.replace("</activity>", "            <intent-filter>\n                <action android:name=\"android.hardware.usb.action.USB_DEVICE_ATTACHED\" />\n            </intent-filter>\n            <meta-data android:name=\"android.hardware.usb.action.USB_DEVICE_ATTACHED\" android:resource=\"@xml/device_filter\" />\n        </activity>");
+  }
+  fs.writeFileSync(p, xml, "utf8");
+}
+'
+
 cd android
 chmod +x ./gradlew
 ./gradlew assembleDebug
@@ -215,6 +244,21 @@ if exist "www\\pwa-512x512.png" (
 )
 
 call npx cap sync android || exit /b 1
+
+if not exist "android\\app\\src\\main\\res\\xml" mkdir "android\\app\\src\\main\\res\\xml"
+(
+echo ^<?xml version="1.0" encoding="utf-8"?^>
+echo ^<resources^>
+echo   ^<usb-device class="8" /^>
+echo   ^<usb-device vendor-id="7504" product-id="24578" /^>
+echo   ^<usb-device vendor-id="7504" product-id="24579" /^>
+echo   ^<usb-device vendor-id="9114" /^>
+echo   ^<usb-device vendor-id="12346" /^>
+echo   ^<usb-device vendor-id="4292" /^>
+echo   ^<usb-device vendor-id="6790" /^>
+echo ^</resources^>
+) > "android\\app\\src\\main\\res\\xml\\device_filter.xml"
+node -e "const fs=require('fs'),nl=String.fromCharCode(10),p='android/app/src/main/AndroidManifest.xml';if(fs.existsSync(p)){let x=fs.readFileSync(p,'utf8');if(!x.includes('android.hardware.usb.host')){x=x.replace('<application','<uses-feature android:name=\'android.hardware.usb.host\' android:required=\'false\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_NETWORK_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_WIFI_STATE\' />'+nl+'<application');}if(!x.includes('USB_DEVICE_ATTACHED')){x=x.replace('</activity>','<intent-filter><action android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' /></intent-filter>'+nl+'<meta-data android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' android:resource=\'@xml/device_filter\' />'+nl+'</activity>');}fs.writeFileSync(p,x,'utf8');}"
 
 pushd android
 call gradlew.bat assembleDebug || (popd & pause & exit /b 1)
@@ -279,6 +323,9 @@ jobs:
             done
           fi
           npx cap sync android
+          mkdir -p android/app/src/main/res/xml
+          printf '%s\\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '  <usb-device class="8" />' '  <usb-device vendor-id="7504" product-id="24578" />' '  <usb-device vendor-id="7504" product-id="24579" />' '  <usb-device vendor-id="9114" />' '  <usb-device vendor-id="12346" />' '  <usb-device vendor-id="4292" />' '  <usb-device vendor-id="6790" />' '</resources>' > android/app/src/main/res/xml/device_filter.xml
+          node -e 'const fs=require("fs"),p="android/app/src/main/AndroidManifest.xml";if(fs.existsSync(p)){let x=fs.readFileSync(p,"utf8");if(!x.includes("android.hardware.usb.host")){x=x.replace("<application","    <uses-feature android:name=\\"android.hardware.usb.host\\" android:required=\\"false\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_WIFI_STATE\\" />\\n\\n    <application");}if(!x.includes("USB_DEVICE_ATTACHED")){x=x.replace("</activity>","            <intent-filter>\\n                <action android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" />\\n            </intent-filter>\\n            <meta-data android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" android:resource=\\"@xml/device_filter\\" />\\n        </activity>");}fs.writeFileSync(p,x,"utf8");}'
 
       - name: Assemble signed debug APK
         working-directory: android
@@ -433,7 +480,7 @@ PlatyPi OS for Android — 100% Local Offline APK & Companion Kit
 
 OPTION 1 (RECOMMENDED — 100% LOCAL OFFLINE APP, NO WEB LINK NEEDED):
   - Install the pre-built, signed PlatyPi.apk directly from the Guide tab
-    or from /PlatyPi/PlatyPi.apk on your Ventoy USB flash drive (via USB-C OTG).
+    or from /PlatyPi/PlatyPi.apk on your Pi 5 / portable drive (or via USB-C).
   - PlatyPi.apk stores the full compiled React UI, Tailwind CSS, and all 6
     Gotchi 3D images right inside assets/www/ and boots locally from
     file:///android_asset/www/index.html?touch=1 with Touch Mode enabled.

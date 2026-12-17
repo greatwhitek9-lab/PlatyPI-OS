@@ -500,7 +500,7 @@ export const CyberBondAcademyPanel: React.FC<CyberBondAcademyPanelProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-[#8A9DB2]">
-                All 6 cyber pets greet and mentor you directly by this callsign.
+                All 7 cyber pets greet and mentor you directly by this callsign.
               </p>
             </form>
           </div>
