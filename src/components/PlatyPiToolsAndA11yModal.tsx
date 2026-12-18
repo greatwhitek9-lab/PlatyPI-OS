@@ -14,10 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildOfflineToolsCatalogFallback,
   countEnabledPermissions,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
   isFullToolAccessEnabled,
+  normalizePlatyPiToolsCatalogResponse,
   PLATYPI_KEYBOARD_SHORTCUTS,
   PLATYPI_TOOL_CATALOG,
   PLATYPI_TOOL_CATEGORIES,
@@ -119,9 +121,18 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
     try {
       const res = await fetch('/api/tools/catalog', { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as PlatyPiToolsCatalogResponse;
-      setProbeData(data);
+      const raw = (await res.json()) as unknown;
+      const normalized = normalizePlatyPiToolsCatalogResponse(raw);
+      if (normalized) {
+        setProbeData(normalized);
+        return;
+      }
+      setProbeData(buildOfflineToolsCatalogFallback('offline', 'browser'));
+      setProbeError(
+        'Offline / static mode active — built-in web tools remain ready and Pi 5 binaries install cleanly on host.'
+      );
     } catch {
+      setProbeData((prev) => prev ?? buildOfflineToolsCatalogFallback('offline', 'browser'));
       setProbeError(
         'Live host binary probe unavailable — all browser and offline tools remain accessible.'
       );
@@ -326,15 +337,15 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                     className="text-base font-mono font-semibold tabular-nums text-[#F8FAFC]"
                     data-testid="probed-binaries-summary"
                   >
-                    {probeData
-                      ? `${probeData.summary.binariesDetected} / ${probeData.summary.binariesChecked} Installed`
+                    {probeData?.summary
+                      ? `${probeData.summary.binariesDetected ?? 0} / ${probeData.summary.binariesChecked ?? 0} Installed`
                       : probing
                         ? 'Scanning PATH…'
                         : 'Web Ready'}
                   </p>
                   <p className="text-[11px] font-mono text-[#8A9DB2]">
-                    {probeData
-                      ? `${probeData.platform} ${probeData.arch} · ${probeData.summary.hostReadyCount} host-ready`
+                    {probeData?.summary
+                      ? `${probeData.platform ?? 'host'} ${probeData.arch ?? ''} · ${probeData.summary.hostReadyCount ?? 0} host-ready`
                       : 'Checking system tool binaries'}
                   </p>
                 </div>
@@ -470,7 +481,7 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                       permissionPolicy,
                       safeMode
                     );
-                    const hostProbe = probeData?.toolStatus[tool.id];
+                    const hostProbe = probeData?.toolStatus?.[tool.id];
                     const isHighlighted = index === highlightedIdx;
                     const isCurrentWorkspace = activeWorkspaceTab === tool.tabId;
 

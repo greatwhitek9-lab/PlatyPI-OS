@@ -16,9 +16,21 @@ import {
   ShieldAlert,
   TabletSmartphone,
   Upload,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  bindSoundAutoUnlock,
+  loadSoundPreferences,
+  playSoundCue,
+  resolveCareActionCueId,
+  resolveSkillCompletionCueId,
+  saveSoundPreferences,
+  shouldEmitRadarWarningPulse,
+  type SoundEffectsPreferences,
+} from './utils/soundEffectsEngine';
 import type { PublicAiWalletSnapshot } from './utils/aiCoinWalletLogic';
 import { UrbanPoacherTokenModal } from './components/UrbanPoacherTokenModal';
 import { TabErrorBoundary } from './components/TabErrorBoundary';
@@ -125,6 +137,8 @@ import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
 import { RadarSkymapLab } from './components/RadarSkymapLab';
 import { WardriveKeysLab } from './components/WardriveKeysLab';
 import { FlashDriveBuilderPanel } from './components/FlashDriveBuilderPanel';
+import { HardwareInventoryLab } from './components/HardwareInventoryLab';
+import { AkademiaLab } from './components/AkademiaLab';
 import {
   CONTINUOUS_WIFI_STORAGE_KEY,
   ContinuousWifiConfig,
@@ -211,12 +225,14 @@ type NavTab =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'akademia'
   | 'bounty'
   | 'arena'
   | 'terminal'
   | 'openwrt'
   | 'tor'
   | 'drivers'
+  | 'hardware'
   | 'assistant'
   | 'api-keys'
   | 'flash-drive'
@@ -232,12 +248,14 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
   { id: 'captures', label: 'Captures' },
   { id: 'ble-audio', label: 'Audio & BLE' },
   { id: 'defense', label: 'Defense' },
+  { id: 'akademia', label: 'Akademia' },
   { id: 'bounty', label: 'Bug Bounty' },
   { id: 'arena', label: 'PvP Arena' },
   { id: 'terminal', label: 'Kali CLI' },
   { id: 'openwrt', label: 'OpenWrt AP' },
   { id: 'tor', label: 'Tor' },
   { id: 'drivers', label: 'Drivers' },
+  { id: 'hardware', label: 'Hardware Gear' },
   { id: 'assistant', label: 'Scripts' },
   { id: 'api-keys', label: 'API Keys' },
   { id: 'flash-drive', label: 'Pi 5 OS' },
@@ -368,6 +386,9 @@ export default function App() {
 
   const [safeMode, setSafeMode] = useState<boolean>(() => {
     try {
+      if (window.location.search.includes('safeMode=1')) {
+        return true;
+      }
       return window.localStorage.getItem(PLATYPI_SAFE_MODE_STORAGE_KEY) === '1';
     } catch {
       return false;
@@ -471,6 +492,16 @@ export default function App() {
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
   }));
+  const [soundPrefs, setSoundPrefs] = useState<SoundEffectsPreferences>(() =>
+    loadSoundPreferences()
+  );
+  const soundPrefsRef = useRef<SoundEffectsPreferences>(soundPrefs);
+  soundPrefsRef.current = soundPrefs;
+  const lastRadarPulseMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    bindSoundAutoUnlock();
+  }, []);
 
   const [vitals, setVitals] = useState<Record<CompanionId, CompanionVitals>>(
     mergeCompanionRecord(INITIAL_VITALS, restored?.vitals)
@@ -638,7 +669,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    window.scrollTo(0, 0);
   }, [activeTab]);
 
   // Gentle live Tamagotchi vital tick (every 25s subtle decay so care stays meaningful)
@@ -943,9 +974,29 @@ export default function App() {
       }
       setRecentLog(payload.summary);
       announceToScreenReader(payload.summary);
+      playSoundCue('skill-phase-ready', soundPrefsRef.current);
     },
     [announceToScreenReader]
   );
+
+  const handleToggleSoundEffects = useCallback(() => {
+    setSoundPrefs((prev) => {
+      const next: SoundEffectsPreferences = {
+        ...prev,
+        enabled: !prev.enabled,
+      };
+      saveSoundPreferences(next);
+      if (next.enabled) {
+        playSoundCue('care-pat', next);
+      }
+      const statusMsg = next.enabled
+        ? 'Web Audio API sound effects enabled for companion care, skill completions, and radar warning pulses.'
+        : 'Web Audio API sound effects muted.';
+      setRecentLog(statusMsg);
+      announceToScreenReader(next.enabled ? 'Sound effects unmuted.' : 'Sound effects muted.');
+      return next;
+    });
+  }, [announceToScreenReader]);
 
   // Unified Android APK mode: 100% standalone on phone Wi-Fi by default + auto pop-up when Pi 5 comes online with SSH
   const [phoneLinkMode, setPhoneLinkMode] = useState<PhoneLinkMode>('standalone-wifi');
@@ -1374,6 +1425,7 @@ export default function App() {
     if (!eligibility.allowed) {
       const msg = eligibility.reason ?? 'Care action currently unavailable.';
       setRecentLog(msg);
+      playSoundCue('care-blocked', soundPrefsRef.current);
       return { allowed: false, message: msg };
     }
 
@@ -1389,6 +1441,7 @@ export default function App() {
       ...prev,
       [cooldownKey]: nowMs + result.cooldownMs,
     }));
+    playSoundCue(resolveCareActionCueId(action, true), soundPrefsRef.current);
     awardXp(
       companionId,
       result.xpReward,
@@ -1481,6 +1534,10 @@ export default function App() {
     setOperationReceipts((prev) => [receipt, ...prev].slice(0, 40));
     setSkillRuns((prev) => [skillRunRecord, ...prev].slice(0, 30));
 
+    playSoundCue(
+      resolveSkillCompletionCueId(receipt.grade, receipt.outcome),
+      soundPrefsRef.current
+    );
     awardXp(
       companionId,
       receipt.totalXp,
@@ -1508,6 +1565,7 @@ export default function App() {
       setRecentLog(
         `${profile.name} has not met all Stage ${currentStage + 1} evolution gates yet.`
       );
+      playSoundCue('care-blocked', soundPrefsRef.current);
       return false;
     }
 
@@ -1524,6 +1582,7 @@ export default function App() {
         happiness: Math.min(100, prev[companionId].happiness + 15),
       },
     }));
+    playSoundCue('evolution-unlock', soundPrefsRef.current);
     setRecentLog(`${profile.name} passed Stage ${nextStage.stage} Evolution Trial: ${nextStage.title}!`);
     return true;
   };
@@ -1537,6 +1596,7 @@ export default function App() {
         [slot]: gearId,
       },
     }));
+    playSoundCue('care-equip', soundPrefsRef.current);
     setRecentLog(`Equipped upgraded ${slot} module on ${mod.profile.name}.`);
   };
 
@@ -1618,6 +1678,21 @@ export default function App() {
             'Collected automatically by PlatyPi Continuous Passive Wi-Fi & Captive-Portal Scanner (stays ON until turned off).',
         };
         setCaptures((prev) => [autoCapture, ...prev]);
+      }
+
+      const pulseNowMs = Date.now();
+      if (
+        merged.captiveCount > 0 &&
+        shouldEmitRadarWarningPulse(lastRadarPulseMsRef.current, pulseNowMs, 'elevated')
+      ) {
+        lastRadarPulseMsRef.current = pulseNowMs;
+        playSoundCue('radar-warning-elevated', soundPrefsRef.current, {
+          skipIfSuspended: true,
+        });
+      } else if (merged.newlyDiscovered.length > 0) {
+        playSoundCue('radar-sweep-contact', soundPrefsRef.current, {
+          skipIfSuspended: true,
+        });
       }
 
       setContinuousLastSweepNote(
@@ -1746,6 +1821,23 @@ export default function App() {
     setActiveTab('assistant');
   };
 
+  const handleNavigateTabWithCommand = (tabId: string, cliCommand?: string) => {
+    if (cliCommand && tabId === 'terminal') {
+      setPendingKaliCommand({
+        command: cliCommand,
+        label: 'Agent Playbook Command',
+        nonce: Date.now(),
+      });
+    } else if (cliCommand) {
+      setPendingKaliCommand({
+        command: cliCommand,
+        label: 'Suggested Gear Command',
+        nonce: Date.now(),
+      });
+    }
+    setActiveTab(tabId as NavTab);
+  };
+
   const handleUpdateAppearance = (companionId: CompanionId, patch: Partial<GotchiAppearance>) => {
     setAppearances((prev) => ({
       ...prev,
@@ -1806,6 +1898,7 @@ export default function App() {
       nowMs,
     });
     if (!check.allowed) {
+      playSoundCue('care-blocked', soundPrefsRef.current);
       return { ok: false, message: check.reason };
     }
     const ritualDef = BOND_RITUALS.find((r) => r.id === ritualId) ?? BOND_RITUALS[0];
@@ -1844,6 +1937,7 @@ export default function App() {
         [companionId]: [applied.receipt, ...(prev.ritualLogs[companionId] ?? [])].slice(0, 12),
       },
     }));
+    playSoundCue('care-ritual', soundPrefsRef.current);
     awardXp(
       companionId,
       applied.xpEarned,
@@ -1948,6 +2042,7 @@ export default function App() {
       };
     });
 
+    playSoundCue(outcome.correct ? 'drill-complete' : 'care-blocked', soundPrefsRef.current);
     awardXp(
       companionId,
       outcome.xpEarned,
@@ -2003,15 +2098,34 @@ export default function App() {
       completedDrillCount: completedDrills.length,
     });
 
+    const progressKey = `${companionId}:${challenge.id}`;
+    const currentStageIndex = monthlyCtfState.challengeProgress[progressKey] ?? 0;
+
     const outcome = verifyCtfFlagSubmission({
       challenge,
       submittedFlag,
+      currentStageIndex,
       alreadySolved,
       usedHint2,
       bondIqBonusPercent: bondTier.iqBonusPercent,
     });
 
     if (!outcome.ok || outcome.alreadySolved) {
+      if (!outcome.ok) {
+        playSoundCue('care-blocked', soundPrefsRef.current);
+      }
+      return { ...outcome, seasonBonusUnlocked: false };
+    }
+
+    if (outcome.stageAdvanced) {
+      setMonthlyCtfState((prev) => ({
+        ...prev,
+        challengeProgress: {
+          ...prev.challengeProgress,
+          [progressKey]: outcome.currentStageIndex,
+        },
+      }));
+      playSoundCue('ctf-solve', soundPrefsRef.current);
       return { ...outcome, seasonBonusUnlocked: false };
     }
 
@@ -2047,6 +2161,10 @@ export default function App() {
       solvedByCompanion: {
         ...prev.solvedByCompanion,
         [companionId]: nextSolvedForCompanion,
+      },
+      challengeProgress: {
+        ...prev.challengeProgress,
+        [progressKey]: challenge.stages.length - 1,
       },
       claimedMonthBonuses: seasonBonusUnlocked
         ? {
@@ -2089,6 +2207,7 @@ export default function App() {
       };
     });
 
+    playSoundCue(seasonBonusUnlocked ? 'skill-complete-s' : 'ctf-solve', soundPrefsRef.current);
     awardXp(
       companionId,
       totalXpAward,
@@ -2181,6 +2300,7 @@ export default function App() {
         ? `${squadLabel} completed "${receipt.title}" — their pairwise chemistry grew stronger!`
         : `${getCompanionDisplayName(plan.leadCompanionId)} completed "${receipt.title}" solo!`;
     setRecentLog(summary);
+    playSoundCue('skill-complete-a', soundPrefsRef.current);
 
     return { receipt, summary };
   };
@@ -2500,7 +2620,7 @@ export default function App() {
             <span>PlatyPi</span>
             <span
               data-testid="header-build-badge"
-              className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--cp-surface)] border border-[var(--cp-border)] font-mono text-[10px] font-medium text-[var(--cp-secondary)] tracking-normal"
+              className="hidden 2xl:inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--cp-surface)] border border-[var(--cp-border)] font-mono text-[10px] font-medium text-[var(--cp-secondary)] tracking-normal"
               title={`PlatyPi OS 1.1 · v${releaseManifest?.versionName || PLATYPI_OS_VERSION}`}
             >
               v{releaseManifest?.versionName || PLATYPI_OS_VERSION}
@@ -2510,7 +2630,7 @@ export default function App() {
           {/* Zone 2: Concise single-line text nav links */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden lg:flex items-center gap-1 xl:gap-1.5 text-[11px] 2xl:text-xs font-medium min-w-0 overflow-x-auto"
+            className="hidden lg:flex items-center gap-1 xl:gap-1.5 text-[11px] font-medium min-w-0 overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -2521,7 +2641,7 @@ export default function App() {
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
                   style={isActive ? { borderColor: 'var(--cp-accent)' } : undefined}
-                  className={`px-0.5 py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
+                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
                     isActive
                       ? 'text-[#F8FAFC] font-semibold'
                       : 'border-transparent text-[var(--cp-muted)] hover:text-[#F8FAFC]'
@@ -2533,8 +2653,34 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Touch Mode toggle + conditional PWA / APK install + primary action */}
+          {/* Zone 3: Sound toggle + Touch Mode toggle + conditional PWA / APK install + primary action */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="sound-effects-toggle"
+              data-touch-exempt="true"
+              onClick={handleToggleSoundEffects}
+              aria-pressed={soundPrefs.enabled}
+              aria-label={
+                soundPrefs.enabled ? 'Mute Web Audio sound effects' : 'Enable Web Audio sound effects'
+              }
+              title={
+                soundPrefs.enabled
+                  ? 'Web Audio SFX ON (Care, Skills & Radar Pulses) — click to mute'
+                  : 'Web Audio SFX Muted — click to enable'
+              }
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors shrink-0 ${
+                soundPrefs.enabled
+                  ? 'bg-[#11161D] border-[#14B8A6]/45 text-[#5EEAD4] hover:border-[#14B8A6]'
+                  : 'bg-[#11161D] border-[var(--cp-border)] text-[#64748B] hover:text-[#CBD5E1]'
+              }`}
+            >
+              {soundPrefs.enabled ? (
+                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
             <button
               type="button"
               data-testid="toggle-touch-mode"
@@ -2565,10 +2711,11 @@ export default function App() {
                 backgroundColor: 'var(--cp-accent)',
                 color: 'var(--cp-accent-fg)',
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
             >
               <HardDriveDownload className="w-3.5 h-3.5" aria-hidden="true" />
-              Save to USB
+              <span className="hidden 2xl:inline">Save to USB</span>
+              <span className="2xl:hidden">Save USB</span>
             </button>
 
             <button
@@ -2962,6 +3109,7 @@ export default function App() {
                 onOpenPi5Studio={() => setActiveTab('flash-drive')}
                 reducedMotion={a11yPrefs.reducedMotion}
                 onOpenToolsHub={openToolsHubModal}
+                onNavigateTab={handleNavigateTabWithCommand}
               />
             )}
 
@@ -2976,6 +3124,15 @@ export default function App() {
                 onLaunchTool={handleLaunchToolFromHub}
                 onEnableFullToolAccess={handleEnableFullToolAccess}
                 onRecordDeploymentReward={handleRecordToolDeploymentReward}
+                onLaunchCliCommand={(command, label) => {
+                  setPendingKaliCommand({
+                    command,
+                    label: label || 'GitHub Tool Command',
+                    nonce: Date.now(),
+                  });
+                  setActiveTab('terminal');
+                }}
+                onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
               />
             )}
 
@@ -3062,6 +3219,23 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'akademia' && (
+              <AkademiaLab
+                activeCompanion={activeCompanion}
+                vitals={vitals[activeCompanion]}
+                cyberBondState={cyberBondState}
+                monthlyCtfState={monthlyCtfState}
+                onSubmitCtfFlag={handleSubmitCtfFlag}
+                onRevealCtfHint={handleRevealCtfHint}
+                onSubmitCyberDrill={handleSubmitCyberDrill}
+                onEarnTrainingXp={(rewardKey, amount, reason) =>
+                  awardGuardedLabXp(activeCompanion, rewardKey, amount, 'one-time', reason)
+                }
+                onDispatchToStudio={handleDispatchPrompt}
+                onNavigateTab={handleNavigateTabWithCommand}
+              />
+            )}
+
             {activeTab === 'bounty' && (
               <BugBountyLab
                 activeCompanion={activeCompanion}
@@ -3107,6 +3281,15 @@ export default function App() {
             {activeTab === 'drivers' && (
               <DriverManagerLab
                 onOpenBleAudioTab={() => setActiveTab('ble-audio')}
+                onEarnGuardedXp={(rewardKey, amount, mode, reason, cooldownMs) =>
+                  awardGuardedLabXp('platygotchi', rewardKey, amount, mode, reason, cooldownMs)
+                }
+              />
+            )}
+
+            {activeTab === 'hardware' && (
+              <HardwareInventoryLab
+                onNavigateTab={handleNavigateTabWithCommand}
                 onEarnGuardedXp={(rewardKey, amount, mode, reason, cooldownMs) =>
                   awardGuardedLabXp('platygotchi', rewardKey, amount, mode, reason, cooldownMs)
                 }
@@ -3239,6 +3422,25 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                data-testid="footer-sound-toggle"
+                onClick={handleToggleSoundEffects}
+                aria-pressed={soundPrefs.enabled}
+                className={`inline-flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap ${
+                  soundPrefs.enabled
+                    ? 'text-[#5EEAD4] hover:text-white'
+                    : 'text-[#64748B] hover:text-[#CBD5E1]'
+                }`}
+              >
+                {soundPrefs.enabled ? (
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {soundPrefs.enabled ? 'SFX On' : 'SFX Muted'}
+              </button>
+
               <div className="flex items-center gap-1.5" aria-label="Quick cyberpunk theme switcher">
                 <span className="text-[11px] text-[var(--cp-muted)]">Theme:</span>
                 {CYBERPUNK_THEMES.map((theme) => (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bluetooth,
@@ -18,8 +18,14 @@ import {
   Radio,
   RefreshCw,
   Satellite,
+  Volume2,
   Wifi,
 } from 'lucide-react';
+import {
+  assessRadarContactsWarningLevel,
+  playSoundCue,
+  shouldEmitRadarWarningPulse,
+} from '../utils/soundEffectsEngine';
 import {
   AreaId,
   classifyAirspaceZone,
@@ -266,6 +272,38 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
     [allFusedDetections, userLocation, continuousSweepCount]
   );
 
+  const radarWarningLevel = useMemo(
+    () => assessRadarContactsWarningLevel(allFusedDetections),
+    [allFusedDetections]
+  );
+  const prevRadarWarningRef = useRef<'normal' | 'elevated' | 'critical'>('normal');
+  const lastRadarWarningPulseMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    const prev = prevRadarWarningRef.current;
+    prevRadarWarningRef.current = radarWarningLevel;
+    if (radarWarningLevel === 'normal') return;
+    const nowMs = Date.now();
+    if (
+      !shouldEmitRadarWarningPulse(
+        lastRadarWarningPulseMsRef.current,
+        nowMs,
+        radarWarningLevel,
+        prev
+      )
+    ) {
+      return;
+    }
+    lastRadarWarningPulseMsRef.current = nowMs;
+    playSoundCue(
+      radarWarningLevel === 'critical'
+        ? 'radar-warning-critical'
+        : 'radar-warning-elevated',
+      undefined,
+      { skipIfSuspended: true }
+    );
+  }, [radarWarningLevel, allFusedDetections.length]);
+
   // Filter strictly to aircraft inside the user's selected area radiusNm
   const filteredAreaAircraft = useMemo(() => {
     const maxDistanceM = radiusNm * 1852;
@@ -478,6 +516,27 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       );
       if (normalizedFused.length > 0) {
         onIngestFusedDetections?.(normalizedFused);
+        const batchLevel = assessRadarContactsWarningLevel(normalizedFused);
+        if (batchLevel !== 'normal') {
+          const nowMs = Date.now();
+          if (
+            shouldEmitRadarWarningPulse(
+              lastRadarWarningPulseMsRef.current,
+              nowMs,
+              batchLevel,
+              prevRadarWarningRef.current
+            )
+          ) {
+            lastRadarWarningPulseMsRef.current = nowMs;
+            playSoundCue(
+              batchLevel === 'critical'
+                ? 'radar-warning-critical'
+                : 'radar-warning-elevated'
+            );
+          }
+        } else {
+          playSoundCue('radar-sweep-contact');
+        }
       }
 
       setWifiScanStatus(
@@ -586,6 +645,14 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         observedAtIso: new Date().toISOString(),
       };
       setLiveRfDetections((prev) => [entry, ...prev.filter((d) => d.id !== entry.id)]);
+      const classifiedRisk = assessRadarContactsWarningLevel([entry]);
+      playSoundCue(
+        classifiedRisk === 'critical'
+          ? 'radar-warning-critical'
+          : classifiedRisk === 'elevated'
+            ? 'radar-warning-elevated'
+            : 'radar-sweep-contact'
+      );
       onIngestFusedDetections?.([
         liveDetectionToFusedDetection(
           entry,
@@ -979,6 +1046,29 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                     aria-hidden="true"
                   />
                   {pollingAirspace || pollingSatellites ? 'Syncing Sky...' : 'Poll Flights & Sats'}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="radar-warning-pulse-test"
+                  onClick={() => {
+                    playSoundCue(
+                      radarWarningLevel === 'critical'
+                        ? 'radar-warning-critical'
+                        : 'radar-warning-elevated'
+                    );
+                  }}
+                  title="Audition the Web Audio API radar warning pulse chime"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border transition-colors ${
+                    radarWarningLevel === 'critical'
+                      ? 'bg-[#2A1015] border-[#EF4444]/60 text-[#FCA5A5] hover:bg-[#3B151D]'
+                      : radarWarningLevel === 'elevated'
+                        ? 'bg-[#241A0B] border-[#F59E0B]/60 text-[#FDE68A] hover:bg-[#31230E]'
+                        : 'bg-[#161E28] hover:bg-[#1E2A38] border-[#334155] text-[#CBD5E1]'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+                  Test Radar Pulse
                 </button>
               </div>
             </div>

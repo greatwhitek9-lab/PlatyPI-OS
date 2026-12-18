@@ -51,6 +51,16 @@ import {
   type BiscuitSerialCommand,
 } from './src/utils/biscuitWardriverEngine.ts';
 import {
+  buildGithubToolSearchQuery,
+  CURATED_GITHUB_TOOL_REPOS,
+  inferCategoryFromGithubRepo,
+  isRelevantSecurityToolRepo,
+  mergeLiveAndCuratedGithubRepos,
+  searchCuratedGithubRepos,
+  type GithubSecurityToolRepo,
+  type GithubToolCategory,
+} from './src/utils/githubToolsEngine.ts';
+import {
   buildRpiImagerManifestJson,
   PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
   PLATYPI_RPI_SD_KIT_FILENAME,
@@ -372,6 +382,8 @@ import {
   AI_BRAIN_TIER_SPECS,
   AiResponseCache,
   buildZeroCostGotchiReply,
+  isDirectQuestionPrompt,
+  isPlaceholderExplanation,
   normalizeAiBrainTier,
   normalizeAiCacheKey,
   resolveAiBrainTierConfig,
@@ -4785,6 +4797,242 @@ async function startServer() {
     }
   });
 
+  // Search GitHub.com security & RF repositories for Gotchi Agent Discovery & Mastery
+  app.get('/api/github/search-tools', async (req, res) => {
+    try {
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+      const rawCategory =
+        typeof req.query.category === 'string' ? req.query.category.trim() : 'all';
+      const validCategories = new Set([
+        'all',
+        'wifi',
+        'ble',
+        'sdr',
+        'recon',
+        'web-appsec',
+        'forensics',
+        'defense',
+        'automation',
+      ]);
+      const category = (validCategories.has(rawCategory) ? rawCategory : 'all') as
+        | 'all'
+        | GithubToolCategory;
+
+      const curatedMatches = searchCuratedGithubRepos(rawQuery, category);
+      let liveRepos: GithubSecurityToolRepo[] = [];
+      let liveStatus: 'live' | 'curated-fallback' = 'curated-fallback';
+      let liveNote = '';
+
+      if (rawQuery.length >= 2) {
+        try {
+          const topicBoost = buildGithubToolSearchQuery(rawQuery, category);
+          const ghUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(
+            topicBoost
+          )}&sort=stars&order=desc&per_page=10`;
+          const ghResp = await fetch(ghUrl, {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'PlatyPi-GotchiDesk/1.1',
+            },
+            signal: AbortSignal.timeout(4500),
+          });
+          if (ghResp.ok) {
+            const ghData = (await ghResp.json()) as {
+              items?: Array<{
+                id: number;
+                full_name: string;
+                name: string;
+                owner?: { login?: string };
+                description?: string | null;
+                stargazers_count?: number;
+                language?: string | null;
+                license?: { spdx_id?: string | null } | null;
+                topics?: string[];
+                html_url?: string;
+              }>;
+            };
+            const items = Array.isArray(ghData.items) ? ghData.items : [];
+            liveRepos = items
+              .filter(
+                (item) =>
+                  item &&
+                  item.full_name &&
+                  item.html_url &&
+                  isRelevantSecurityToolRepo({
+                    name: item.name,
+                    fullName: item.full_name,
+                    description: item.description,
+                    topics: item.topics,
+                    language: item.language,
+                  })
+              )
+              .map((item) => {
+                const inferredCat = inferCategoryFromGithubRepo({
+                  name: item.name,
+                  description: item.description,
+                  topics: item.topics,
+                });
+                const safeFullName = String(item.full_name);
+                return {
+                  id: `gh-live-${item.id}`,
+                  fullName: safeFullName,
+                  name: String(item.name),
+                  owner: String(item.owner?.login || safeFullName.split('/')[0] || 'github'),
+                  category: inferredCat,
+                  description:
+                    String(item.description || 'Community open-source security repository on GitHub.').slice(
+                      0,
+                      260
+                    ),
+                  stars: Number(item.stargazers_count || 0),
+                  language: String(item.language || 'Multi'),
+                  license: String(item.license?.spdx_id || 'Open Source'),
+                  topics: Array.isArray(item.topics) ? item.topics.slice(0, 6) : [],
+                  url: `https://github.com/${safeFullName}`,
+                  installCommand: `git clone https://github.com/${safeFullName}.git`,
+                  runTemplate: `cd ${String(item.name)} && ls -la`,
+                  requiredHardwareCategories:
+                    inferredCat === 'wifi'
+                      ? ['wifi']
+                      : inferredCat === 'ble'
+                      ? ['ble']
+                      : inferredCat === 'sdr'
+                      ? ['sdr']
+                      : [],
+                  bestGotchis:
+                    inferredCat === 'ble'
+                      ? ['koalagotchi']
+                      : inferredCat === 'wifi' || inferredCat === 'sdr'
+                      ? ['platygotchi']
+                      : inferredCat === 'recon'
+                      ? ['dingogotchi']
+                      : inferredCat === 'forensics'
+                      ? ['wombatgotchi']
+                      : inferredCat === 'defense'
+                      ? ['gatorgotchi']
+                      : ['echidnagotchi', 'tassiegotchi'],
+                  whyBetterForJob: `Live GitHub match (${Number(
+                    item.stargazers_count || 0
+                  ).toLocaleString()} stars) discovered for "${rawQuery}". Review README before integrating.`,
+                  readmeHighlights: [
+                    `Repository: ${safeFullName}`,
+                    `Primary Language: ${item.language || 'Multi'} · License: ${
+                      item.license?.spdx_id || 'Open Source'
+                    }`,
+                  ],
+                  source: 'github-live' as const,
+                };
+              });
+            liveStatus = 'live';
+          } else {
+            liveNote = `GitHub API returned HTTP ${ghResp.status}; serving curated verified repos.`;
+          }
+        } catch {
+          liveNote = 'Offline or GitHub API timeout; serving curated verified repositories.';
+        }
+      }
+
+      const merged = mergeLiveAndCuratedGithubRepos(liveRepos, curatedMatches, rawQuery);
+      return res.json({
+        ok: true,
+        query: rawQuery,
+        category,
+        mode: liveStatus,
+        note: liveNote,
+        results: merged.slice(0, 24),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'GitHub search failed.';
+      return res.status(500).json({ ok: false, error: msg, results: CURATED_GITHUB_TOOL_REPOS });
+    }
+  });
+
+  // Inspect a specific GitHub repository metadata + README excerpt
+  app.get('/api/github/repo-details', async (req, res) => {
+    const owner = typeof req.query.owner === 'string' ? req.query.owner.trim() : '';
+    const repo = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+    if (!/^[a-zA-Z0-9._-]+$/.test(owner) || !/^[a-zA-Z0-9._-]+$/.test(repo)) {
+      return res.status(400).json({ ok: false, error: 'Invalid GitHub owner or repository name.' });
+    }
+
+    const fullName = `${owner}/${repo}`;
+    const curated = CURATED_GITHUB_TOOL_REPOS.find(
+      (r) => r.fullName.toLowerCase() === fullName.toLowerCase()
+    );
+
+    try {
+      const [metaResp, readmeResp] = await Promise.all([
+        fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'PlatyPi-GotchiDesk/1.1',
+          },
+          signal: AbortSignal.timeout(4000),
+        }),
+        fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'PlatyPi-GotchiDesk/1.1',
+          },
+          signal: AbortSignal.timeout(4000),
+        }),
+      ]);
+
+      let stars = curated?.stars ?? 0;
+      let description = curated?.description ?? '';
+      let defaultBranch = 'main';
+      let readmeExcerpt = curated ? curated.readmeHighlights.join('\n• ') : '';
+
+      if (metaResp.ok) {
+        const meta = (await metaResp.json()) as {
+          stargazers_count?: number;
+          description?: string | null;
+          default_branch?: string;
+        };
+        if (typeof meta.stargazers_count === 'number') stars = meta.stargazers_count;
+        if (meta.description) description = meta.description;
+        if (meta.default_branch) defaultBranch = meta.default_branch;
+      }
+
+      if (readmeResp.ok) {
+        const rm = (await readmeResp.json()) as { content?: string; encoding?: string };
+        if (rm.content && rm.encoding === 'base64') {
+          const decoded = Buffer.from(rm.content, 'base64')
+            .toString('utf8')
+            .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+\n/g, '\n')
+            .trim();
+          if (decoded) {
+            readmeExcerpt = decoded.slice(0, 900);
+          }
+        }
+      }
+
+      return res.json({
+        ok: true,
+        fullName,
+        stars,
+        description,
+        defaultBranch,
+        readmeExcerpt,
+        source: metaResp.ok ? 'github-live' : 'curated-fallback',
+      });
+    } catch {
+      return res.json({
+        ok: true,
+        fullName,
+        stars: curated?.stars ?? 0,
+        description: curated?.description ?? 'Verified GitHub repository entry.',
+        defaultBranch: 'main',
+        readmeExcerpt: curated
+          ? `• ${curated.readmeHighlights.join('\n• ')}`
+          : 'Offline mode: inspect full README when connected to GitHub.',
+        source: 'curated-fallback',
+      });
+    }
+  });
+
   // Single-file standalone Raspberry Pi 5 executable (`platypi-pi5`)
   app.get('/api/pi5-standalone/executable', (req, res) => {
     try {
@@ -5625,7 +5873,7 @@ HOW TO USE:
           messages: [
             {
               role: 'system',
-              content: `${systemInstruction}\nPrefer valid JSON with keys (title, shell, explanation, code, safetyChecklist), OR crisp Title/Explanation/Checklist headings with a fenced code block.`,
+              content: `${systemInstruction}\nPrefer valid JSON with keys (title, shell, explanation, code, safetyChecklist) where "explanation" contains a complete written-out multi-sentence answer to any question, OR crisp Title/Explanation/Checklist headings with a fenced code block.`,
             },
             { role: 'user', content: prompt },
           ],
@@ -5646,7 +5894,7 @@ HOW TO USE:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt,
-          systemPrompt: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation, code, safetyChecklist (array of strings).`,
+          systemPrompt: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation (full multi-sentence written-out answer), code, safetyChecklist (array of strings).`,
           routingMode: 'local-only',
         }),
         signal: AbortSignal.timeout(25000),
@@ -5665,7 +5913,7 @@ HOW TO USE:
           messages: [
             {
               role: 'system',
-              content: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation, code, safetyChecklist (array of strings).`,
+              content: `${systemInstruction}\nReturn ONLY valid JSON with keys: title, shell, explanation (full multi-sentence written-out answer), code, safetyChecklist (array of strings).`,
             },
             { role: 'user', content: prompt },
           ],
@@ -8049,7 +8297,11 @@ HOW TO USE:
     ]);
     if (routingMode !== 'cloud-heavy' && !explicitSensitive) {
       const cachedAssistant = assistantResponseCache.get(assistantCacheKey);
-      if (cachedAssistant) {
+      if (
+        cachedAssistant &&
+        !isPlaceholderExplanation(cachedAssistant.explanation) &&
+        cachedAssistant.explanation.trim().length >= 24
+      ) {
         return res.status(200).json({
           redirected: false,
           cached: true,
@@ -8101,6 +8353,7 @@ HOW TO USE:
     });
 
     const persona = COMPANION_PERSONAS[companion] ?? COMPANION_PERSONAS.platygotchi;
+    const directQuestion = isDirectQuestionPrompt(rawPrompt);
     const formatGuidance =
       targetLanguage === 'DuckyScript'
         ? 'Format the code strictly in clean, benign DuckyScript syntax (REM, DEFAULT_DELAY, DELAY 750 after GUI r, STRING, ENTER) that opens read-only Windows diagnostics (like Get-NetFirewallProfile or netsh wlan show interfaces) on the user\'s own machine.'
@@ -8112,6 +8365,8 @@ HOW TO USE:
         ? 'Format the code STRICTLY as standard Android Termux / Kali / Parrot / Linux / Raspberry Pi / macOS Bash (~ $ shell) commands (prefer termux-wifi-connectioninfo for Android Termux, nmcli/iw/ss/ufw for Kali/Parrot/Linux, or ip -br addr fallback). NEVER emit Windows-only PowerShell cmdlets (Get-NetFirewallProfile, Select-Object, Format-Table, Write-Host, netsh wlan), and NEVER emit a bare Wireshark display filter by itself as a shell command — wrap packet filters inside `tshark -r capture.pcap -Y \'...\'`!'
         : targetLanguage === 'PowerShell'
         ? 'Format the code strictly as a safe, read-only Windows PowerShell diagnostic script (always specify full cmdlets like Get-NetFirewallProfile, never truncated names, and note it requires Windows PowerShell rather than ~ $ Termux/Bash).'
+        : directQuestion
+        ? 'This is a direct conceptual or technical question: put a thorough, clear 1-to-2 paragraph written-out explanation directly answering the user\'s question inside the "explanation" field (never output a generic stub like "Defensive Answer"), use shell "Guide" unless they specifically asked for PowerShell/Bash, and optionally provide a concise read-only verification command in "code" (or "" if purely conceptual).'
         : 'Choose the most helpful safe syntax matching the user OS (PowerShell for Windows only, or Bash for ~ $ Android Termux/Kali/Parrot/Linux/macOS, plus JSON, Wireshark, DuckyScript, or GS). Always clarify in the title and explanation which exact place to run it (e.g. "Wireshark GUI Display Filter bar ONLY — do NOT paste into ~ $ Termux/Bash; use tshark -r capture.pcap -Y ... in terminal", or "Windows PowerShell PS> ONLY", or "Termux/Linux ~ $ Bash").';
 
     const bondIntelligenceAugment = formatCompanionIntelligenceSystemAugment(bondContext);
@@ -8121,11 +8376,12 @@ ${bondIntelligenceAugment ? `\n${bondIntelligenceAugment}\n` : ''}
 ${formatGuidance}
 Strict safety & intelligence boundaries:
 - Always provide deeply technical, accurate cybersecurity mastery: cite real MITRE ATT&CK IDs, OWASP categories, real-world industry tools (Wireshark/tshark, BlueZ, Sysmon/Sigma/Suricata, Amass, Burp Suite, Nmap, Binwalk/Ghidra/Volatility 3, plus defensive detection & authorized policy context for Ettercap and John the Ripper/Hashcat), and concrete hardening steps.
+- NEVER return a bare label like "Defensive Answer" without a complete written explanation. Always populate "explanation" with multiple clear, informative sentences that directly answer the operator's question.
 - If a multi-tiered problem extends beyond your specialty and sibling Gotchis are listed in your Squad Awareness context, explicitly address your own layer first and call in the recruited Gotchi teammates by name to show how the squad solves each tier together.
 - When discussing Red Team, Ethical Hacking, or dual-use tools (such as Ettercap, John the Ripper, Hashcat, or Metasploit), frame strictly around authorized labs, written Rules of Engagement (RoE), password-policy resilience, and ALWAYS pair mechanics with Blue Team detection and code/config remediation.
 - ONLY provide read-only diagnostic commands, detection queries, Sigma/Wireshark/tshark rules, benign IT automation macros, structured defensive JSON payloads, Google Apps Script (.gs) audit helpers, Bluetooth GATT explanations, or hardening checklists for authorized devices.
 - NEVER provide unauthorized exploitation steps, hidden background payloads, ExecutionPolicy bypass, disabling security tools, packet injection, deauthentication scripts, live MITM attack commands, spoofing attacks, unauthorized credential cracking, malware, or unauthorized access to third-party devices.
-- Keep responses warm, bonded, concise, practical, and easy to read in plain English.`;
+- Keep responses warm, bonded, thorough, practical, and easy to read in plain English.`;
 
     // Route 1: Zero-Cost Built-In Gotchi Playbook when local LLM is stopped and Local-Only / Offline
     if (decision.destination === 'offline-fallback') {
@@ -8301,24 +8557,29 @@ Strict safety & intelligence boundaries:
               properties: {
                 title: {
                   type: Type.STRING,
-                  description: 'Short title summarizing the defensive guidance or automation script.',
+                  description:
+                    'Descriptive topic title summarizing the answer or guidance (never a generic "Defensive Answer" label).',
                 },
                 shell: {
                   type: Type.STRING,
-                  description: 'Target syntax: DuckyScript, GS, PowerShell, JSON, Bash, Wireshark, or Guide.',
+                  description: 'Target syntax: Guide, DuckyScript, GS, PowerShell, JSON, Bash, or Wireshark.',
                 },
                 explanation: {
                   type: Type.STRING,
-                  description: 'Clear 2-3 sentence plain-English explanation of what this safe script does.',
+                  description: directQuestion
+                    ? 'Complete, well-written 1-to-2 paragraph plain-English explanation directly answering the user question with concrete technical mechanics and defender takeaways.'
+                    : 'Clear 3-5 sentence plain-English explanation answering the request and explaining what the safe guidance/command does.',
                 },
                 code: {
                   type: Type.STRING,
-                  description: 'Safe, read-only script in the requested syntax.',
+                  description: directQuestion
+                    ? 'Optional safe read-only verification command matching the question, or empty string if a purely conceptual answer.'
+                    : 'Safe, read-only script in the requested syntax.',
                 },
                 safetyChecklist: {
                   type: Type.ARRAY,
                   items: { type: Type.STRING },
-                  description: '2 to 4 concise bullet steps for verifying and testing safely on Windows.',
+                  description: '2 to 4 concise, actionable takeaways or safe verification steps.',
                 },
               },
               required: ['title', 'shell', 'explanation', 'code', 'safetyChecklist'],
@@ -8335,22 +8596,65 @@ Strict safety & intelligence boundaries:
         });
       }
 
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(text) as Record<string, unknown>;
       aiCostStats.cloudCalls += 1;
-      const finalTitle = parsed.title || 'Defensive Diagnostic Guidance';
-      const finalShell = parsed.shell || (targetLanguage === 'Auto' ? 'Guide' : targetLanguage);
-      const finalExplanation = parsed.explanation || '';
-      const finalCode =
-        typeof parsed.code === 'string' ? parsed.code : JSON.stringify(parsed.code ?? {}, null, 2);
-      const finalChecklist = Array.isArray(parsed.safetyChecklist) ? parsed.safetyChecklist : [];
-      assistantResponseCache.set(assistantCacheKey, {
-        title: finalTitle,
-        shell: finalShell,
-        explanation: finalExplanation,
-        code: finalCode,
-        safetyChecklist: finalChecklist,
-        sourceEngine: ZERO_COST_CLOUD_MODEL,
+      const offlineSupplement = buildZeroCostGotchiReply({
+        prompt: rawPrompt,
+        companionId: companion,
+        targetLanguage,
       });
+
+      const rawParsedTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+      const rawParsedExplanation = [
+        parsed.explanation,
+        parsed.answer,
+        parsed.response,
+        parsed.summary,
+        parsed.guidance,
+        parsed.description,
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .find((v) => v.length > 0 && !isPlaceholderExplanation(v));
+
+      const finalChecklist =
+        Array.isArray(parsed.safetyChecklist) && parsed.safetyChecklist.length > 0
+          ? parsed.safetyChecklist.map(String)
+          : offlineSupplement.safetyChecklist;
+
+      const finalExplanation =
+        rawParsedExplanation && rawParsedExplanation.length >= 20
+          ? rawParsedExplanation
+          : offlineSupplement.explanation;
+
+      const finalTitle =
+        rawParsedTitle && !isPlaceholderExplanation(rawParsedTitle)
+          ? rawParsedTitle
+          : offlineSupplement.title;
+
+      const finalShell =
+        typeof parsed.shell === 'string' && parsed.shell.trim()
+          ? parsed.shell.trim()
+          : targetLanguage === 'Auto'
+          ? offlineSupplement.shell
+          : targetLanguage;
+
+      const finalCode =
+        typeof parsed.code === 'string'
+          ? parsed.code
+          : parsed.code !== undefined
+          ? JSON.stringify(parsed.code, null, 2)
+          : '';
+
+      if (finalExplanation && !isPlaceholderExplanation(finalExplanation)) {
+        assistantResponseCache.set(assistantCacheKey, {
+          title: finalTitle,
+          shell: finalShell,
+          explanation: finalExplanation,
+          code: finalCode,
+          safetyChecklist: finalChecklist,
+          sourceEngine: tierCfg.cloudModel,
+        });
+      }
 
       const charged = applyAiCoinCharge(walletLedger, plannedCoinCost);
       const paidFrom: AiUsageEventSummary['paidFrom'] =

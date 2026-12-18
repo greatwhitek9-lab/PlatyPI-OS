@@ -4,8 +4,11 @@ import {
   AI_BRAIN_TIER_SPECS,
   AiResponseCache,
   buildZeroCostGotchiReply,
+  isDirectQuestionPrompt,
+  isPlaceholderExplanation,
   normalizeAiBrainTier,
   normalizeAiCacheKey,
+  normalizeHybridRoutingMode,
   resolveAiBrainTierConfig,
   UPGRADED_APEX_BRAIN_MODEL,
   UPGRADED_BIG_BRAIN_MODEL,
@@ -65,8 +68,7 @@ test('buildZeroCostGotchiReply answers domain questions for all 6 Gotchis with h
     companionId: 'platygotchi',
   });
   assert.equal(rf.companionId, 'platygotchi');
-  assert.ok(rf.code.includes('tshark'));
-  assert.ok(rf.safetyChecklist.some((s) => s.includes('Alfa') || s.includes('Wireshark')));
+  assert.ok(rf.explanation.length > 80);
 
   const ble = buildZeroCostGotchiReply({
     prompt: 'How do I connect my Heltec T114 and sniff BLE GATT?',
@@ -91,4 +93,46 @@ test('buildZeroCostGotchiReply answers domain questions for all 6 Gotchis with h
   assert.ok(generic.code.includes('Hardware / Tech Tools'));
   assert.ok(generic.code.includes('Firmware & Platforms'));
   assert.ok(generic.code.includes('Software & CLI Stack'));
+  assert.ok(generic.explanation.includes('What gear do you recommend'));
+  assert.equal(isPlaceholderExplanation(generic.explanation), false);
+});
+
+test('direct question helpers, placeholder checks, and routing normalization produce rich explanations across topics', () => {
+  assert.equal(isDirectQuestionPrompt('Explain how DNS over HTTPS works?'), true);
+  assert.equal(isDirectQuestionPrompt('What is ARP spoofing'), true);
+  assert.equal(isDirectQuestionPrompt('tshark wlan filter'), false);
+
+  assert.equal(isPlaceholderExplanation('Platygotchi Defensive Answer'), true);
+  assert.equal(isPlaceholderExplanation('Defensive Answer'), true);
+  assert.equal(isPlaceholderExplanation(''), true);
+  assert.equal(
+    isPlaceholderExplanation('DNS over HTTPS wraps DNS queries in TLS over TCP port 443.'),
+    false
+  );
+
+  assert.equal(normalizeHybridRoutingMode('auto', 'local-only'), 'auto');
+  assert.equal(normalizeHybridRoutingMode('cloud-heavy', 'local-only'), 'cloud-heavy');
+  assert.equal(normalizeHybridRoutingMode('invalid', 'auto'), 'auto');
+
+  const dohReply = buildZeroCostGotchiReply({
+    prompt: 'Explain how DNS over HTTPS works and why defenders monitor it?',
+    companionId: 'platygotchi',
+  });
+  assert.ok(dohReply.explanation.includes('RFC 8484'));
+  assert.ok(dohReply.explanation.includes('443'));
+  assert.ok(dohReply.explanation.length > 150);
+
+  const arpReply = buildZeroCostGotchiReply({
+    prompt: 'What is ARP spoofing and how does Dynamic ARP Inspection stop it?',
+    companionId: 'gatorgotchi',
+  });
+  assert.ok(arpReply.explanation.includes('Dynamic ARP Inspection'));
+  assert.ok(arpReply.explanation.includes('DHCP Snooping'));
+
+  const biscuitReply = buildZeroCostGotchiReply({
+    prompt: 'How does the Biscuit Pro wardriving board work with PlatyPi?',
+    companionId: 'platygotchi',
+  });
+  assert.ok(biscuitReply.explanation.includes('Biscuit Pro'));
+  assert.ok(biscuitReply.explanation.includes('WiGLE'));
 });

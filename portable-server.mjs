@@ -2613,6 +2613,131 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'GET' && pathname === '/api/tools/catalog') {
+      const pathDirs = (process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')
+        .split(path.delimiter)
+        .filter(Boolean);
+      const isWin = os.platform() === 'win32';
+      const winExts = isWin ? ['.exe', '.cmd', '.bat', ''] : [''];
+
+      const probeBinaryOnPath = (binaryName) => {
+        if (!/^[a-zA-Z0-9._-]+$/.test(binaryName)) {
+          return { binary: binaryName, installed: false, resolvedPath: null, versionHint: null };
+        }
+        for (const dir of pathDirs) {
+          for (const ext of winExts) {
+            const candidate = path.join(dir, `${binaryName}${ext}`);
+            try {
+              const st = fs.statSync(candidate);
+              if (!st.isFile()) continue;
+              if (!isWin) fs.accessSync(candidate, fs.constants.X_OK);
+              return { binary: binaryName, installed: true, resolvedPath: candidate, versionHint: null };
+            } catch {
+              // continue scanning PATH
+            }
+          }
+        }
+        return { binary: binaryName, installed: false, resolvedPath: null, versionHint: null };
+      };
+
+      const catalogProbeDefs = [
+        ['gotchi-cockpit', ['node', 'vcgencmd']],
+        ['rf-radar-skymap', ['iw', 'nmcli', 'airmon-ng', 'rtl_sdr', 'hackrf_info']],
+        ['discoveries-sniffer-vault', ['tcpdump', 'tshark', 'hcxdumptool', 'hcxpcapngtool']],
+        ['wireshark-tshark-bridge', ['tshark', 'wireshark', 'capinfos', 'tcpdump']],
+        ['hashcat-john-exporter', ['hashcat', 'john', 'hcxpcapngtool', 'aircrack-ng']],
+        ['ble-audio-monitor', ['bluetoothctl', 'hcitool', 'btmon', 'arecord', 'ubertooth-rx']],
+        ['heltec-t114-uf2-flasher', ['bluetoothctl', 'btmon', 'hciconfig', 'btattach']],
+        ['ubertooth-one-ble-lab', ['ubertooth-util', 'ubertooth-btle', 'ubertooth-rx', 'ubertooth-specan']],
+        ['biscuit-wardriver-suite', ['kismet', 'gpspipe', 'tshark']],
+        ['defense-osint-suite', ['openssl', 'ss', 'dig', 'whois', 'ufw']],
+        ['tassie-bug-bounty-hub', ['curl', 'openssl', 'dig']],
+        ['pvp-cyber-arena', []],
+        ['kali-cli-terminal', ['bash', 'python3', 'curl', 'git', 'nmap']],
+        ['openwrt-pine-ap-suite', ['hostapd', 'dnsmasq', 'iw', 'nft', 'tcpdump']],
+        ['tor-privacy-router', ['curl', 'tor', 'torsocks', 'anonsurf']],
+        ['hardware-driver-manager', ['lsblk', 'dmesg', 'lsusb', 'lspci', 'iw']],
+        ['script-assistant-studio', ['python3', 'bash', 'node', 'llama-server']],
+        ['wardrive-api-keys', ['curl', 'openssl']],
+        ['pi5-os-flasher-studio', ['lsblk', 'sha256sum', 'tar', 'gzip', 'dd']],
+        ['pi5-standalone-executable-kit', ['node', 'systemctl', 'chromium']],
+        ['system-control-center', ['sha256sum', 'uname', 'df', 'free']],
+        ['model-vault-planner', ['sha256sum', 'llama-server']],
+        ['permission-safe-mode-center', ['id']],
+        ['subghz-sdr-inspector', ['rtl_433', 'rtl_sdr', 'hackrf_info', 'soapy_power']],
+        ['network-scanner-audit', ['ss', 'ip', 'nmap', 'masscan', 'arp-scan']],
+        ['user-guide-handbook', ['man']],
+        ['kali-osint-scent-trail', ['theHarvester', 'amass', 'recon-ng', 'spiderfoot', 'maltego']],
+        ['kali-arp-billabong-sweep', ['netdiscover', 'arp-scan', 'nbtscan']],
+        ['kali-vuln-echidna-quill', ['nikto', 'nuclei', 'wpscan']],
+        ['kali-vuln-outback-auditor', ['lynis', 'gvm-check-setup', 'openvas']],
+        ['kali-web-gator-proxy', ['zaproxy', 'burpsuite', 'mitmproxy']],
+        ['kali-web-burrow-fuzzer', ['gobuster', 'feroxbuster', 'ffuf', 'dirb']],
+        ['kali-web-query-probe', ['sqlmap', 'whatweb', 'wafw00f']],
+        ['kali-pass-dingo-lockbreaker', ['hydra', 'medusa', 'ncrack']],
+        ['kali-pass-lexicon-forge', ['crunch', 'cewl', 'hashid']],
+        ['kali-exploit-venom-console', ['msfconsole', 'searchsploit', 'msfvenom']],
+        ['kali-ad-wombat-mapper', ['nxc', 'bloodhound', 'responder', 'evil-winrm', 'smbclient']],
+        ['kali-pivot-tunnel-burrow', ['socat', 'ncat', 'proxychains4', 'chisel']],
+        ['kali-wifi-air-prowler', ['kismet', 'wifite', 'reaver', 'bully', 'fern-wifi-cracker']],
+        ['kali-sniff-koala-stealth', ['bettercap', 'ettercap', 'macchanger']],
+        ['kali-rev-wombat-decompiler', ['objdump', 'readelf', 'strings', 'ghidra', 'gdb']],
+        ['kali-rev-wombat-firmware', ['binwalk', 'r2', 'radare2', 'rizin']],
+        ['kali-rev-apk-dissector', ['apktool', 'jadx', 'adb']],
+        ['kali-hw-silicon-probe', ['flashrom', 'openocd', 'minicom', 'screen']],
+        ['kali-forensics-dingo-relic', ['autopsy', 'fls', 'mmls', 'vol', 'foremost']],
+        ['kali-forensics-echidna-sifter', ['exiftool', 'yara', 'testdisk', 'photorec']],
+        ['kali-defense-sentinel-ids', ['suricata', 'zeek']],
+        ['kali-report-field-dossier', ['cherrytree', 'faraday-manage', 'setoolkit', 'gophish']],
+        ['parrot-sandbox-koala-vault', ['firejail', 'aa-status', 'ufw']],
+        ['parrot-anon-drop-vault', ['onionshare-cli', 'mat2', 'tor']],
+        ['parrot-airgeddon-prowler', ['airgeddon', 'wifite', 'pixiewps', 'iw']],
+      ];
+
+      const uniqueBins = Array.from(new Set(catalogProbeDefs.flatMap(([, bins]) => bins))).sort();
+      const binaries = {};
+      let binariesDetected = 0;
+      for (const bin of uniqueBins) {
+        const resProbe = probeBinaryOnPath(bin);
+        binaries[bin] = resProbe;
+        if (resProbe.installed) binariesDetected += 1;
+      }
+
+      const toolStatus = {};
+      let hostReadyCount = 0;
+      let webReadyCount = 0;
+      let installOnPi5Count = 0;
+      for (const [toolId, probeBins] of catalogProbeDefs) {
+        if (probeBins.length === 0) {
+          toolStatus[toolId] = { toolId, hostStatus: 'web-ready', installedBinaries: [], missingBinaries: [] };
+          webReadyCount += 1;
+          continue;
+        }
+        const installedBinaries = probeBins.filter((b) => binaries[b]?.installed);
+        const missingBinaries = probeBins.filter((b) => !binaries[b]?.installed);
+        const hostStatus = installedBinaries.length > 0 ? 'host-ready' : 'install-on-pi5';
+        toolStatus[toolId] = { toolId, hostStatus, installedBinaries, missingBinaries };
+        if (hostStatus === 'host-ready') hostReadyCount += 1;
+        else installOnPi5Count += 1;
+      }
+
+      return sendJson(res, 200, {
+        checkedAt: new Date().toISOString(),
+        platform: os.platform(),
+        arch: os.arch(),
+        summary: {
+          totalTools: catalogProbeDefs.length,
+          hostReadyCount,
+          webReadyCount,
+          installOnPi5Count,
+          binariesChecked: uniqueBins.length,
+          binariesDetected,
+        },
+        binaries,
+        toolStatus,
+      });
+    }
+
     if (method === 'GET' && pathname === '/api/osint/env') {
       const plat = process.platform;
       let distroId = plat === 'win32' ? 'windows' : plat === 'darwin' ? 'macos' : 'linux';
@@ -2877,14 +3002,34 @@ const server = http.createServer(async (req, res) => {
         /(~ \$|~\/downloads|\btermux\b|\bandroid\b|\blinux\b|\bkali\b|\bparrot\b|\bbash\b|\bubuntu\b|\bdebian\b|\braspberry\b|\bmacos\b|command not found|did you mean:|Write-Host: command not found|wlan\.rsn\.akms)/i.test(
           rawPrompt
         );
+      const isDirectQuestion =
+        /\?\s*$/.test(rawPrompt) ||
+        /^(?:what|why|how|when|where|who|which|explain|describe|compare|summarize|clarify|tell\s+me|can\s+you|could\s+you|would\s+you|does|do|is|are|should)\b/i.test(
+          rawPrompt.trim()
+        );
       const effectiveTarget =
-        targetLanguage === 'Auto' && mentionsPosixShell ? 'Bash' : targetLanguage;
+        targetLanguage === 'Auto' && mentionsPosixShell
+          ? 'Bash'
+          : targetLanguage === 'Auto' && isDirectQuestion
+          ? 'Guide'
+          : targetLanguage;
       const localFormatRule =
         effectiveTarget === 'Bash'
           ? 'Use strictly Termux/Linux/Kali/Parrot Bash (~ $): termux-wifi-connectioninfo, nmcli, iw, ip -br addr, or tshark -r capture.pcap -Y for packet filters. Never output netsh, Write-Host, Get-NetFirewallProfile, or bare Wireshark display filters.'
-          : `Reply with concise defensive ${effectiveTarget} guidance and clearly note if a snippet belongs in Wireshark Display Filter bar vs Windows PowerShell vs Termux/Linux Bash (~ $).`;
+          : isDirectQuestion && effectiveTarget === 'Guide'
+          ? 'This is a direct conceptual or technical question: provide a clear, well-written multi-sentence explanation directly answering the question inside JSON key "explanation" (or clear prose), never output a generic "Defensive Answer" stub, and optionally include a read-only verification command in "code".'
+          : `Reply with clear written defensive ${effectiveTarget} guidance and clearly note if a snippet belongs in Wireshark Display Filter bar vs Windows PowerShell vs Termux/Linux Bash (~ $).`;
 
-      const systemPrompt = `${persona}\nYou assist users inside PlatyPi, a strictly DEFENSIVE and EDUCATIONAL desktop learning workspace.\n${localFormatRule}\nNEVER provide offensive exploitation steps, credential cracking, spoofing, packet injection, or unauthorized access.`;
+      const systemPrompt = `${persona}\nYou assist users inside PlatyPi, a strictly DEFENSIVE and EDUCATIONAL desktop learning workspace.\n${localFormatRule}\nNEVER return a bare "Defensive Answer" stub without a full written explanation.\nNEVER provide offensive exploitation steps, credential cracking, spoofing, packet injection, or unauthorized access.`;
+
+      const isPlaceholderText = (val) => {
+        const clean = String(val || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[:.\-–—!?\s]+/g, ' ')
+          .trim();
+        return !clean || /^(?:[a-z]+gotchi\s+)?defensive answer$/.test(clean) || clean === 'n/a';
+      };
 
       const callLocalLlama = async () => {
         const lRes = await fetch(`${llamaUrl}/v1/chat/completions`, {
@@ -2895,7 +3040,7 @@ const server = http.createServer(async (req, res) => {
             messages: [
               {
                 role: 'system',
-                content: systemPrompt,
+                content: `${systemPrompt}\nPrefer JSON with keys: title, shell, explanation (full written answer), code, safetyChecklist.`,
               },
               { role: 'user', content: rawPrompt },
             ],
@@ -2905,15 +3050,50 @@ const server = http.createServer(async (req, res) => {
         });
         if (!lRes.ok) throw new Error(`llama.cpp returned HTTP ${lRes.status}`);
         const lData = await lRes.json();
-        const content = String(lData?.choices?.[0]?.message?.content || '').trim();
+        const content = String(lData?.choices?.[0]?.message?.content || '')
+          .replace(/<think>[\s\S]*?<\/think>/gi, '')
+          .trim();
+
+        let parsedJson = null;
+        try {
+          const match = content.match(/\{[\s\S]*\}/);
+          if (match) parsedJson = JSON.parse(match[0]);
+        } catch {
+          parsedJson = null;
+        }
+
+        if (parsedJson && typeof parsedJson === 'object') {
+          const rawExpl = [
+            parsedJson.explanation,
+            parsedJson.answer,
+            parsedJson.response,
+            parsedJson.summary,
+            parsedJson.guidance,
+          ]
+            .map((v) => (typeof v === 'string' ? v.trim() : ''))
+            .find((v) => v.length > 0 && !isPlaceholderText(v));
+          const rawTitle = typeof parsedJson.title === 'string' ? parsedJson.title.trim() : '';
+          return {
+            redirected: false,
+            companion,
+            title: !isPlaceholderText(rawTitle) ? rawTitle : 'Local llama.cpp Guidance',
+            shell: typeof parsedJson.shell === 'string' && parsedJson.shell.trim() ? parsedJson.shell.trim() : effectiveTarget,
+            explanation: rawExpl || content || 'Processed 100% locally via llama.cpp (127.0.0.1:8080).',
+            code: typeof parsedJson.code === 'string' ? parsedJson.code : '',
+            safetyChecklist: Array.isArray(parsedJson.safetyChecklist) && parsedJson.safetyChecklist.length > 0
+              ? parsedJson.safetyChecklist.map(String)
+              : ['Kept offline via local llama.cpp.', 'Validate commands before running.'],
+          };
+        }
+
         return {
           redirected: false,
           companion,
-          title: 'Local llama.cpp Defensive Output',
+          title: 'Local llama.cpp Defensive Guidance',
           shell: effectiveTarget,
-          explanation: 'Processed 100% locally on your USB machine via llama.cpp (127.0.0.1:8080).',
-          code: content,
-          safetyChecklist: ['Kept offline via local llama.cpp.', 'Validate in Dry-Run Sandbox before running.'],
+          explanation: content || 'Processed 100% locally via llama.cpp (127.0.0.1:8080).',
+          code: '',
+          safetyChecklist: ['Kept offline via local llama.cpp.', 'Validate commands in Dry-Run Sandbox before running.'],
         };
       };
 
@@ -2954,6 +3134,8 @@ const server = http.createServer(async (req, res) => {
               ? 'Format the "code" string as a pretty-printed valid JSON payload using schema "platypi.payload.v1" with mode "read-only-defensive" and a safe "steps" array.'
               : effectiveTarget === 'Bash'
               ? 'Format "code" strictly as Android Termux / Kali / Parrot / Linux Bash (~ $) commands (e.g. termux-wifi-connectioninfo, nmcli, iw, ip -br addr, ss -tuln). NEVER emit netsh, Write-Host, PowerShell cmdlets, or bare Wireshark filters (wrap filters in tshark -r capture.pcap -Y \'...\').'
+              : isDirectQuestion
+              ? 'Put a clear 1-to-2 paragraph written-out plain-English explanation directly answering the user question inside "explanation" (never return a stub like "Defensive Answer"), and set "code" to an optional short read-only verification command or "".'
               : `Format the "code" string in safe, read-only ${effectiveTarget} syntax. If returning a Wireshark display filter, state clearly in "explanation" that it goes ONLY in Wireshark GUI Filter Bar (not ~ $ Termux/Bash) and mention the tshark -r equivalent.`;
           const gRes = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -2962,8 +3144,8 @@ const server = http.createServer(async (req, res) => {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [{ parts: [{ text: `Provide a concise defensive diagnostic answer in JSON with keys title, shell, explanation, code, safetyChecklist (array). ${formatHint} Request: ${sanitizedPrompt}` }] }],
-                generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 650 },
+                contents: [{ parts: [{ text: `Provide a helpful defensive answer in JSON with keys title, shell, explanation (full multi-sentence written answer), code, safetyChecklist (array). ${formatHint} Request: ${sanitizedPrompt}` }] }],
+                generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 800 },
               }),
               signal: AbortSignal.timeout(25000),
             }
@@ -2972,12 +3154,16 @@ const server = http.createServer(async (req, res) => {
           const data = await gRes.json();
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
           const parsed = JSON.parse(text);
+          const rawExpl = [parsed.explanation, parsed.answer, parsed.response, parsed.summary, parsed.guidance]
+            .map((v) => (typeof v === 'string' ? v.trim() : ''))
+            .find((v) => v.length > 0 && !isPlaceholderText(v));
+          const rawTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
           return sendJson(res, 200, {
             redirected: false,
             companion,
-            title: parsed.title || 'Defensive Diagnostic Guidance',
-            shell: parsed.shell || targetLanguage,
-            explanation: parsed.explanation || '',
+            title: !isPlaceholderText(rawTitle) ? rawTitle : 'Defensive Guidance & Explanation',
+            shell: parsed.shell || effectiveTarget,
+            explanation: rawExpl || (Array.isArray(parsed.safetyChecklist) ? parsed.safetyChecklist.join(' ') : 'Review the safe guidance and verification checklist below.'),
             code: typeof parsed.code === 'string' ? parsed.code : JSON.stringify(parsed.code ?? {}, null, 2),
             safetyChecklist: Array.isArray(parsed.safetyChecklist) ? parsed.safetyChecklist : [],
             routeInfo: {

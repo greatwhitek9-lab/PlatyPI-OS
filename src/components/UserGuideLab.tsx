@@ -481,11 +481,11 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             <div className="flex items-center gap-2 text-[#14B8A6]">
               <HardDrive className="w-4 h-4 shrink-0" aria-hidden="true" />
               <h3 className="text-sm font-display font-semibold text-[#F8FAFC]">
-                1. Flash Direct to Pi 5 Storage
+                1. Flash with Raspberry Pi Imager
               </h3>
             </div>
             <p className="text-xs text-[#9FB0C3] leading-relaxed">
-              Flash Raspberry Pi OS 64-bit Lite onto a <strong className="text-[#EDF2F7]">microSD card</strong>, <strong className="text-[#EDF2F7]">USB 3.0 SSD</strong>, or <strong className="text-[#EDF2F7]">PCIe NVMe HAT+</strong> (optional Gen 3 boost), then apply your PlatyPi OS overlay kit once.
+              Use <strong className="text-[#EDF2F7]">Raspberry Pi Imager (Pi Flasher)</strong> on Windows, macOS, or Linux to flash <strong className="text-[#EDF2F7]">Raspberry Pi OS (64-bit)</strong> onto a 32 GB+ microSD, USB 3.0 SSD, or M.2 NVMe drive, then inject the PlatyPi <span className="font-mono text-[#5EEAD4]">bootfs</span> bundle.
             </p>
           </div>
 
@@ -511,6 +511,56 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             <p className="text-xs text-[#9FB0C3] leading-relaxed">
               Plug one USB-C data cable between your laptop or phone and the Pi 5. Zero-driver <span className="font-mono text-[#F8FAFC]">dwc2 + g_ether</span> exposes a private <span className="font-mono text-[#FCD34D]">http://10.55.0.1:3000</span> cockpit link even in RF-silent rooms.
             </p>
+          </div>
+        </div>
+
+        {/* Thorough Raspberry Pi Imager Walkthrough */}
+        <div
+          data-testid="guide-pi-imager-walkthrough"
+          className="bg-[#0B0F14] border border-[#222D3A] rounded-xl p-5 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-mono text-[#5EEAD4]">
+                Recommended Workflow · Windows · macOS · Linux
+              </p>
+              <h3 className="text-sm font-display font-bold text-[#F8FAFC]">
+                Thorough Raspberry Pi Imager (Pi Flasher) Checklist
+              </h3>
+            </div>
+            <a
+              href="https://www.raspberrypi.com/software/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-mono text-[#5EEAD4] hover:underline whitespace-nowrap"
+            >
+              raspberrypi.com/software &rarr;
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-[#CBD5E1] leading-relaxed">
+            <ol className="list-decimal list-inside space-y-2">
+              <li>
+                <strong className="text-[#F8FAFC]">Choose Device &amp; OS:</strong> Open Raspberry Pi Imager, pick <span className="font-mono text-[#5EEAD4]">Raspberry Pi 5</span> (or Pi 4), then choose <span className="font-mono text-[#5EEAD4]">Raspberry Pi OS (64-bit)</span> (or <span className="font-mono text-[#E2E8F0]">Use custom</span> for a pre-baked <span className="font-mono">.img.xz/.img.gz</span>).
+              </li>
+              <li>
+                <strong className="text-[#F8FAFC]">Choose Storage:</strong> Select your 32 GB+ microSD card, USB 3.0 SSD, or M.2 NVMe adapter. Double-check the drive size before proceeding.
+              </li>
+              <li>
+                <strong className="text-[#F8FAFC]">OS Customisation (Edit Settings):</strong> Click <strong className="text-[#F8FAFC]">Next &rarr; Edit Settings</strong>. Under <em>General</em>, set hostname (<span className="font-mono">platypi</span>), username/password, Wi-Fi SSID &amp; country code. Under <em>Services</em>, enable <strong className="text-[#5EEAD4]">SSH</strong>.
+              </li>
+            </ol>
+            <ol start={4} className="list-decimal list-inside space-y-2">
+              <li>
+                <strong className="text-[#F8FAFC]">Write, Verify &amp; Re-Insert:</strong> Flash and let Pi Imager finish verifying. Unplug and re-plug the reader so <span className="font-mono text-[#5EEAD4]">bootfs</span> mounts (click <strong className="text-[#F8FAFC]">Cancel</strong> if Windows asks to format the Linux <span className="font-mono">ext4</span> partition).
+              </li>
+              <li>
+                <strong className="text-[#F8FAFC]">Inject PlatyPi OS onto bootfs:</strong> In the <strong className="text-[#F8FAFC]">Pi 5 OS</strong> tab, download <span className="font-mono">PlatyPi-Bootfs-Bundle.zip</span>, unzip, and run <span className="font-mono text-[#E2E8F0]">inject-bootfs.ps1</span> (Windows) or <span className="font-mono text-[#E2E8F0]">bash ./inject-bootfs.sh</span> (macOS/Linux).
+              </li>
+              <li>
+                <strong className="text-[#F8FAFC]">First Boot (3–5 Minutes):</strong> Safely eject <span className="font-mono">bootfs</span>, insert into the Pi 5, power with a 27W (5V/5A) USB-C PD supply, and wait 3–5 minutes for first-boot setup to launch <span className="font-mono text-[#5EEAD4]">http://platypi.local:3000</span>.
+              </li>
+            </ol>
           </div>
         </div>
 

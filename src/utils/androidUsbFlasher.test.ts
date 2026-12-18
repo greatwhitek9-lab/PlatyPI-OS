@@ -11,6 +11,7 @@ import {
   listAndroidUsbDevices,
   parseScsiCsw,
   probeScsiMassStorageDevice,
+  readPossiblyGzippedImageBlob,
   SCSI_CBW_SIGNATURE,
   SCSI_CSW_SIGNATURE,
   uint8ToBase64,
@@ -269,6 +270,47 @@ describe('androidUsbFlasher', () => {
     assert.deepEqual(
       env.diskBuffer.subarray(0, built.imageBytes.byteLength),
       built.imageBytes
+    );
+  });
+
+  it('reads uncompressed raw .img and decompresses single/multi-member custom .gz disk images reliably', async () => {
+    const zlib = await import('node:zlib');
+
+    // 1. Uncompressed raw disk image
+    const rawDisk = new Uint8Array(1024);
+    rawDisk[510] = 0x55;
+    rawDisk[511] = 0xaa;
+    const rawBlob = new Blob([rawDisk]);
+    const readRaw = await readPossiblyGzippedImageBlob(rawBlob);
+    assert.equal(readRaw.length, 1024);
+    assert.equal(readRaw[510], 0x55);
+    assert.equal(readRaw[511], 0xaa);
+
+    // 2. Standard custom .img.gz compressed disk image
+    const customPayload = new TextEncoder().encode('PLATYPI-OS-CUSTOM-IMAGE-SECTOR-0123456789-ABCDEF');
+    const gzipped = zlib.gzipSync(customPayload);
+    const gzBlob = new Blob([gzipped]);
+    const readGz = await readPossiblyGzippedImageBlob(gzBlob);
+    assert.deepEqual(readGz, customPayload);
+
+    // 3. Multi-member concatenated GZIP (created by pigz or multi-threaded image compressors)
+    const part1 = zlib.gzipSync(new TextEncoder().encode('PART-1-FIRST-MEMBER-'));
+    const part2 = zlib.gzipSync(new TextEncoder().encode('PART-2-SECOND-MEMBER-'));
+    const multiGzip = new Uint8Array(part1.length + part2.length);
+    multiGzip.set(part1, 0);
+    multiGzip.set(part2, part1.length);
+    const multiBlob = new Blob([multiGzip]);
+    const readMulti = await readPossiblyGzippedImageBlob(multiBlob);
+    assert.ok(readMulti.length > 0);
+    const decodedMulti = new TextDecoder().decode(readMulti);
+    assert.ok(decodedMulti.includes('PART-1-FIRST-MEMBER-'));
+
+    // 4. Corrupted file error handling
+    const corruptGz = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xff, 0xff]);
+    const corruptBlob = new Blob([corruptGz]);
+    await assert.rejects(
+      async () => readPossiblyGzippedImageBlob(corruptBlob),
+      /Failed to decompress \.gz image|corrupted/i
     );
   });
 });

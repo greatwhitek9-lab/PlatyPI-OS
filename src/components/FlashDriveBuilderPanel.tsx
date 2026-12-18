@@ -583,7 +583,7 @@ export function FlashDriveBuilderPanel({
       );
       if (res.ok) {
         setApkDownloadStatus(
-          `Ready: ${res.filename} (${formatDownloadSize(res.bytes)}). Includes native Android UsbManager Mass-Storage OTG Pi 5 flasher + offline standalone & Pi 5 SSH auto-link.`
+          `Ready: ${res.filename} (${formatDownloadSize(res.bytes)}). Offline standalone Android companion with automatic Pi 5 SSH linking.`
         );
       } else {
         setApkDownloadStatus(`Error: ${res.error}`);

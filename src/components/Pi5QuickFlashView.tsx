@@ -31,7 +31,7 @@ import {
   type Pi5OsBuildConfig,
 } from '../utils/pi5ImageBuilderLogic';
 import type { Pi5SshRemoteConfig } from '../utils/pi5StandaloneOsAssets';
-import { AndroidUsbFlasherCard } from './AndroidUsbFlasherCard';
+import { PiImagerGuideCard } from './PiImagerGuideCard';
 import { Pi5ConnectHubCard } from './Pi5ConnectHubCard';
 
 export interface Pi5ProvisionReceipt {
@@ -729,12 +729,11 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Runs 100% standalone on Android with a built-in{' '}
-              <code className="font-mono text-slate-200">UsbManager</code> Mass-Storage module to
-              flash Pi 5 <code className="font-mono text-slate-200">.img</code> cards over USB-C
-              OTG, and auto-links at{' '}
+              Runs 100% standalone on Android using your phone&apos;s Wi-Fi and auto-links to your
+              Raspberry Pi 5 over SSH at{' '}
               <code className="font-mono text-slate-200">{hostLabel}:{oneShotConfig.appPort}</code>{' '}
-              or <code className="font-mono text-slate-200">{urls.hotspotUrl.replace('http://', '')}</code>.
+              or <code className="font-mono text-slate-200">{urls.hotspotUrl.replace('http://', '')}</code>{' '}
+              after flashing with Raspberry Pi Imager.
             </p>
           </div>
 
@@ -788,12 +787,14 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
         </div>
       </section>
 
-      {/* SECTION 3B: ANDROID USB-C OTG DIRECT PI 5 .IMG FLASHER */}
-      <AndroidUsbFlasherCard
+      {/* SECTION 3B: THOROUGH RASPBERRY PI IMAGER (PI FLASHER) GUIDE */}
+      <PiImagerGuideCard
         config={config}
         oneShotConfig={oneShotConfig}
-        isDownloadingApk={isDownloadingApk}
-        onDownloadAndroidApk={onDownloadAndroidApk}
+        copiedId={copiedId}
+        onCopy={onCopy}
+        onDownloadBootfsBundle={onDownloadBootfsBundle}
+        onDownloadImagerManifest={onDownloadImagerManifest}
       />
 
       {/* SECTION 4: COLLAPSIBLE ADVANCED TOOLS (OFFLINE IMAGE, KIT & SSH TUNNELS) */}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -48,6 +48,15 @@ import {
   TacticalDecisionOption,
   tallyOperationOutcome,
 } from '../utils/fieldOperationsEngine';
+import { getOperationNextStepSuggestions } from '../utils/nextStepEngine';
+import {
+  derivePhysicalAdaptersFromInventory,
+  loadHardwareInventory,
+  PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT,
+  saveHardwareInventory,
+} from '../utils/hardwareInventoryEngine';
+import { playSoundCue } from '../utils/soundEffectsEngine';
+import { CtfCelebrationParticles } from './CtfCelebrationParticles';
 
 export interface OperationWorkspaceSideEffect {
   newCapture?: CaptureRecord;
@@ -73,6 +82,7 @@ interface FieldOperationRunnerProps {
   events: DefenseEvent[];
   operationReceipts: OperationTallyReceipt[];
   onOperationStateChange?: (active: boolean, message?: string) => void;
+  onNavigateTab?: (tabId: string, cliCommand?: string) => void;
   onCommitOperationTally: (payload: {
     companionId: CompanionId;
     receipt: OperationTallyReceipt;
@@ -348,6 +358,7 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
   events,
   operationReceipts,
   onOperationStateChange,
+  onNavigateTab,
   onCommitOperationTally,
 }) => {
   const [phase, setPhase] = useState<RunnerPhase>('idle');
@@ -358,6 +369,29 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
   const [liveLookupPreview, setLiveLookupPreview] = useState<string>('');
   const [pendingTally, setPendingTally] = useState<PendingTallyState | null>(null);
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(null);
+  const [opCelebrationActive, setOpCelebrationActive] = useState<boolean>(false);
+  const [hardwareInventory, setHardwareInventory] = useState(() => loadHardwareInventory());
+  const [launchedNextStepTitle, setLaunchedNextStepTitle] = useState<string>('');
+
+  useEffect(() => {
+    const syncHardware = () => setHardwareInventory(loadHardwareInventory());
+    window.addEventListener(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, syncHardware);
+    window.addEventListener('storage', syncHardware);
+    return () => {
+      window.removeEventListener(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, syncHardware);
+      window.removeEventListener('storage', syncHardware);
+    };
+  }, []);
+
+  const physicalAdapters = useMemo(
+    () => derivePhysicalAdaptersFromInventory(hardwareInventory),
+    [hardwareInventory]
+  );
+
+  const nextSteps = useMemo(() => {
+    if (!pendingTally) return [];
+    return getOperationNextStepSuggestions(pendingTally.receipt, skillMastery, physicalAdapters);
+  }, [pendingTally, skillMastery, physicalAdapters]);
 
   const domainLevels = useMemo(
     () => [
@@ -537,6 +571,7 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
     setPhase1Result(evaluatedPhase1);
     setCustomInput(evaluatedPhase1.interactiveInputDefault ?? '');
     setPhase('phase2-decide');
+    playSoundCue('skill-phase-ready');
     onOperationStateChange?.(
       true,
       `${skill.name}: ${evaluatedPhase1.summaryLine} Choose your tactical response.`
@@ -652,6 +687,7 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
     });
     setPhase('phase3-tally');
     setIsFinalizingDecision(false);
+    playSoundCue('skill-phase-ready');
     onOperationStateChange?.(
       true,
       `Tally ready: Grade ${annotatedReceipt.grade} · +${annotatedReceipt.totalXp} XP earned. Claim to deliver.`
@@ -660,6 +696,8 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
 
   const handleClaimTally = () => {
     if (!pendingTally) return;
+    setOpCelebrationActive(true);
+    window.setTimeout(() => setOpCelebrationActive(false), 2200);
     onCommitOperationTally({
       companionId: activeCompanion,
       receipt: pendingTally.receipt,
@@ -722,8 +760,9 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
   return (
     <div
       data-testid="field-operations-arena"
-      className="bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-5"
+      className="bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-5 relative"
     >
+      <CtfCelebrationParticles active={opCelebrationActive} />
       {/* Header + Rotation Streak */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
@@ -1149,6 +1188,112 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
                       : ` (${pendingTally.nextSkillMasteryPoints} pts)`}
                   </span>
                 </div>
+              </div>
+
+              {/* Next Step Suggestions under Outcome Banner */}
+              <div className="space-y-3 pt-3 border-t border-[#222D3A]" data-testid="next-step-suggestions-section">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-[#CBD5E1] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                    Recommended Next Step Possibilities &amp; Mission Readiness
+                  </h4>
+                  <span className="text-[11px] font-mono text-[#8A9DB2]">
+                    Physical Tools &amp; Gotchi Skill Gate
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5">
+                  {nextSteps.map((ns) => (
+                    <div
+                      key={ns.id}
+                      className={`rounded-lg border p-3.5 transition-colors ${
+                        ns.missionComplete
+                          ? 'bg-[#111A24] border-[#1E3A34]'
+                          : 'bg-[#141216] border-[#3A2219]'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-[#F8FAFC]">{ns.title}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                                ns.missionComplete
+                                  ? 'bg-[#064E3B] text-[#34D399] border border-[#059669]'
+                                  : 'bg-[#78350F] text-[#FBBF24] border border-[#D97706]'
+                              }`}
+                            >
+                              {ns.missionComplete ? 'Mission Complete = TRUE' : 'Mission Complete = FALSE'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#9FB0C3] leading-relaxed">{ns.description}</p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[#8A9DB2] pt-1">
+                            <span>Tools: {ns.requiredTools.join(' · ')}</span>
+                            <span>Gotchis Needed: {ns.requiredGotchis.join(', ')} ({ns.unlockedGotchiCount}/{ns.minGotchisNeeded} Unlocked)</span>
+                            {ns.requiresPhysicalTool && (
+                              <span className={ns.isPhysicalToolConnected ? 'text-[#34D399]' : 'text-[#FBBF24]'}>
+                                {ns.isPhysicalToolConnected ? `[✓] Connected: ${ns.physicalToolName}` : `[!] Needed: ${ns.physicalToolName} (Disconnected)`}
+                              </span>
+                            )}
+                          </div>
+                          {ns.missingReason && (
+                            <p className="text-[11px] text-[#FBBF24] font-mono">{ns.missingReason}</p>
+                          )}
+                        </div>
+
+                        <div className="shrink-0 flex flex-wrap items-center gap-2 pt-1 sm:pt-0">
+                          {ns.requiresPhysicalTool && !ns.isPhysicalToolConnected && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const current = loadHardwareInventory();
+                                const next = {
+                                  ...current,
+                                  enabledCategories: { ...current.enabledCategories },
+                                  ownedItemIds: { ...current.ownedItemIds },
+                                };
+                                if (ns.physicalToolType === 'wifi-adapter') {
+                                  next.enabledCategories.wifi = true;
+                                  next.ownedItemIds['wifi-ar9271'] = true;
+                                } else if (ns.physicalToolType === 'ble-ubertooth') {
+                                  next.enabledCategories.ble = true;
+                                  next.ownedItemIds['ble-ubertooth'] = true;
+                                } else if (ns.physicalToolType === 'sdr-hackrf') {
+                                  next.enabledCategories.sdr = true;
+                                  next.ownedItemIds['sdr-hackrf'] = true;
+                                } else if (ns.physicalToolType === 'lora-node') {
+                                  next.enabledCategories.sdr = true;
+                                  next.ownedItemIds['sdr-heltect114'] = true;
+                                }
+                                saveHardwareInventory(next);
+                                setHardwareInventory(next);
+                              }}
+                              className="px-3 py-1.5 rounded bg-[#92400E] hover:bg-[#B45309] text-white text-[11px] font-semibold transition-colors shadow"
+                            >
+                              Check Off in Hardware Gear
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!ns.missionComplete}
+                            onClick={() => {
+                              setLaunchedNextStepTitle(ns.title);
+                              onNavigateTab?.(ns.recommendedTab, ns.recommendedCliCommand);
+                            }}
+                            className="px-3.5 py-1.5 rounded bg-[#134E4A] hover:bg-[#115E59] disabled:opacity-40 disabled:cursor-not-allowed text-[#5EEAD4] text-[11px] font-semibold transition-colors border border-[#0D9488]"
+                          >
+                            {ns.missionComplete ? 'Utilize & Launch Next Step' : 'Requirements Not Met'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {launchedNextStepTitle && (
+                  <p className="text-xs font-mono text-[#5EEAD4]">
+                    Dispatched next step: {launchedNextStepTitle}
+                  </p>
+                )}
               </div>
 
               {/* Claim & Deliver CTA */}

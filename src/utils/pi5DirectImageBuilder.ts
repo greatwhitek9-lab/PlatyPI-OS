@@ -414,6 +414,11 @@ jobs:
         with:
           platforms: arm64
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Install bare-metal ARM64 image tooling
         run: |
           sudo apt-get update
@@ -421,7 +426,11 @@ jobs:
 
       - name: Build PlatyPi runtime & bundle
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
           npm run build
 
       - name: Bake Zero-Pi-OS Standalone Pi 5 Image (.img.xz)

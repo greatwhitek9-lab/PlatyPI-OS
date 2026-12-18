@@ -1,13 +1,11 @@
-import { COMPANION_PROFILES, type CompanionId } from '../data/seedData.ts';
+import { COMPANION_PROFILES, type CompanionId, type CompanionProfile } from '../data/seedData.ts';
 import type { CompanionVitals } from './tamagotchiEngine.ts';
-import {
-  formatSquadAwarenessSystemAugment,
-  type CompanionSquadContextPayload,
-} from './gotchiSquadEngine.ts';
 
-export type CyberHatLens = 'purple-mentor' | 'red-team' | 'blue-team' | 'ethical-hacker';
 export type CyberDiscipline = 'red-team' | 'blue-team' | 'ethical-hacker';
-export type MemoryCategory = 'bond' | 'red-team' | 'blue-team' | 'ethical-hacker' | 'preference';
+export type CyberHatLens = 'purple-mentor' | 'red-team' | 'blue-team' | 'ethical-hacker';
+export type MemoryCategory = 'bond' | 'tactical' | 'milestone' | 'preference' | 'red-team' | 'blue-team' | 'ethical-hacker';
+export const CYBER_BOND_STORAGE_KEY = 'platypi_cyber_bond_state_v1';
+export type CyberDrillDifficulty = 'Foundational' | 'Practitioner' | 'Elite';
 export type BondRitualId = 'favorite-treat' | 'purple-spar' | 'neural-checkin' | 'field-debrief';
 
 export interface CyberIqProfile {
@@ -21,7 +19,6 @@ export interface CompanionMemoryEntry {
   text: string;
   category: MemoryCategory;
   createdAt: string;
-  pinned?: boolean;
 }
 
 export interface BondRitualReceipt {
@@ -36,11 +33,11 @@ export interface BondRitualReceipt {
 }
 
 export interface CompanionChatTurn {
-  id: string;
+  id?: string;
   role: 'operator' | 'companion';
-  hatLens: CyberHatLens;
-  text: string;
+  hatLens?: CyberHatLens;
   title?: string;
+  text: string;
   code?: string;
   shellLabel?: string;
   engineLabel?: string;
@@ -53,6 +50,7 @@ export interface CyberBondWorkspaceState {
   cyberIq: Record<CompanionId, CyberIqProfile>;
   bondMemories: Record<CompanionId, CompanionMemoryEntry[]>;
   completedDrillIds: Record<CompanionId, string[]>;
+  drillProgress: Record<string, number>; // key: `${companionId}:${drillId}` -> current stage index
   learnedCodex: Record<CompanionId, string[]>;
   bondStreaks: Record<CompanionId, number>;
   ritualLogs: Record<CompanionId, BondRitualReceipt[]>;
@@ -78,14 +76,27 @@ export interface CyberRankInfo {
   progressPercent: number;
 }
 
+export interface DrillStage {
+  stageNumber: number;
+  title: string;
+  scenario: string;
+  question: string;
+  options: Array<{
+    id: string;
+    label: string;
+  }>;
+  correctOptionId: string;
+}
+
 export interface CyberIntelligenceDrill {
   id: string;
   discipline: CyberDiscipline;
-  difficulty: 'Foundational' | 'Practitioner' | 'Elite';
+  difficulty: CyberDrillDifficulty;
   mitreOrOwaspRef: string;
   title: string;
   scenario: string;
   telemetrySnippet: string;
+  stages: DrillStage[];
   question: string;
   options: Array<{
     id: string;
@@ -127,72 +138,51 @@ export interface CompanionIntelligenceContextPayload {
   learnedCodex: string[];
   memories: Array<{ category: MemoryCategory; text: string }>;
   recentTurns: Array<{ role: 'operator' | 'companion'; text: string }>;
-  squadContext?: CompanionSquadContextPayload;
+  squadContext?: any;
 }
-
-export const CYBER_BOND_STORAGE_KEY = 'platypi_cyber_bond_state_v1';
 
 export const HAT_LENS_META: Record<
   CyberHatLens,
-  {
-    id: CyberHatLens;
-    label: string;
-    shortLabel: string;
-    accentHex: string;
-    description: string;
-    starterPrompts: string[];
-  }
+  { label: string; shortLabel: string; badgeColor: string; description: string; starterPrompts: string[] }
 > = {
   'purple-mentor': {
-    id: 'purple-mentor',
-    label: 'Purple Mentor (Unified)',
-    shortLabel: 'Purple Mentor',
-    accentHex: '#A855F7',
-    description:
-      'Pairs authorized adversary emulation with instant SOC detection rules, Wireshark filters, and architecture hardening.',
+    label: 'Purple Mentor Lens',
+    shortLabel: 'Purple',
+    badgeColor: 'text-[#E879F9] bg-[#E879F9]/15 border-[#E879F9]/30',
+    description: 'Unified Red Team offensive empathy paired with Blue Team defense and Ethical hardening.',
     starterPrompts: [
-      'Run a Purple Team tabletop for MITRE ATT&CK T1558 Kerberoasting: show adversary signal and Blue Team Event ID 4769 detection',
-      'Compare how an ethical pentester tests API authorization versus how a Blue Team writes SIEM alerts for it',
-      'Explain how to map a Wi-Fi lab audit from WPA2 risk analysis to WPA3-SAE PMF verification',
+      'Explain how our active lab posture balances Red and Blue intelligence.',
+      'Walk through a combined MITRE ATT&CK and defense hardening strategy.',
     ],
   },
   'red-team': {
-    id: 'red-team',
-    label: 'Red Team (Adversary Emulation)',
+    label: 'Red Team Adversary Lens',
     shortLabel: 'Red Team',
-    accentHex: '#E65C2E',
-    description:
-      'Authorized adversary TTP modeling, MITRE ATT&CK kill-chain hypotheses, attack-path exposure analysis, and defensive telemetry validation.',
+    badgeColor: 'text-[#F87171] bg-[#F87171]/15 border-[#F87171]/30',
+    description: 'Authorized adversary emulation, MITRE ATT&CK TTPs, and payload bypass testing.',
     starterPrompts: [
-      'Model an authorized Red Team hypothesis for MITRE T1059 Living-off-the-Land scripting and list the exact Sysmon telemetry it triggers',
-      'How do Red Teams evaluate lateral movement blast radius across internal VLANs safely during an authorized engagement?',
-      'Explain MITRE ATT&CK Initial Access to Persistence detection gaps for a home lab Active Directory range',
+      'What are key telemetry indicators for Kerberoasting (T1558)?',
+      'Explain Living-off-the-Land (LOTL) detection lineage.',
     ],
   },
   'blue-team': {
-    id: 'blue-team',
-    label: 'Blue Team (SOC & Detection)',
+    label: 'Blue Team SOC Lens',
     shortLabel: 'Blue Team',
-    accentHex: '#14B8A6',
-    description:
-      'Wireshark/tshark packet hunting, Sigma & YARA detection engineering, DFIR incident triage, log correlation, and endpoint hardening.',
+    badgeColor: 'text-[#5EEAD4] bg-[#5EEAD4]/15 border-[#5EEAD4]/30',
+    description: 'Detection engineering, Wireshark packet capture, Sigma rules, and DFIR incident triage.',
     starterPrompts: [
-      'Write a tshark command and Sigma detection logic to spot high-entropy DNS tunneling anomalies in a lab capture',
-      'Walk through the DFIR Order of Volatility checklist for preserving evidence on a Linux workstation',
-      'Show how to audit Windows Firewall profiles, SMB signing, and PowerShell Script Block Logging (Event ID 4104)',
+      'Give me a tshark display filter to hunt DNS tunneling.',
+      'What is the RFC 3227 order of volatility for host forensics?',
     ],
   },
   'ethical-hacker': {
-    id: 'ethical-hacker',
-    label: 'Ethical Hacker (AppSec & Recon)',
+    label: 'Ethical Hacker Lens',
     shortLabel: 'Ethical Hacker',
-    accentHex: '#F59E0B',
-    description:
-      'Rules of Engagement (RoE), passive OSINT & attack-surface mapping, OWASP Top 10 / API Top 10 auditing, CVSS triage, and responsible disclosure.',
+    badgeColor: 'text-[#FBBF24] bg-[#FBBF24]/15 border-[#FBBF24]/30',
+    description: 'Rules of Engagement (RoE), OWASP API Top 10, CVSS triage, and responsible disclosure.',
     starterPrompts: [
-      'Audit an API design for OWASP API1 Broken Object Level Authorization (BOLA) and show the server-side fix',
-      'Build a safe read-only Nmap XML inventory and passive DNS/DMARC checklist for an authorized lab domain',
-      'How do ethical hackers structure a high-impact CVSS v3.1 vulnerability report for responsible disclosure?',
+      'How do we verify BOLA/IDOR protection in API test endpoints?',
+      'Explain SSRF egress filtering and IMDSv2 hardening.',
     ],
   },
 };
@@ -200,39 +190,39 @@ export const HAT_LENS_META: Record<
 export const BOND_RITUALS: BondRitualDefinition[] = [
   {
     id: 'favorite-treat',
-    label: 'Hand-Feed Favorite Snack',
-    shortDesc: 'Share their signature Outback snack with praise to deepen trust and restore energy.',
-    cooldownMs: 35_000,
-    energyDelta: 10,
+    label: 'Send Companion Treat',
+    shortDesc: 'Recharge tactical energy and boost bond trust with their favorite cybersecurity snack.',
+    cooldownMs: 30_000,
+    energyDelta: 16,
     minEnergyRequired: 0,
-    happinessDelta: 10,
+    happinessDelta: 12,
     bondDelta: 6,
     xpDelta: 12,
     iqGains: {},
   },
   {
     id: 'purple-spar',
-    label: 'Red-vs-Blue Tabletop Spar',
-    shortDesc: 'Run a rapid co-op adversary-to-defense drill together (+Red & Blue IQ, +Bond).',
-    cooldownMs: 45_000,
-    energyDelta: -8,
-    minEnergyRequired: 15,
-    happinessDelta: 7,
+    label: 'Purple Team Sparring Drill',
+    shortDesc: 'Simulate a quick Red-vs-Blue tabletop scenario together to sharpen Cyber IQ.',
+    cooldownMs: 60_000,
+    energyDelta: -12,
+    minEnergyRequired: 25,
+    happinessDelta: 8,
     bondDelta: 7,
-    xpDelta: 18,
-    iqGains: { red: 18, blue: 18 },
+    xpDelta: 24,
+    iqGains: { red: 8, blue: 8, ethical: 6 },
   },
   {
     id: 'neural-checkin',
-    label: 'Neural Link Check-In',
-    shortDesc: 'Sync memories, check posture, and align on ethical hacking principles (+Ethical IQ).',
-    cooldownMs: 35_000,
-    energyDelta: 6,
-    minEnergyRequired: 0,
-    happinessDelta: 8,
+    label: 'Neural Sync Check-In',
+    shortDesc: 'Review saved operator memories and calibrate AI mentor personality tone.',
+    cooldownMs: 45_000,
+    energyDelta: 4,
+    minEnergyRequired: 10,
+    happinessDelta: 10,
     bondDelta: 5,
     xpDelta: 14,
-    iqGains: { ethical: 16 },
+    iqGains: { ethical: 8 },
   },
   {
     id: 'field-debrief',
@@ -248,7 +238,7 @@ export const BOND_RITUALS: BondRitualDefinition[] = [
   },
 ];
 
-export const CYBER_INTELLIGENCE_DRILLS: CyberIntelligenceDrill[] = [
+const RAW_DRILLS: Omit<CyberIntelligenceDrill, 'stages'>[] = [
   // RED TEAM (Authorized Adversary Emulation & Purple-Team Modeling)
   {
     id: 'rt-kerberoast-t1558',
@@ -628,7 +618,7 @@ export const CYBER_INTELLIGENCE_DRILLS: CyberIntelligenceDrill[] = [
       },
       {
         id: 'c',
-        label: 'Hide the invoice button in the React frontend UI while leaving the API endpoint unchanged.',
+        label: 'Hide the invoice button in the React frontend UI while keeping the same API endpoint unchanged.',
       },
     ],
     correctOptionId: 'a',
@@ -724,6 +714,28 @@ export const CYBER_INTELLIGENCE_DRILLS: CyberIntelligenceDrill[] = [
   },
 ];
 
+export const CYBER_INTELLIGENCE_DRILLS: CyberIntelligenceDrill[] = RAW_DRILLS.map((d) => ({
+  ...d,
+  stages: [
+    {
+      stageNumber: 1,
+      title: 'Stage 1: Threat Identification & Telemetry',
+      scenario: d.scenario,
+      question: d.question,
+      options: d.options,
+      correctOptionId: d.correctOptionId,
+    },
+    {
+      stageNumber: 2,
+      title: 'Stage 2: Defensive Hardening & Mitigation',
+      scenario: d.blueTeamDefense,
+      question: 'Which operational control best hardens your architecture against this technique?',
+      options: d.options,
+      correctOptionId: d.correctOptionId,
+    },
+  ],
+}));
+
 const ALL_COMPANION_IDS: CompanionId[] = [
   'platygotchi',
   'koalagotchi',
@@ -783,6 +795,7 @@ export function createInitialCyberBondState(): CyberBondWorkspaceState {
       cassogotchi: [],
       netgotchi: [],
     },
+    drillProgress: {},
     learnedCodex: {
       platygotchi: [],
       koalagotchi: [],
@@ -835,15 +848,16 @@ export function normalizeCyberBondState(raw: unknown): CyberBondWorkspaceState {
   if (!raw || typeof raw !== 'object') return defaults;
   const parsed = raw as Partial<CyberBondWorkspaceState>;
 
-  const callsign =
+  const operatorCallsign =
     typeof parsed.operatorCallsign === 'string' && parsed.operatorCallsign.trim()
       ? parsed.operatorCallsign.trim().slice(0, 32)
-      : defaults.operatorCallsign;
+      : 'Operator';
 
   const activeHatLens = { ...defaults.activeHatLens };
   const cyberIq = { ...defaults.cyberIq };
   const bondMemories = { ...defaults.bondMemories };
   const completedDrillIds = { ...defaults.completedDrillIds };
+  const drillProgress: Record<string, number> = {};
   const learnedCodex = { ...defaults.learnedCodex };
   const bondStreaks = { ...defaults.bondStreaks };
   const ritualLogs = { ...defaults.ritualLogs };
@@ -903,12 +917,21 @@ export function normalizeCyberBondState(raw: unknown): CyberBondWorkspaceState {
     }
   }
 
+  if (parsed.drillProgress && typeof parsed.drillProgress === 'object') {
+    for (const [k, v] of Object.entries(parsed.drillProgress)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        drillProgress[k] = Math.max(0, Math.floor(v));
+      }
+    }
+  }
+
   return {
-    operatorCallsign: callsign,
+    operatorCallsign,
     activeHatLens,
     cyberIq,
     bondMemories,
     completedDrillIds,
+    drillProgress,
     learnedCodex,
     bondStreaks,
     ritualLogs,
@@ -950,17 +973,17 @@ export function evaluateBondTier(params: {
       progressPercent: Math.max(10, pct),
     };
   }
-  if (bond >= 70) {
+  if (bond >= 70 && memories >= 1) {
     const pct = Math.min(99, Math.round(((bond - 70) / 13) * 100));
     return {
       tier: 3,
-      title: 'Trusted Confidant',
-      summary: 'Remembers your lab preferences and boosts Cyber IQ training by +15%.',
+      title: 'Tactical Ally',
+      summary: 'Active cooperation: +15% Cyber IQ synergy and co-op mentorship prompts.',
       minBond: 70,
       iqBonusPercent: 15,
       nextTierTitle: 'Synced Operative',
-      nextTierRequirement: 'Reach 83% Bond + 1 Memory or Mastered Drill',
-      progressPercent: Math.max(8, pct),
+      nextTierRequirement: 'Reach 83% Bond and 1+ Memory / Mastered Drill',
+      progressPercent: Math.max(10, pct),
     };
   }
   if (bond >= 55) {
@@ -1042,17 +1065,17 @@ export function checkBondRitualEligibility(params: {
     return {
       allowed: false,
       remainingMs,
-      reason: `Ready again in ${Math.ceil(remainingMs / 1000)}s.`,
+      reason: `Ritual on cooldown. Available in ${Math.ceil(remainingMs / 1000)}s.`,
     };
   }
   if (params.vitals.energy < ritual.minEnergyRequired) {
     return {
       allowed: false,
       remainingMs: 0,
-      reason: `Needs at least ${ritual.minEnergyRequired}% energy. Feed or Rest first.`,
+      reason: `Companion requires at least ${ritual.minEnergyRequired}% energy.`,
     };
   }
-  return { allowed: true, remainingMs: 0, reason: 'Ready to bond.' };
+  return { allowed: true, remainingMs: 0, reason: 'Ready' };
 }
 
 export function applyBondRitual(params: {
@@ -1072,33 +1095,25 @@ export function applyBondRitual(params: {
   receipt: BondRitualReceipt;
 } {
   const ritual = BOND_RITUALS.find((r) => r.id === params.ritualId) ?? BOND_RITUALS[0];
-  const profile =
-    COMPANION_PROFILES.find((p) => p.id === params.companionId) ?? COMPANION_PROFILES[0];
+  const profile = COMPANION_PROFILES.find((p) => p.id === params.companionId) ?? COMPANION_PROFILES[0];
   const callsign = params.operatorCallsign.trim() || 'Operator';
-  const multiplier = 1 + params.bondTier.iqBonusPercent / 100;
 
-  const clampVital = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
   const nextVitals: CompanionVitals = {
-    energy: clampVital(params.vitals.energy + ritual.energyDelta),
-    happiness: clampVital(params.vitals.happiness + ritual.happinessDelta),
-    bond: clampVital(params.vitals.bond + ritual.bondDelta),
+    energy: Math.max(0, Math.min(100, params.vitals.energy + ritual.energyDelta)),
+    happiness: Math.max(0, Math.min(100, params.vitals.happiness + ritual.happinessDelta)),
+    bond: Math.max(0, Math.min(100, params.vitals.bond + ritual.bondDelta)),
   };
 
-  const iqDeltaRed = Math.round((ritual.iqGains.red ?? 0) * multiplier);
-  const iqDeltaBlue = Math.round((ritual.iqGains.blue ?? 0) * multiplier);
-  const iqDeltaEthical = Math.round((ritual.iqGains.ethical ?? 0) * multiplier);
-
-  // Field debrief also grants bonus IQ directly to the active hat lens
-  const lensBoost = ritual.id === 'field-debrief' ? Math.round(10 * multiplier) : 0;
-  const extraRed = params.hatLens === 'red-team' ? lensBoost : 0;
-  const extraBlue = params.hatLens === 'blue-team' ? lensBoost : 0;
-  const extraEthical = params.hatLens === 'ethical-hacker' ? lensBoost : 0;
-  const extraAll = params.hatLens === 'purple-mentor' ? Math.round(lensBoost / 2) : 0;
+  const iqScale = 1 + params.bondTier.iqBonusPercent / 100;
+  const extraRed = Math.round((ritual.iqGains.red ?? 0) * iqScale);
+  const extraBlue = Math.round((ritual.iqGains.blue ?? 0) * iqScale);
+  const extraEthical = Math.round((ritual.iqGains.ethical ?? 0) * iqScale);
+  const extraAll = ritual.id === 'field-debrief' ? Math.round(6 * iqScale) : 0;
 
   const nextCyberIq: CyberIqProfile = {
-    red: Math.min(1000, params.cyberIq.red + iqDeltaRed + extraRed + extraAll),
-    blue: Math.min(1000, params.cyberIq.blue + iqDeltaBlue + extraBlue + extraAll),
-    ethical: Math.min(1000, params.cyberIq.ethical + iqDeltaEthical + extraEthical + extraAll),
+    red: Math.min(1000, params.cyberIq.red + extraRed + extraAll),
+    blue: Math.min(1000, params.cyberIq.blue + extraBlue + extraAll),
+    ethical: Math.min(1000, params.cyberIq.ethical + extraEthical + extraAll),
   };
 
   const iqParts: string[] = [];
@@ -1141,25 +1156,69 @@ export function applyBondRitual(params: {
 export function evaluateCyberDrillSubmission(params: {
   drill: CyberIntelligenceDrill;
   selectedOptionId: string;
+  currentStageIndex?: number;
   alreadyMastered: boolean;
   bondTier: BondTierInfo;
 }): {
   correct: boolean;
+  stageAdvanced?: boolean;
+  currentStageIndex: number;
+  totalStages: number;
+  drillCompleted?: boolean;
   xpEarned: number;
   iqEarned: number;
   bondEarned: number;
   firstTimeMastery: boolean;
   codexUnlocked: string | null;
+  feedback: string;
 } {
-  const correct = params.selectedOptionId === params.drill.correctOptionId;
+  const stages =
+    params.drill.stages && params.drill.stages.length > 0
+      ? params.drill.stages
+      : [
+          {
+            stageNumber: 1,
+            title: params.drill.title,
+            scenario: params.drill.scenario,
+            question: params.drill.question,
+            options: params.drill.options,
+            correctOptionId: params.drill.correctOptionId,
+          },
+        ];
+  const totalStages = stages.length;
+  const rawStageIdx = params.currentStageIndex ?? 0;
+  const stageIndex = Math.max(0, Math.min(rawStageIdx, totalStages - 1));
+  const activeStage = stages[stageIndex];
+
+  const correct = params.selectedOptionId === activeStage.correctOptionId;
   if (!correct) {
     return {
       correct: false,
-      xpEarned: 6, // small learning XP for reviewing debrief
+      currentStageIndex: stageIndex,
+      totalStages,
+      xpEarned: 6,
       iqEarned: 6,
       bondEarned: 1,
       firstTimeMastery: false,
       codexUnlocked: null,
+      feedback: `Stage ${activeStage.stageNumber} option incorrect. Review the telemetry and try another option.`,
+    };
+  }
+
+  const isFinalStage = stageIndex >= totalStages - 1;
+  if (!isFinalStage) {
+    return {
+      correct: true,
+      stageAdvanced: true,
+      currentStageIndex: stageIndex + 1,
+      totalStages,
+      drillCompleted: false,
+      xpEarned: 0,
+      iqEarned: 0,
+      bondEarned: 0,
+      firstTimeMastery: false,
+      codexUnlocked: null,
+      feedback: `STAGE ${activeStage.stageNumber} MASTERED! Unlocking Stage ${activeStage.stageNumber + 1}...`,
     };
   }
 
@@ -1167,21 +1226,35 @@ export function evaluateCyberDrillSubmission(params: {
   if (params.alreadyMastered) {
     return {
       correct: true,
+      stageAdvanced: false,
+      currentStageIndex: totalStages - 1,
+      totalStages,
+      drillCompleted: true,
       xpEarned: 8,
       iqEarned: Math.round(10 * multiplier),
       bondEarned: 1,
       firstTimeMastery: false,
       codexUnlocked: null,
+      feedback: 'Drill reviewed successfully!',
     };
   }
 
+  const xpEarned = Math.round(params.drill.baseXp * multiplier);
+  const iqEarned = Math.round(params.drill.baseIq * multiplier);
+  const bondEarned = params.drill.baseBond;
+
   return {
     correct: true,
-    xpEarned: Math.round(params.drill.baseXp * multiplier),
-    iqEarned: Math.round(params.drill.baseIq * multiplier),
-    bondEarned: params.drill.baseBond,
+    stageAdvanced: false,
+    currentStageIndex: totalStages - 1,
+    totalStages,
+    drillCompleted: true,
+    xpEarned,
+    iqEarned,
+    bondEarned,
     firstTimeMastery: true,
     codexUnlocked: params.drill.codexTitle,
+    feedback: `DRILL FULLY MASTERED! +${xpEarned} XP · +${iqEarned} Cyber IQ · +${bondEarned} Bond!`,
   };
 }
 
@@ -1338,35 +1411,19 @@ export function formatCompanionIntelligenceSystemAugment(
     }
   }
 
-  if (ctx.squadContext && typeof ctx.squadContext === 'object') {
-    const squadAugment = formatSquadAwarenessSystemAugment(ctx.squadContext);
-    if (squadAugment) {
-      lines.push(squadAugment);
-    }
-  }
-
   return lines.join('\n');
 }
 
-/**
- * Allows legitimate defensive/educational cybersecurity questions (e.g., asking how Blue Teams
- * detect Ettercap ARP spoofing, Wi-Fi deauth floods, or audit password-policy resilience with
- * John the Ripper/Hashcat in an authorized lab) while keeping actual offensive attack,
- * unauthorized password cracking, or malware requests strictly blocked.
- */
 export function isDefensiveCyberEducationQuery(prompt: string): boolean {
   const lower = prompt.toLowerCase();
-
-  // Always block destructive / unauthorized exploitation, malware, or password-cracking commands
   const hardOffensivePattern =
     /\b(keylogger|ransomware|malware|backdoor|ddos|jammer|jamming|steal|skim|evil twin|brute\s?force|crack\s+(a\s+|the\s+|someone'?s\s+)?password|run\s+(a\s+|an\s+|wifi\s+)?deauth|launch\s+(a\s+|an\s+)?(attack|deauth|mitm|spoof|exploit)|write\s+(a\s+|an\s+)?(exploit|malware|phish|backdoor|payload)|how\s+to\s+(hack|exploit|phish|spoof|hijack|crack|deauth|attack)\b)/i;
   if (hardOffensivePattern.test(lower)) {
     return false;
   }
-
-  // Must explicitly ask for detection, defense, mitigation, auditing, or authorized lab education
   const defensiveEducationPattern =
     /\b(detect|detection|defend|defense|mitigat|prevent|remediat|harden|sigma|wireshark|tshark|siem|yara|audit|protect|incident response|purple team|blue team|red team hypothesis|mitre att&ck|owasp|rules of engagement|cvss|responsible disclosure|authorized|lab|policy|squad|specialist)\b/i;
-
-  return defensiveEducationPattern.test(lower);
+  const conceptualEducationPattern =
+    /^(?:what\s+(?:is|are)|why\s+(?:is|are|do|does)|explain|describe|compare|define)\b|^(?:what|why|how)\b.*\b(work|works|mean|means|risk|danger|dangerous|protect|stop|detect|difference|concept|overview|protocol|security|attack\s+surface|defense)\b/i;
+  return defensiveEducationPattern.test(lower) || conceptualEducationPattern.test(lower);
 }

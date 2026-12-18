@@ -20,12 +20,17 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import { playSoundCue } from '../utils/soundEffectsEngine';
 import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
 import {
   AI_BRAIN_TIER_SPECS,
   AI_BRAIN_TIER_STORAGE_KEY,
   type AiBrainTier,
+  buildZeroCostGotchiReply,
+  HYBRID_ROUTING_MODE_STORAGE_KEY,
+  isPlaceholderExplanation,
   normalizeAiBrainTier,
+  normalizeHybridRoutingMode,
 } from '../utils/aiCostSaverLogic';
 import { safeReadJsonResponse } from '../utils/geminiErrorLogic';
 import {
@@ -33,6 +38,7 @@ import {
   diagnoseShellCommandMismatch,
 } from '../utils/scriptStudioLogic';
 import {
+  type HybridRoutingMode,
   parseOllamaOverridesJson,
   PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY,
 } from '../utils/hybridRouterLogic';
@@ -120,12 +126,18 @@ import {
   type SquadMissionReceipt,
   type SquadSizeCap,
 } from '../utils/gotchiSquadEngine';
+import { loadHardwareInventory } from '../utils/hardwareInventoryEngine';
+import {
+  loadGithubToolMastery,
+  recommendGithubToolsForJob,
+} from '../utils/githubToolsEngine';
 
 interface CockpitAiReply {
   actorName: string;
   title: string;
   explanation: string;
   code: string;
+  safetyChecklist?: string[];
   engineLabel: string;
   shellLabel: string;
   prompt: string;
@@ -222,6 +234,10 @@ interface Gotchi3DStageProps {
   ) => {
     ok: boolean;
     alreadySolved?: boolean;
+    stageAdvanced?: boolean;
+    currentStageIndex: number;
+    totalStages: number;
+    challengeCompleted?: boolean;
     feedback: string;
     xpAwarded: number;
     epAwarded: number;
@@ -243,6 +259,7 @@ interface Gotchi3DStageProps {
   onOpenPi5Studio?: () => void;
   reducedMotion?: boolean;
   onOpenToolsHub?: (tab?: 'tools' | 'accessibility') => void;
+  onNavigateTab?: (tabId: string, cliCommand?: string) => void;
 }
 
 type LoadoutBayTab = GearSlot | 'skin' | 'style';
@@ -351,6 +368,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   onOpenPi5Studio,
   reducedMotion = false,
   onOpenToolsHub,
+  onNavigateTab,
 }) => {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [pointerTarget, setPointerTarget] = useState({ x: 0, y: 0 });
@@ -406,13 +424,83 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       return 'stock';
     }
   });
-  useEffect(() => {
+  const [routingMode, setRoutingMode] = useState<HybridRoutingMode>(() => {
     try {
-      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, aiBrainTier);
+      return normalizeHybridRoutingMode(
+        window.localStorage.getItem(HYBRID_ROUTING_MODE_STORAGE_KEY),
+        'auto'
+      );
+    } catch {
+      return 'auto';
+    }
+  });
+  const [sensitiveData, setSensitiveData] = useState(false);
+
+  const handleSelectRoutingMode = (nextMode: HybridRoutingMode) => {
+    setRoutingMode(nextMode);
+    try {
+      window.localStorage.setItem(HYBRID_ROUTING_MODE_STORAGE_KEY, nextMode);
+      window.dispatchEvent(
+        new CustomEvent('platypi:routing-mode-changed', { detail: nextMode })
+      );
     } catch {
       // Ignore storage access restrictions
     }
-  }, [aiBrainTier]);
+    if (nextMode === 'cloud-heavy' && aiBrainTier !== 'upgraded') {
+      setAiBrainTier('upgraded');
+      try {
+        window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, 'upgraded');
+        window.dispatchEvent(
+          new CustomEvent('platypi:ai-brain-tier-changed', { detail: 'upgraded' })
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  };
+
+  const handleSelectAiBrainTier = (nextTier: AiBrainTier) => {
+    setAiBrainTier(nextTier);
+    try {
+      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, nextTier);
+      window.dispatchEvent(
+        new CustomEvent('platypi:ai-brain-tier-changed', { detail: nextTier })
+      );
+    } catch {
+      // Ignore storage restrictions
+    }
+    if (nextTier === 'stock' && routingMode === 'cloud-heavy') {
+      handleSelectRoutingMode('auto');
+    } else if (nextTier === 'upgraded' && routingMode === 'local-only') {
+      handleSelectRoutingMode('auto');
+    }
+  };
+
+  useEffect(() => {
+    const onRoutingChanged = (e: Event) => {
+      const detail = (e as CustomEvent<unknown>).detail;
+      setRoutingMode(normalizeHybridRoutingMode(detail, 'auto'));
+    };
+    const onTierChanged = (e: Event) => {
+      const detail = (e as CustomEvent<unknown>).detail;
+      setAiBrainTier(normalizeAiBrainTier(detail));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HYBRID_ROUTING_MODE_STORAGE_KEY) {
+        setRoutingMode(normalizeHybridRoutingMode(e.newValue, 'auto'));
+      } else if (e.key === AI_BRAIN_TIER_STORAGE_KEY) {
+        setAiBrainTier(normalizeAiBrainTier(e.newValue));
+      }
+    };
+    window.addEventListener('platypi:routing-mode-changed', onRoutingChanged);
+    window.addEventListener('platypi:ai-brain-tier-changed', onTierChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('platypi:routing-mode-changed', onRoutingChanged);
+      window.removeEventListener('platypi:ai-brain-tier-changed', onTierChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiReply, setAiReply] = useState<CockpitAiReply | null>(null);
   const [replyCopied, setReplyCopied] = useState(false);
@@ -608,6 +696,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     const lines = PET_REACTION_LINES[activeCompanion];
     const line = lines[petCount % lines.length];
     setPetCount((c) => c + 1);
+    playSoundCue('care-pat');
     triggerMotion('pet', 850, line);
   };
 
@@ -719,9 +808,9 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           prompt: cleaned,
           companion: activeCompanion,
           targetLanguage: cockpitShellTarget,
-          routingMode: aiBrainTier === 'upgraded' ? 'auto' : 'local-only',
+          routingMode,
           aiBrainTier,
-          sensitiveData: false,
+          sensitiveData,
           bondContext,
           ollamaModelOverrides: storedOllamaOverrides,
         }),
@@ -757,11 +846,35 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         return;
       }
 
+      const offlineSupplement = buildZeroCostGotchiReply({
+        prompt: cleaned,
+        companionId: activeCompanion,
+        targetLanguage: cockpitShellTarget,
+      });
       const engineLabel = data?.routeInfo?.engineLabel || 'Hybrid AI Router';
-      const replyTitle = data.title || `${profile.name} Defensive Answer`;
-      const replyExplanation = data.explanation || '';
+      const rawExplanation = [
+        data.explanation,
+        data.answer,
+        data.response,
+        data.summary,
+        data.guidance,
+        data.message,
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .find((v) => v.length > 0 && !isPlaceholderExplanation(v));
+      const rawTitle = typeof data.title === 'string' ? data.title.trim() : '';
+      const replyTitle =
+        rawTitle && !isPlaceholderExplanation(rawTitle) ? rawTitle : offlineSupplement.title;
+      const replyExplanation =
+        rawExplanation && rawExplanation.length >= 16
+          ? rawExplanation
+          : offlineSupplement.explanation;
       const replyCode = typeof data.code === 'string' ? data.code : '';
-      const replyShell = data.shell || cockpitShellTarget;
+      const replyShell = data.shell || offlineSupplement.shell || cockpitShellTarget;
+      const replyChecklist =
+        Array.isArray(data.safetyChecklist) && data.safetyChecklist.length > 0
+          ? data.safetyChecklist.map(String)
+          : offlineSupplement.safetyChecklist;
       const consultedList = squadContext.recruitedForPrompt.map((r) => ({
         name: r.name,
         reason: r.reason,
@@ -772,6 +885,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         title: replyTitle,
         explanation: replyExplanation,
         code: replyCode,
+        safetyChecklist: replyChecklist,
         engineLabel,
         shellLabel: replyShell,
         prompt: cleaned,
@@ -796,8 +910,8 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         timestamp: new Date().toISOString(),
       });
       setReactionText(
-        data.explanation
-          ? `${profile.name}: ${String(data.explanation).slice(0, 96)}`
+        replyExplanation
+          ? `${profile.name}: ${replyExplanation.slice(0, 96)}`
           : `${profile.name} answered via ${engineLabel}.`
       );
       if (!data.redirected) {
@@ -866,6 +980,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
 
   const handlePulseScanReaction = () => {
     setMotionState('skill');
+    playSoundCue('radar-sweep-contact');
     setReactionText(
       `${profile.name} runs a rapid Pi 5 telemetry & spectrum sweep — ${activeAvatarState.xpProgressPercent}% toward next evolution.`
     );
@@ -1422,11 +1537,18 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   Synced with {activeMemories.length} personal memories &amp; {activeCodex.length} Codex modules.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#5EEAD4] whitespace-nowrap">
+              <span
+                data-testid="cockpit-active-route-badge"
+                className="inline-flex items-center gap-1.5 text-xs font-mono text-[#5EEAD4] whitespace-nowrap"
+              >
                 <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
-                {aiBrainTier === 'stock'
-                  ? 'Stock PlatyPiOS · $0 Local'
-                  : 'Big Brain Pro · Pay-to-Play'}
+                {routingMode === 'local-only'
+                  ? 'Stock Local · $0 Offline'
+                  : routingMode === 'cloud-heavy'
+                  ? 'Cloud Big Brain · Frontier'
+                  : aiBrainTier === 'upgraded'
+                  ? 'Hybrid Router · Big Brain'
+                  : 'Hybrid Router · Auto'}
               </span>
             </div>
 
@@ -1447,7 +1569,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                     role="radio"
                     aria-checked={selected}
                     data-testid={`cockpit-ai-tier-${tierId}`}
-                    onClick={() => setAiBrainTier(tierId)}
+                    onClick={() => handleSelectAiBrainTier(tierId)}
                     className={`text-left rounded-lg border p-3 transition-colors space-y-1 ${
                       selected
                         ? tierId === 'stock'
@@ -1470,6 +1592,61 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Hybrid Router Policy Selector (Directly Selectable in Cockpit & Synced with Script Studio) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg bg-[#0B0F14] border border-[#222D3A] px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-[#9FB0C3] whitespace-nowrap">
+                  Hybrid Router:
+                </span>
+                <div
+                  data-testid="cockpit-hybrid-router-selector"
+                  role="group"
+                  aria-label="Select hybrid AI routing mode"
+                  className="flex flex-wrap items-center gap-1 p-0.5 bg-[#090D12] border border-[#1E293B] rounded-lg"
+                >
+                  {(
+                    [
+                      { id: 'local-only', label: 'Stock Local ($0)' },
+                      { id: 'auto', label: 'Local-First Hybrid' },
+                      { id: 'cloud-heavy', label: 'Cloud Big Brain' },
+                    ] as const
+                  ).map((modeOption) => {
+                    const active = routingMode === modeOption.id;
+                    return (
+                      <button
+                        key={modeOption.id}
+                        type="button"
+                        data-testid={`cockpit-routing-mode-${modeOption.id}`}
+                        aria-pressed={active}
+                        onClick={() => handleSelectRoutingMode(modeOption.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? modeOption.id === 'cloud-heavy'
+                              ? 'bg-[#E65C2E] text-white'
+                              : 'bg-[#14B8A6] text-[#041412]'
+                            : 'text-[#9FB0C3] hover:text-white'
+                        }`}
+                      >
+                        {modeOption.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#CBD5E1] cursor-pointer select-none whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  data-testid="cockpit-sensitive-data-toggle"
+                  checked={sensitiveData}
+                  onChange={(e) => setSensitiveData(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-[#334155] bg-[#0B0F14] accent-[#14B8A6]"
+                />
+                <Lock className="w-3 h-3 text-[#14B8A6]" aria-hidden="true" />
+                <span>Sensitive Target (Force Local)</span>
+              </label>
             </div>
 
             <div
@@ -1642,7 +1819,22 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                     </div>
                   )}
                   {aiReply.explanation && (
-                    <p className="text-xs text-[#CBD5E1] leading-relaxed">{aiReply.explanation}</p>
+                    <div
+                      data-testid="cockpit-gotchi-ai-explanation"
+                      className="text-xs text-[#E2E8F0] leading-relaxed whitespace-pre-line"
+                    >
+                      {aiReply.explanation}
+                    </div>
+                  )}
+                  {aiReply.safetyChecklist && aiReply.safetyChecklist.length > 0 && (
+                    <ul
+                      data-testid="cockpit-gotchi-ai-checklist"
+                      className="rounded-md bg-[#0E141B] border border-[#1E293B] px-3 py-2 space-y-1 text-[11px] text-[#CBD5E1] list-disc list-inside"
+                    >
+                      {aiReply.safetyChecklist.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
                   )}
                   {isWiresharkOnly && (
                     <div
@@ -1706,36 +1898,61 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       </button>
                     </div>
                   )}
-                  {aiReply.code && (
-                    <pre className="p-3 rounded-md bg-[#05080C] border border-[#1E293B] text-[#E2E8F0] font-mono text-[11px] overflow-x-auto max-h-40 overflow-y-auto leading-relaxed">
+                  {aiReply.code.trim() && (
+                    <pre className="p-3 rounded-md bg-[#05080C] border border-[#1E293B] text-[#E2E8F0] font-mono text-[11px] overflow-x-auto max-h-48 overflow-y-auto leading-relaxed">
                       {aiReply.code}
                     </pre>
                   )}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(aiReply.code);
-                          setReplyCopied(true);
-                          window.setTimeout(() => setReplyCopied(false), 1600);
-                        } catch {
-                          // Ignore clipboard restriction
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-xs font-semibold text-[#F8FAFC]"
-                    >
-                      {replyCopied ? (
-                        <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
-                      )}
-                      {replyCopied
-                        ? 'Copied!'
-                        : isWiresharkOnly
-                        ? 'Copy Filter (Wireshark GUI)'
-                        : 'Copy Exact Command'}
-                    </button>
+                    {aiReply.code.trim() ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(aiReply.code);
+                            setReplyCopied(true);
+                            window.setTimeout(() => setReplyCopied(false), 1600);
+                          } catch {
+                            // Ignore clipboard restriction
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-xs font-semibold text-[#F8FAFC]"
+                      >
+                        {replyCopied ? (
+                          <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                        )}
+                        {replyCopied
+                          ? 'Copied!'
+                          : isWiresharkOnly
+                          ? 'Copy Filter (Wireshark GUI)'
+                          : 'Copy Exact Command'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              `${aiReply.title}\n\n${aiReply.explanation}`
+                            );
+                            setReplyCopied(true);
+                            window.setTimeout(() => setReplyCopied(false), 1600);
+                          } catch {
+                            // Ignore clipboard restriction
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-xs font-semibold text-[#F8FAFC]"
+                      >
+                        {replyCopied ? (
+                          <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                        )}
+                        {replyCopied ? 'Copied!' : 'Copy Answer'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onDispatchPrompt(aiReply.prompt)}
@@ -1745,6 +1962,72 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
+
+                  {/* Better-Tool-for-the-Job GitHub Repository Advisor */}
+                  {(() => {
+                    const inv = loadHardwareInventory();
+                    const ghMastery = loadGithubToolMastery();
+                    const ghRecs = recommendGithubToolsForJob({
+                      jobQuery: aiReply.prompt,
+                      inventoryState: inv,
+                      companionId: activeCompanion,
+                      masteryByRepoId: ghMastery.masteryByRepoId,
+                      limit: 2,
+                    }).filter((r) => r.score >= 25);
+
+                    if (ghRecs.length === 0) return null;
+                    return (
+                      <div
+                        data-testid="cockpit-github-tool-advisor"
+                        className="mt-2 pt-2.5 border-t border-[#1E2B3A] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-cyan-300">
+                            GitHub Better-Tool Advisor ({profile.name})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onNavigateTab?.('tools')}
+                            className="text-cyan-300 hover:text-white underline underline-offset-2"
+                          >
+                            Open GitHub Tool Discovery
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {ghRecs.map((rec) => (
+                            <div
+                              key={rec.repo.id}
+                              className="rounded-md border border-[#243242] bg-[#0B1017] p-2.5 flex flex-col justify-between gap-1.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-semibold text-white truncate">
+                                  {rec.repo.fullName}
+                                </span>
+                                <span className="font-mono text-[10px] text-amber-300 shrink-0 tabular-nums">
+                                  ★ {rec.repo.stars.toLocaleString()}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#9FB0C3] line-clamp-2">
+                                {rec.repo.whyBetterForJob}
+                              </p>
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <span className="font-mono text-[10px] text-[#5EEAD4]">
+                                  Stage: {rec.masteryStage}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateTab?.('tools', rec.repo.runTemplate)}
+                                  className="text-[11px] font-semibold text-cyan-300 hover:text-white"
+                                >
+                                  Inspect &amp; Master →
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })()}
@@ -1779,7 +2062,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       <span className="font-mono text-[10px] text-[#5EEAD4] block mb-0.5">
                         {turn.role === 'operator'
                           ? cyberBondState.operatorCallsign || 'Operator'
-                          : `${profile.name} · ${HAT_LENS_META[turn.hatLens].shortLabel}`}
+                          : `${profile.name} · ${HAT_LENS_META[turn.hatLens || 'purple-mentor']?.shortLabel ?? 'Purple'}`}
                       </span>
                       {turn.text}
                     </div>
@@ -1829,6 +2112,13 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               onOperationStateChange={(active, message) => {
                 setMotionState(active ? 'skill' : 'idle');
                 if (message) setReactionText(message);
+              }}
+              onNavigateTab={(tabId, cliCommand) => {
+                if (onNavigateTab) {
+                  onNavigateTab(tabId, cliCommand);
+                } else {
+                  onOpenSpecialtyLab(tabId as CompanionProfile['defaultTab']);
+                }
               }}
               onCommitOperationTally={(payload) => {
                 onCommitOperationTally(payload);

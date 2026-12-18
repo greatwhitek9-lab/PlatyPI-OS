@@ -89,6 +89,8 @@ test('SD card builder & overlay scripts and kit entries package Pi Touch Display
   const workflow = buildRpiGithubWorkflowYml();
   assert.match(workflow, /build-platypi-rpi-image\.sh/);
   assert.match(workflow, new RegExp(PLATYPI_RPI_IMAGE_FILENAME));
+  assert.match(workflow, /if \[ -f package-lock\.json \]/);
+  assert.match(workflow, /npm install --no-audit --no-fund/);
 
   const entries = buildRpiSdKitEntries('v3.2.0', [
     { path: 'platypi_system/portable-server.mjs', content: '// server' },

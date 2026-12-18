@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  GitBranch,
   Loader2,
   RefreshCw,
   Search,
@@ -13,12 +14,15 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
+import { GithubToolAgentPanel } from './GithubToolAgentPanel';
 import { COMPANION_PROFILES, type CompanionId } from '../data/seedData';
 import {
+  buildOfflineToolsCatalogFallback,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
   formatToolOsRepoLabel,
   getToolOsRepo,
+  normalizePlatyPiToolsCatalogResponse,
   PLATYPI_TOOL_CATALOG,
   PLATYPI_TOOL_CATEGORIES,
   type PlatyPiOsRepoFilter,
@@ -54,6 +58,8 @@ export interface ToolsArsenalLabProps {
     bondDelta: number;
     summary: string;
   }) => void;
+  onLaunchCliCommand?: (command: string, label?: string) => void;
+  onNavigateTab?: (tabId: string) => void;
 }
 
 type SquadFilterMode = 'all' | 'multi' | 'solo';
@@ -100,7 +106,10 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
   onLaunchTool,
   onEnableFullToolAccess,
   onRecordDeploymentReward,
+  onLaunchCliCommand,
+  onNavigateTab,
 }) => {
+  const [arsenalMode, setArsenalMode] = useState<'suites' | 'github'>('suites');
   const [query, setQuery] = useState<string>('');
   const [category, setCategory] = useState<'All' | PlatyPiToolCategory>('All');
   const [osRepoFilter, setOsRepoFilter] = useState<PlatyPiOsRepoFilter>('all');
@@ -125,11 +134,16 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     try {
       const res = await fetch('/api/tools/catalog', { cache: 'no-store' });
       if (res.ok) {
-        const data = (await res.json()) as PlatyPiToolsCatalogResponse;
-        setProbeData(data);
+        const raw = (await res.json()) as unknown;
+        const normalized = normalizePlatyPiToolsCatalogResponse(raw);
+        if (normalized) {
+          setProbeData(normalized);
+          return;
+        }
       }
+      setProbeData((prev) => prev ?? buildOfflineToolsCatalogFallback());
     } catch {
-      // Non-blocking fallback
+      setProbeData((prev) => prev ?? buildOfflineToolsCatalogFallback());
     } finally {
       setProbing(false);
     }
@@ -266,7 +280,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     [selectedTool, permissionPolicy, safeMode]
   );
 
-  const selectedHostProbe = probeData?.toolStatus[selectedTool.id];
+  const selectedHostProbe = probeData?.toolStatus?.[selectedTool.id];
 
   const executeDeployment = useCallback(
     async (
@@ -312,7 +326,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
             cliOutputPreview = `Safe check queued: ${targetTool.cliStarterCommand}`;
           }
         } else if (mode === 'full-gotchi') {
-          const hostInfo = probeData?.toolStatus[targetTool.id];
+          const hostInfo = probeData?.toolStatus?.[targetTool.id];
           cliOutputPreview =
             hostInfo?.hostStatus === 'host-ready'
               ? `Verified host binaries ready (${hostInfo.installedBinaries.join(', ')}) and pre-staged ${targetTool.name} workspace.`
@@ -398,16 +412,55 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void fetchProbe()}
-              disabled={probing}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A3748] bg-[#0B0F14] hover:border-[#14B8A6] text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Tools arsenal mode"
+              className="inline-flex items-center gap-1 p-1 rounded-lg border border-[#2A3748] bg-[#0B0F14]"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#5EEAD4] ${probing ? 'animate-spin' : ''}`} />
-              <span>{probing ? 'Scanning PATH…' : 'Re-Probe Binaries'}</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={arsenalMode === 'suites'}
+                data-testid="tools-mode-suites"
+                onClick={() => setArsenalMode('suites')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  arsenalMode === 'suites'
+                    ? 'bg-[#14B8A6] text-[#041412]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                Kali &amp; Parrot Suites
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={arsenalMode === 'github'}
+                data-testid="tools-mode-github"
+                onClick={() => setArsenalMode('github')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  arsenalMode === 'github'
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                GitHub Tool Discovery
+              </button>
+            </div>
+
+            {arsenalMode === 'suites' && (
+              <button
+                type="button"
+                onClick={() => void fetchProbe()}
+                disabled={probing}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A3748] bg-[#0B0F14] hover:border-[#14B8A6] text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#5EEAD4] ${probing ? 'animate-spin' : ''}`} />
+                <span>{probing ? 'Scanning PATH…' : 'Re-Probe Binaries'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -422,8 +475,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
               {summaryCounts.total} Tools
             </div>
             <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-              {probeData
-                ? `${probeData.summary.binariesDetected} / ${probeData.summary.binariesChecked} host binaries ready`
+              {probeData?.summary
+                ? `${probeData.summary.binariesDetected ?? 0} / ${probeData.summary.binariesChecked ?? 0} host binaries ready`
                 : 'Checking host binaries…'}
             </div>
           </div>
@@ -465,7 +518,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
           </div>
         </div>
 
-        {/* FILTER & SEARCH CONTROLS */}
+        {/* FILTER & SEARCH CONTROLS (SUITES MODE) */}
+        {arsenalMode === 'suites' && (
         <div className="pt-4 border-t border-[var(--cp-border)] space-y-3">
           <div className="flex flex-col lg:flex-row gap-3">
             <div className="relative flex-1 min-w-0">
@@ -646,9 +700,28 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
             })}
           </div>
         </div>
+        )}
       </section>
 
-      {/* MAIN 12-COLUMN SPLIT: TOOL DIRECTORY (LEFT) + DEPLOYMENT CONSOLE (RIGHT) */}
+      {arsenalMode === 'github' ? (
+        <GithubToolAgentPanel
+          activeCompanion={activeCompanion}
+          onSelectCompanion={onSelectCompanion}
+          onLaunchCliCommand={onLaunchCliCommand}
+          onNavigateTab={onNavigateTab}
+          onRewardAgentMastery={(payload) =>
+            onRecordDeploymentReward({
+              toolName: payload.toolName,
+              mode: 'assisted',
+              deployedGotchis: [payload.companionId],
+              xpPerGotchi: payload.xpEarned,
+              bondDelta: payload.bondDelta,
+              summary: payload.summary,
+            })
+          }
+        />
+      ) : (
+      /* MAIN 12-COLUMN SPLIT: TOOL DIRECTORY (LEFT) + DEPLOYMENT CONSOLE (RIGHT) */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: ALL TOOLS LIST WITH 6-GOTCHI PROFICIENCY BARS */}
         <section className="xl:col-span-7 space-y-3" aria-label="Available PlatyPiOS tools">
@@ -689,7 +762,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
               {filteredTools.map((tool) => {
                 const profile = allProfiles[tool.id];
                 const isSelected = selectedTool.id === tool.id;
-                const hostProbe = probeData?.toolStatus[tool.id];
+                const hostProbe = probeData?.toolStatus?.[tool.id];
                 const repo = getToolOsRepo(tool);
                 const repoLabel = formatToolOsRepoLabel(repo);
                 const hostText =
@@ -1293,6 +1366,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
           )}
         </aside>
       </div>
+      )}
     </div>
   );
 };

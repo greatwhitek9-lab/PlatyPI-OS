@@ -241,6 +241,12 @@ describe('releasePipeline', () => {
       'Offline shim must include schema-complete responses for Wireshark status and Wi-Fi adapter findings'
     );
     assert.ok(
+      indexHtml.includes('/api/tools/catalog') &&
+        indexHtml.includes('"binariesDetected":0') &&
+        indexHtml.includes('"toolStatus":{'),
+      'Offline shim must handle /api/tools/catalog with valid summary.binariesDetected and toolStatus'
+    );
+    assert.ok(
       indexHtml.includes('data-platypi-boot-shell="1"') && indexHtml.includes('Loading Offline Companion...'),
       'Offline APK index.html must render an immediate visible boot shell instead of an empty root'
     );

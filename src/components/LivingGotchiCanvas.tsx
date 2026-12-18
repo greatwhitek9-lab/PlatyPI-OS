@@ -48,7 +48,8 @@ function isReducedMotionActive(): boolean {
   if (typeof window === 'undefined') return false;
   const mediaReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const attrReduced = document.documentElement.getAttribute('data-reduced-motion') === 'on';
-  return Boolean(mediaReduced || attrReduced);
+  const safeModeQuery = window.location.search.includes('safeMode=1');
+  return Boolean(mediaReduced || attrReduced || safeModeQuery);
 }
 
 function getActionDurationMs(action: LivingActionState): number {

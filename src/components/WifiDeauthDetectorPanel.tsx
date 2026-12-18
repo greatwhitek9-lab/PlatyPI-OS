@@ -23,6 +23,10 @@ import {
   updateDeauthThreshold,
 } from '../utils/deauthDetectorLogic';
 import { downloadTextFile } from '../utils/browserDownload';
+import {
+  playSoundCue,
+  shouldEmitRadarWarningPulse,
+} from '../utils/soundEffectsEngine';
 
 interface WifiDeauthDetectorPanelProps {
   onCaptureCollected?: (capture: CaptureRecord, rewardKey: string) => number;
@@ -58,6 +62,8 @@ export const WifiDeauthDetectorPanel: React.FC<WifiDeauthDetectorPanelProps> = (
   const tickRef = useRef(0);
   const profileRef = useRef(profileId);
   profileRef.current = profileId;
+  const prevWarningLevelRef = useRef<'clear' | 'elevated' | 'critical'>('clear');
+  const lastRadarPulseMsRef = useRef<number>(0);
 
   const activeProfile = useMemo(
     () =>
@@ -83,6 +89,24 @@ export const WifiDeauthDetectorPanel: React.FC<WifiDeauthDetectorPanelProps> = (
     }, 1000);
     return () => window.clearInterval(timer);
   }, [isRunning]);
+
+  useEffect(() => {
+    const level = detectorState.assessment.level;
+    const prevLevel = prevWarningLevelRef.current;
+    prevWarningLevelRef.current = level;
+    if (level !== 'elevated' && level !== 'critical') return;
+
+    const nowMs = Date.now();
+    if (!shouldEmitRadarWarningPulse(lastRadarPulseMsRef.current, nowMs, level, prevLevel)) {
+      return;
+    }
+    lastRadarPulseMsRef.current = nowMs;
+    playSoundCue(
+      level === 'critical' ? 'radar-warning-critical' : 'radar-warning-elevated',
+      undefined,
+      { skipIfSuspended: true }
+    );
+  }, [detectorState.assessment.level, detectorState.totalMgmtFrames]);
 
   const handleToggleRunning = () => {
     if (!isRunning) {

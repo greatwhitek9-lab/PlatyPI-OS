@@ -366,6 +366,8 @@ truncate -s +512M "$OUT_IMG"
 parted -s "$OUT_IMG" resizepart 2 100%
 
 LOOP_DEV="$(losetup --find --show --partscan "$OUT_IMG")"
+partprobe "$LOOP_DEV" 2>/dev/null || true
+udevadm settle 2>/dev/null || sleep 1
 cleanup() {
   sync || true
   umount "$WORK_DIR/mnt/boot" 2>/dev/null || true
@@ -587,7 +589,11 @@ jobs:
 
       - name: Install dependencies & build PlatyPi release bundle
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
           npm run build
 
       - name: Install Raspberry Pi OS image tooling

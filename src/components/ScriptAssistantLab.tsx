@@ -51,10 +51,13 @@ import {
   StandbyVaultState,
 } from './HybridRouterPanel';
 import {
-  AI_BRAIN_TIER_SPECS,
   AI_BRAIN_TIER_STORAGE_KEY,
   type AiBrainTier,
+  buildZeroCostGotchiReply,
+  HYBRID_ROUTING_MODE_STORAGE_KEY,
+  isPlaceholderExplanation,
   normalizeAiBrainTier,
+  normalizeHybridRoutingMode,
 } from '../utils/aiCostSaverLogic';
 import { CommandConversionTablePanel } from './CommandConversionTablePanel';
 
@@ -148,18 +151,77 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
       return 'stock';
     }
   });
-  const [routingMode, setRoutingMode] = useState<HybridRoutingMode>(() =>
-    aiBrainTier === 'upgraded' ? 'auto' : 'local-only'
-  );
-  const handleChangeAiBrainTier = (nextTier: AiBrainTier) => {
-    setAiBrainTier(nextTier);
-    setRoutingMode(AI_BRAIN_TIER_SPECS[nextTier].defaultRoutingMode);
+  const [routingMode, setRoutingMode] = useState<HybridRoutingMode>(() => {
     try {
-      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, nextTier);
+      return normalizeHybridRoutingMode(
+        window.localStorage.getItem(HYBRID_ROUTING_MODE_STORAGE_KEY),
+        'auto'
+      );
+    } catch {
+      return 'auto';
+    }
+  });
+  const handleChangeRoutingMode = (nextMode: HybridRoutingMode) => {
+    setRoutingMode(nextMode);
+    try {
+      window.localStorage.setItem(HYBRID_ROUTING_MODE_STORAGE_KEY, nextMode);
+      window.dispatchEvent(
+        new CustomEvent('platypi:routing-mode-changed', { detail: nextMode })
+      );
     } catch {
       // Ignore storage restrictions
     }
+    if (nextMode === 'cloud-heavy' && aiBrainTier !== 'upgraded') {
+      setAiBrainTier('upgraded');
+      try {
+        window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, 'upgraded');
+        window.dispatchEvent(
+          new CustomEvent('platypi:ai-brain-tier-changed', { detail: 'upgraded' })
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
   };
+  const handleChangeAiBrainTier = (nextTier: AiBrainTier) => {
+    setAiBrainTier(nextTier);
+    try {
+      window.localStorage.setItem(AI_BRAIN_TIER_STORAGE_KEY, nextTier);
+      window.dispatchEvent(
+        new CustomEvent('platypi:ai-brain-tier-changed', { detail: nextTier })
+      );
+    } catch {
+      // Ignore storage restrictions
+    }
+    if (nextTier === 'stock' && routingMode === 'cloud-heavy') {
+      handleChangeRoutingMode('auto');
+    } else if (nextTier === 'upgraded' && routingMode === 'local-only') {
+      handleChangeRoutingMode('auto');
+    }
+  };
+  useEffect(() => {
+    const onRoutingChanged = (e: Event) => {
+      setRoutingMode(normalizeHybridRoutingMode((e as CustomEvent<unknown>).detail, 'auto'));
+    };
+    const onTierChanged = (e: Event) => {
+      setAiBrainTier(normalizeAiBrainTier((e as CustomEvent<unknown>).detail));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HYBRID_ROUTING_MODE_STORAGE_KEY) {
+        setRoutingMode(normalizeHybridRoutingMode(e.newValue, 'auto'));
+      } else if (e.key === AI_BRAIN_TIER_STORAGE_KEY) {
+        setAiBrainTier(normalizeAiBrainTier(e.newValue));
+      }
+    };
+    window.addEventListener('platypi:routing-mode-changed', onRoutingChanged);
+    window.addEventListener('platypi:ai-brain-tier-changed', onTierChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('platypi:routing-mode-changed', onRoutingChanged);
+      window.removeEventListener('platypi:ai-brain-tier-changed', onTierChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const [sensitiveData, setSensitiveData] = useState(false);
   const [preferredOllamaModels, setPreferredOllamaModels] = useState<
     Partial<Record<GotchiActorId, string>>
@@ -504,23 +566,40 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
         return;
       }
 
+      const offlineSupplement = buildZeroCostGotchiReply({
+        prompt: cleaned,
+        companionId: castRes.actorId,
+        targetLanguage: lang,
+      });
       const nextCode = typeof data.code === 'string' ? data.code : '';
       const engineLabel = data?.routeInfo?.engineLabel || 'Frontier Cloud API (Gemini)';
       const redactedCount = Number(data?.routeInfo?.redactionCount) || 0;
-      setScriptTitle(data.title || 'Defensive Diagnostic Script');
+      const rawExpl = [data.explanation, data.answer, data.response, data.summary, data.guidance]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .find((v) => v.length > 0 && !isPlaceholderExplanation(v));
+      const resolvedExplanation =
+        rawExpl && rawExpl.length >= 16 ? rawExpl : offlineSupplement.explanation;
+      const rawTitle = typeof data.title === 'string' ? data.title.trim() : '';
+      setScriptTitle(
+        rawTitle && !isPlaceholderExplanation(rawTitle) ? rawTitle : offlineSupplement.title
+      );
       setScriptSource(`${actorInfo.name} · ${engineLabel}`);
       setLastRouteSummary(
         redactedCount > 0 ? `Last: ${engineLabel} (${redactedCount} redacted)` : `Last: ${engineLabel}`
       );
       setRedirected(Boolean(data.redirected));
-      setScriptExplanation(data.explanation || '');
+      setScriptExplanation(resolvedExplanation);
       setLastActorLine(
-        data.explanation
-          ? `${actorInfo.name}: "${String(data.explanation).slice(0, 140)}${String(data.explanation).length > 140 ? '...' : ''}"`
-          : `${actorInfo.name} finished generating your ${lang} script.`
+        resolvedExplanation
+          ? `${actorInfo.name}: "${resolvedExplanation.slice(0, 140)}${resolvedExplanation.length > 140 ? '...' : ''}"`
+          : `${actorInfo.name} finished generating your ${lang} response.`
       );
       setEditorCode(nextCode);
-      setWindowsNotes(Array.isArray(data.safetyChecklist) ? data.safetyChecklist : []);
+      setWindowsNotes(
+        Array.isArray(data.safetyChecklist) && data.safetyChecklist.length > 0
+          ? data.safetyChecklist
+          : offlineSupplement.safetyChecklist
+      );
       setSimulation(simulateScriptExecution(nextCode, lang));
       setStatusNotice(`${actorInfo.name} routed via ${engineLabel} (${lang}) and verified in the Dry-Run Sandbox.`);
 
@@ -767,7 +846,7 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
             aiBrainTier={aiBrainTier}
             onChangeAiBrainTier={handleChangeAiBrainTier}
             routingMode={routingMode}
-            onChangeRoutingMode={setRoutingMode}
+            onChangeRoutingMode={handleChangeRoutingMode}
             sensitiveData={sensitiveData}
             onToggleSensitiveData={setSensitiveData}
             status={routerStatus}

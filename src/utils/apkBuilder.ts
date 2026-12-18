@@ -379,6 +379,7 @@ export function buildAndroidManifestAxml(options: {
     { name: 'versionCode', id: 0x0101021b },
     { name: 'versionName', id: 0x0101021c },
     { name: 'targetSdkVersion', id: 0x01010270 },
+    { name: 'maxSdkVersion', id: 0x01010271 },
     { name: 'required', id: 0x0101028e },
     { name: 'hardwareAccelerated', id: 0x010102d3 },
     { name: 'usesCleartextTraffic', id: 0x010104ec },
@@ -413,6 +414,8 @@ export function buildAndroidManifestAxml(options: {
   strIndex('android.permission.INTERNET');
   strIndex('android.permission.ACCESS_NETWORK_STATE');
   strIndex('android.permission.ACCESS_WIFI_STATE');
+  strIndex('android.permission.READ_EXTERNAL_STORAGE');
+  strIndex('android.permission.WRITE_EXTERNAL_STORAGE');
   strIndex(activityClass);
   strIndex('android.intent.action.MAIN');
   strIndex('android.intent.category.LAUNCHER');
@@ -532,8 +535,20 @@ export function buildAndroidManifestAxml(options: {
   ]);
   pushEndTag('uses-permission');
 
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.READ_EXTERNAL_STORAGE' },
+    { ns: ANDROID_NS, name: 'maxSdkVersion', type: 'int', value: 32 },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.WRITE_EXTERNAL_STORAGE' },
+    { ns: ANDROID_NS, name: 'maxSdkVersion', type: 'int', value: 28 },
+  ]);
+  pushEndTag('uses-permission');
+
   pushStartTag('application', [
-    { ns: ANDROID_NS, name: 'theme', type: 'ref', value: 0x01030129 }, // @android:style/Theme.DeviceDefault.NoActionBar
+    { ns: ANDROID_NS, name: 'theme', type: 'ref', value: 0x7f040000 }, // @style/AppTheme
     { ns: ANDROID_NS, name: 'label', type: 'ref', value: 0x7f020000 }, // @string/app_name
     { ns: ANDROID_NS, name: 'icon', type: 'ref', value: 0x7f010000 }, // @mipmap/ic_launcher
     { ns: ANDROID_NS, name: 'hardwareAccelerated', type: 'bool', value: true },
@@ -542,11 +557,12 @@ export function buildAndroidManifestAxml(options: {
   ]);
 
   pushStartTag('activity', [
+    { ns: ANDROID_NS, name: 'theme', type: 'ref', value: 0x7f040000 }, // @style/AppTheme
     { ns: ANDROID_NS, name: 'name', type: 'string', value: activityClass },
     { ns: ANDROID_NS, name: 'exported', type: 'bool', value: true },
     { ns: ANDROID_NS, name: 'launchMode', type: 'int', value: 1 }, // singleTop
-    // orientation (0x0080) | screenSize (0x0400) | keyboardHidden (0x0020) = 0x04a0
-    { ns: ANDROID_NS, name: 'configChanges', type: 'int', value: 0x04a0 },
+    // orientation (0x0080) | screenSize (0x0400) | keyboardHidden (0x0020) | screenLayout (0x0100) | smallestScreenSize (0x0800) | uiMode (0x0200) | density (0x1000) = 0x1fa0
+    { ns: ANDROID_NS, name: 'configChanges', type: 'int', value: 0x1fa0 },
   ]);
   pushStartTag('intent-filter', []);
   pushStartTag('action', [
@@ -701,24 +717,26 @@ export function buildUsbDeviceFilterXmlAxml(): Buffer {
 // ============================================================================
 
 export function buildResourcesArsc(packageId: string, appName: string): Buffer {
-  const iconResPath = 'res/mipmap-xxxhdpi-v4/ic_launcher.png';
+  const iconMdpiPath = 'res/mipmap-mdpi-v4/ic_launcher.png';
+  const iconHdpiPath = 'res/mipmap-hdpi-v4/ic_launcher.png';
+  const iconXhdpiPath = 'res/mipmap-xhdpi-v4/ic_launcher.png';
+  const iconXxhdpiPath = 'res/mipmap-xxhdpi-v4/ic_launcher.png';
+  const iconXxxhdpiPath = 'res/mipmap-xxxhdpi-v4/ic_launcher.png';
   const deviceFilterPath = 'res/xml/device_filter.xml';
-  const globalStringPool = buildUtf16StringPoolChunk([iconResPath, appName, deviceFilterPath]);
-  const typeStringsPool = buildUtf16StringPoolChunk(['mipmap', 'string', 'xml']);
-  const keyStringsPool = buildUtf16StringPoolChunk(['ic_launcher', 'app_name', 'device_filter']);
 
-  const buildTypeGroup = (typeId: number, keyIdx: number, globalStrIdx: number): Buffer => {
-    // ResTable_typeSpec (0x0202)
-    const spec = Buffer.alloc(20);
-    spec.writeUInt16LE(0x0202, 0);
-    spec.writeUInt16LE(16, 2);
-    spec.writeUInt32LE(20, 4);
-    spec.writeUInt8(typeId, 8);
-    spec.writeUInt8(0, 9);
-    spec.writeUInt16LE(0, 10);
-    spec.writeUInt32LE(1, 12); // entryCount
-    spec.writeUInt32LE(0, 16); // default spec flags
+  const globalStringPool = buildUtf16StringPoolChunk([
+    iconMdpiPath,    // 0
+    iconHdpiPath,    // 1
+    iconXhdpiPath,   // 2
+    iconXxhdpiPath,  // 3
+    iconXxxhdpiPath, // 4
+    appName,         // 5
+    deviceFilterPath,// 6
+  ]);
+  const typeStringsPool = buildUtf16StringPoolChunk(['mipmap', 'string', 'xml', 'style']);
+  const keyStringsPool = buildUtf16StringPoolChunk(['ic_launcher', 'app_name', 'device_filter', 'AppTheme']);
 
+  const buildTypeChunk = (typeId: number, keyIdx: number, globalStrIdx: number, density: number): Buffer => {
     // ResTable_type (0x0201)
     const configSize = 64;
     const typeHeaderSize = 20 + configSize; // 84
@@ -736,11 +754,15 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
     typeBuf.writeUInt32LE(1, 12); // entryCount
     typeBuf.writeUInt32LE(typeHeaderSize + entryTableSize, 16); // entriesStart
     typeBuf.writeUInt32LE(configSize, 20); // ResTable_config.size = 64
+    if (density > 0) {
+      // ResTable_config.density sits at offset 14 (0x0E) inside ResTable_config (20 + 14 = 34)
+      typeBuf.writeUInt16LE(density, 34);
+    }
     typeBuf.writeUInt32LE(0, typeHeaderSize); // entry offset 0
 
     const eOff = typeHeaderSize + entryTableSize;
     typeBuf.writeUInt16LE(8, eOff); // ResTable_entry.size
-    typeBuf.writeUInt16LE(0, eOff + 2); // flags
+    typeBuf.writeUInt16LE(0x0002, eOff + 2); // FLAG_PUBLIC
     typeBuf.writeUInt32LE(keyIdx, eOff + 4); // key index in keyStringsPool
 
     typeBuf.writeUInt16LE(8, eOff + 8); // Res_value.size
@@ -748,17 +770,111 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
     typeBuf.writeUInt8(0x03, eOff + 11); // TYPE_STRING
     typeBuf.writeUInt32LE(globalStrIdx, eOff + 12);
 
+    return typeBuf;
+  };
+
+  const buildTypeGroup = (
+    typeId: number,
+    keyIdx: number,
+    variants: Array<{ density: number; globalStrIdx: number }>,
+    specFlags = 0
+  ): Buffer => {
+    // ResTable_typeSpec (0x0202)
+    const spec = Buffer.alloc(20);
+    spec.writeUInt16LE(0x0202, 0);
+    spec.writeUInt16LE(16, 2);
+    spec.writeUInt32LE(20, 4);
+    spec.writeUInt8(typeId, 8);
+    spec.writeUInt8(0, 9);
+    spec.writeUInt16LE(0, 10);
+    spec.writeUInt32LE(1, 12); // entryCount
+    spec.writeUInt32LE(specFlags >>> 0, 16);
+
+    const typeChunks = variants.map((v) => buildTypeChunk(typeId, keyIdx, v.globalStrIdx, v.density));
+    return Buffer.concat([spec, ...typeChunks]);
+  };
+
+  const buildStyleTypeGroup = (typeId: number, keyIdx: number): Buffer => {
+    const spec = Buffer.alloc(20);
+    spec.writeUInt16LE(0x0202, 0);
+    spec.writeUInt16LE(16, 2);
+    spec.writeUInt32LE(20, 4);
+    spec.writeUInt8(typeId, 8);
+    spec.writeUInt8(0, 9);
+    spec.writeUInt16LE(0, 10);
+    spec.writeUInt32LE(1, 12); // entryCount
+    spec.writeUInt32LE(0, 16); // default spec flags
+
+    // Style items MUST be sorted by ascending attribute resource ID
+    const styleItems: Array<{ attrId: number; valueType: number; data: number }> = [
+      { attrId: 0x01010031, valueType: 0x1c, data: 0xff090c10 }, // android:colorBackground
+      { attrId: 0x01010054, valueType: 0x1c, data: 0xff090c10 }, // android:windowBackground
+      { attrId: 0x01010056, valueType: 0x12, data: 0xffffffff }, // android:windowNoTitle = true
+      { attrId: 0x010102cd, valueType: 0x12, data: 0x00000000 }, // android:windowActionBar = false
+    ];
+
+    // ResTable_type (0x0201) containing a complex ResTable_map_entry for @style/AppTheme
+    const configSize = 64;
+    const typeHeaderSize = 20 + configSize; // 84
+    const entryTableSize = 4;
+    const mapEntrySize = 16; // ResTable_entry (8) + parent (4) + count (4)
+    const mapItemSize = 12; // ResTable_map: name (4) + Res_value (8)
+    const totalTypeSize = typeHeaderSize + entryTableSize + mapEntrySize + styleItems.length * mapItemSize;
+
+    const typeBuf = Buffer.alloc(totalTypeSize);
+    typeBuf.writeUInt16LE(0x0201, 0);
+    typeBuf.writeUInt16LE(typeHeaderSize, 2);
+    typeBuf.writeUInt32LE(totalTypeSize, 4);
+    typeBuf.writeUInt8(typeId, 8);
+    typeBuf.writeUInt8(0, 9);
+    typeBuf.writeUInt16LE(0, 10);
+    typeBuf.writeUInt32LE(1, 12); // entryCount
+    typeBuf.writeUInt32LE(typeHeaderSize + entryTableSize, 16); // entriesStart
+    typeBuf.writeUInt32LE(configSize, 20); // ResTable_config.size = 64
+    typeBuf.writeUInt32LE(0, typeHeaderSize); // entry offset 0
+
+    const eOff = typeHeaderSize + entryTableSize;
+    typeBuf.writeUInt16LE(mapEntrySize, eOff); // ResTable_map_entry.size = 16
+    typeBuf.writeUInt16LE(0x0003, eOff + 2); // FLAG_COMPLEX | FLAG_PUBLIC
+    typeBuf.writeUInt32LE(keyIdx, eOff + 4); // key index in keyStringsPool ('AppTheme')
+    typeBuf.writeUInt32LE(0x0103022e, eOff + 8); // parent = @android:style/Theme.Material.NoActionBar
+    typeBuf.writeUInt32LE(styleItems.length, eOff + 12);
+
+    for (let i = 0; i < styleItems.length; i++) {
+      const item = styleItems[i];
+      const mOff = eOff + mapEntrySize + i * mapItemSize;
+      typeBuf.writeUInt32LE(item.attrId >>> 0, mOff);
+      typeBuf.writeUInt16LE(8, mOff + 4); // Res_value.size
+      typeBuf.writeUInt8(0, mOff + 6); // res0
+      typeBuf.writeUInt8(item.valueType, mOff + 7);
+      typeBuf.writeUInt32LE(item.data >>> 0, mOff + 8);
+    }
+
     return Buffer.concat([spec, typeBuf]);
   };
 
-  const mipmapGroup = buildTypeGroup(1, 0, 0); // 0x7f010000 -> iconResPath
-  const stringGroup = buildTypeGroup(2, 1, 1); // 0x7f020000 -> appName
-  const xmlGroup = buildTypeGroup(3, 2, 2); // 0x7f030000 -> deviceFilterPath
+  // Multi-density mipmap configs prevent Android 12-16 SplashScreen / OneUI from 4x upscaling 512px PNG to 2048px
+  const mipmapGroup = buildTypeGroup(
+    1,
+    0,
+    [
+      { density: 0, globalStrIdx: 0 },
+      { density: 160, globalStrIdx: 0 },
+      { density: 240, globalStrIdx: 1 },
+      { density: 320, globalStrIdx: 2 },
+      { density: 480, globalStrIdx: 3 },
+      { density: 640, globalStrIdx: 4 },
+    ],
+    0x0100 // ACONFIGURATION_DENSITY
+  );
+  const stringGroup = buildTypeGroup(2, 1, [{ density: 0, globalStrIdx: 5 }]); // 0x7f020000 -> appName
+  const xmlGroup = buildTypeGroup(3, 2, [{ density: 0, globalStrIdx: 6 }]); // 0x7f030000 -> deviceFilterPath
+  const styleGroup = buildStyleTypeGroup(4, 3); // 0x7f040000 -> AppTheme
 
   const pkgHeaderSize = 288;
   const typeStringsOffset = pkgHeaderSize;
   const keyStringsOffset = typeStringsOffset + typeStringsPool.length;
-  const pkgBody = Buffer.concat([typeStringsPool, keyStringsPool, mipmapGroup, stringGroup, xmlGroup]);
+  const pkgBody = Buffer.concat([typeStringsPool, keyStringsPool, mipmapGroup, stringGroup, xmlGroup, styleGroup]);
   const pkgTotalSize = pkgHeaderSize + pkgBody.length;
 
   const pkgHeader = Buffer.alloc(pkgHeaderSize);
@@ -768,9 +884,9 @@ export function buildResourcesArsc(packageId: string, appName: string): Buffer {
   pkgHeader.writeUInt32LE(0x7f, 8); // package id
   Buffer.from(packageId.slice(0, 127), 'utf16le').copy(pkgHeader, 12);
   pkgHeader.writeUInt32LE(typeStringsOffset, 268);
-  pkgHeader.writeUInt32LE(3, 272); // lastPublicType
+  pkgHeader.writeUInt32LE(4, 272); // lastPublicType
   pkgHeader.writeUInt32LE(keyStringsOffset, 276);
-  pkgHeader.writeUInt32LE(3, 280); // lastPublicKey
+  pkgHeader.writeUInt32LE(4, 280); // lastPublicKey
   pkgHeader.writeUInt32LE(0, 284); // typeIdOffset
 
   const pkgChunk = Buffer.concat([pkgHeader, pkgBody]);

@@ -20,12 +20,14 @@ export type PlatyPiWorkspaceTabId =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'akademia'
   | 'bounty'
   | 'arena'
   | 'terminal'
   | 'openwrt'
   | 'tor'
   | 'drivers'
+  | 'hardware'
   | 'assistant'
   | 'api-keys'
   | 'flash-drive'
@@ -529,6 +531,31 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     probeBinaries: ['man'],
     pi5AptPackages: ['man-db'],
     keywords: ['guide', 'docs', 'manual', 'help', 'handbook', 'accessibility', 'tutorial'],
+  },
+  {
+    id: 'akademia-unified-campus',
+    name: 'Akademia Cyber Academy & Warfare Campus',
+    osRepo: 'platypios',
+    tabId: 'akademia',
+    category: 'AI & Companion',
+    summary: 'Unified training tab: OSINT Academy, cert courses & quizzes, Monthly CTF Arena, hardware field exercises, 2-player sandbox, and 6v6 Blue vs Red Cyber Range.',
+    requiredPermissions: [],
+    probeBinaries: ['dig', 'whois'],
+    pi5AptPackages: ['dnsutils', 'whois'],
+    keywords: ['akademia', 'academy', 'osint', 'ctf', 'courses', 'certifications', 'quiz', 'sandbox', 'warfare', '6v6', 'drills'],
+  },
+  {
+    id: 'github-repo-agent-discovery',
+    name: 'Gotchi GitHub Repository Tool Discovery & Mastery',
+    osRepo: 'platypios',
+    tabId: 'tools',
+    category: 'CLI & Automation',
+    summary: 'Allows Gotchi agents to search GitHub.com repositories, inspect READMEs, master modern open-source tools, and implement better tools for the active job.',
+    requiredPermissions: ['networkAccess', 'scriptExecution'],
+    probeBinaries: ['git', 'curl', 'python3'],
+    pi5AptPackages: ['git', 'curl', 'python3'],
+    cliStarterCommand: 'git --version',
+    keywords: ['github', 'repo', 'repositories', 'agent', 'mastery', 'nuclei', 'subfinder', 'bettercap', 'binwalk', 'tools'],
   },
 
   // --- Complete Kali Linux & Parrot OS Arsenal (PlatyPiOS-Wrapped Titles) ---
@@ -1088,3 +1115,119 @@ export function collectUniqueProbeBinaries(
   }
   return Array.from(set).sort();
 }
+
+export function buildOfflineToolsCatalogFallback(
+  platform = 'offline',
+  arch = 'browser',
+  tools: PlatyPiToolSpec[] = PLATYPI_TOOL_CATALOG
+): PlatyPiToolsCatalogResponse {
+  const uniqueBinaries = collectUniqueProbeBinaries(tools);
+  const binaries: Record<string, ProbedBinaryResult> = {};
+  for (const bin of uniqueBinaries) {
+    binaries[bin] = {
+      binary: bin,
+      installed: false,
+      resolvedPath: null,
+      versionHint: null,
+    };
+  }
+
+  const toolStatus: Record<string, PlatyPiToolHostProbeStatus> = {};
+  let webReadyCount = 0;
+  let installOnPi5Count = 0;
+
+  for (const tool of tools) {
+    if (tool.probeBinaries.length === 0) {
+      toolStatus[tool.id] = {
+        toolId: tool.id,
+        hostStatus: 'web-ready',
+        installedBinaries: [],
+        missingBinaries: [],
+      };
+      webReadyCount += 1;
+    } else {
+      toolStatus[tool.id] = {
+        toolId: tool.id,
+        hostStatus: 'install-on-pi5',
+        installedBinaries: [],
+        missingBinaries: [...tool.probeBinaries],
+      };
+      installOnPi5Count += 1;
+    }
+  }
+
+  return {
+    checkedAt: new Date().toISOString(),
+    platform,
+    arch,
+    summary: {
+      totalTools: tools.length,
+      hostReadyCount: 0,
+      webReadyCount,
+      installOnPi5Count,
+      binariesChecked: uniqueBinaries.length,
+      binariesDetected: 0,
+    },
+    binaries,
+    toolStatus,
+  };
+}
+
+export function normalizePlatyPiToolsCatalogResponse(
+  payload: unknown
+): PlatyPiToolsCatalogResponse | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const raw = payload as Record<string, unknown>;
+  if (raw.ok === false) {
+    return null;
+  }
+  const rawSummary = raw.summary;
+  if (!rawSummary || typeof rawSummary !== 'object' || Array.isArray(rawSummary)) {
+    return null;
+  }
+  const summaryObj = rawSummary as Record<string, unknown>;
+  const binariesDetected = Number(summaryObj.binariesDetected);
+  const binariesChecked = Number(summaryObj.binariesChecked);
+  if (!Number.isFinite(binariesDetected) || !Number.isFinite(binariesChecked)) {
+    return null;
+  }
+
+  const binaries =
+    raw.binaries && typeof raw.binaries === 'object' && !Array.isArray(raw.binaries)
+      ? (raw.binaries as Record<string, ProbedBinaryResult>)
+      : {};
+  const toolStatus =
+    raw.toolStatus && typeof raw.toolStatus === 'object' && !Array.isArray(raw.toolStatus)
+      ? (raw.toolStatus as Record<string, PlatyPiToolHostProbeStatus>)
+      : {};
+
+  return {
+    checkedAt:
+      typeof raw.checkedAt === 'string' && raw.checkedAt.length > 0
+        ? raw.checkedAt
+        : new Date().toISOString(),
+    platform: typeof raw.platform === 'string' && raw.platform.length > 0 ? raw.platform : 'unknown',
+    arch: typeof raw.arch === 'string' && raw.arch.length > 0 ? raw.arch : 'unknown',
+    summary: {
+      totalTools: Number.isFinite(Number(summaryObj.totalTools))
+        ? Number(summaryObj.totalTools)
+        : PLATYPI_TOOL_CATALOG.length,
+      hostReadyCount: Number.isFinite(Number(summaryObj.hostReadyCount))
+        ? Number(summaryObj.hostReadyCount)
+        : 0,
+      webReadyCount: Number.isFinite(Number(summaryObj.webReadyCount))
+        ? Number(summaryObj.webReadyCount)
+        : 0,
+      installOnPi5Count: Number.isFinite(Number(summaryObj.installOnPi5Count))
+        ? Number(summaryObj.installOnPi5Count)
+        : 0,
+      binariesChecked,
+      binariesDetected,
+    },
+    binaries,
+    toolStatus,
+  };
+}
+

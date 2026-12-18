@@ -134,7 +134,7 @@ const CLIENT_CRC_TABLE = (() => {
   return table;
 })();
 
-function computeClientCrc32(data: Uint8Array): number {
+export function computeClientCrc32(data: Uint8Array): number {
   let crc = 0xffffffff;
   for (let i = 0; i < data.length; i++) {
     crc = CLIENT_CRC_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
@@ -269,12 +269,146 @@ function buildApkZipFallback(
   }
 }
 
+export interface NativeAndroidStorageBridge {
+  saveToDownloads?: (filename: string, base64Content: string, mimeType: string) => string;
+  beginFileSave?: (filename: string, mimeType: string) => string;
+  appendFileChunk?: (chunkBase64: string) => string;
+  finishFileSave?: () => string;
+}
+
+export function getNativeAndroidStorageBridge(): NativeAndroidStorageBridge | null {
+  if (typeof window === 'undefined') return null;
+  const anyWin = window as unknown as {
+    Android?: NativeAndroidStorageBridge;
+    PlatyPiUsb?: NativeAndroidStorageBridge;
+  };
+  const bridge = anyWin.Android ?? anyWin.PlatyPiUsb;
+  if (
+    bridge &&
+    (typeof bridge.saveToDownloads === 'function' ||
+      (typeof bridge.beginFileSave === 'function' &&
+        typeof bridge.appendFileChunk === 'function' &&
+        typeof bridge.finishFileSave === 'function'))
+  ) {
+    return bridge;
+  }
+  return null;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const len = bytes.byteLength;
+  const chunkSize = 0x8000;
+  for (let i = 0; i < len; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, len));
+    binary += String.fromCharCode.apply(null, sub as unknown as number[]);
+  }
+  return btoa(binary);
+}
+
+export async function saveToNativeAndroidDownloads(
+  blobOrBytes: Blob | Uint8Array,
+  filename: string,
+  mimeType = 'application/octet-stream'
+): Promise<{ ok: boolean; path?: string; bytes?: number; error?: string }> {
+  const bridge = getNativeAndroidStorageBridge();
+  if (!bridge) {
+    return { ok: false, error: 'Native Android bridge not available' };
+  }
+
+  try {
+    const bytes =
+      blobOrBytes instanceof Uint8Array
+        ? blobOrBytes
+        : new Uint8Array(await blobOrBytes.arrayBuffer());
+
+    // Prefer chunked streaming (256 KiB chunks) to prevent memory pressure on large images
+    if (
+      typeof bridge.beginFileSave === 'function' &&
+      typeof bridge.appendFileChunk === 'function' &&
+      typeof bridge.finishFileSave === 'function'
+    ) {
+      const beginResRaw = bridge.beginFileSave(filename, mimeType);
+      const beginRes = JSON.parse(beginResRaw || '{}') as { ok?: boolean; error?: string; path?: string };
+      if (!beginRes.ok) {
+        return { ok: false, error: beginRes.error || 'Failed to initialize phone Downloads file' };
+      }
+
+      const chunkSize = 256 * 1024; // 256 KiB
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+        const b64 = uint8ArrayToBase64(slice);
+        const appendResRaw = bridge.appendFileChunk(b64);
+        const appendRes = JSON.parse(appendResRaw || '{}') as { ok?: boolean; error?: string };
+        if (!appendRes.ok) {
+          return { ok: false, error: appendRes.error || 'Failed writing file chunk to phone storage' };
+        }
+      }
+
+      const finishResRaw = bridge.finishFileSave();
+      const finishRes = JSON.parse(finishResRaw || '{}') as {
+        ok?: boolean;
+        error?: string;
+        path?: string;
+        bytes?: number;
+      };
+      if (!finishRes.ok) {
+        return { ok: false, error: finishRes.error || 'Failed finalizing saved file in phone Downloads' };
+      }
+      return { ok: true, path: finishRes.path, bytes: finishRes.bytes ?? bytes.length };
+    }
+
+    if (typeof bridge.saveToDownloads === 'function') {
+      const b64 = uint8ArrayToBase64(bytes);
+      const saveResRaw = bridge.saveToDownloads(filename, b64, mimeType);
+      const saveRes = JSON.parse(saveResRaw || '{}') as {
+        ok?: boolean;
+        error?: string;
+        path?: string;
+        bytes?: number;
+      };
+      if (!saveRes.ok) {
+        return { ok: false, error: saveRes.error || 'Failed to save to phone Downloads' };
+      }
+      return { ok: true, path: saveRes.path, bytes: saveRes.bytes ?? bytes.length };
+    }
+
+    return { ok: false, error: 'No supported save method on Android bridge' };
+  } catch (err: unknown) {
+    const error = err instanceof Error ? err.message : String(err);
+    return { ok: false, error };
+  }
+}
+
 export function saveVerifiedDownloadNow(idOrFilename: string, asZipFallback = false): boolean {
   const item = verifiedDownloadStore.get(idOrFilename);
   if (!item || item.status !== 'ready') return false;
   const href = asZipFallback ? item.zipFallbackObjectUrl : item.objectUrl;
   const targetName = asZipFallback ? item.zipFallbackFilename : item.filename;
-  if (!href || !targetName || typeof document === 'undefined' || !document.body) return false;
+  if (!href || !targetName) return false;
+
+  const bridge = getNativeAndroidStorageBridge();
+  if (bridge) {
+    void (async () => {
+      try {
+        const res = await fetch(href);
+        const blob = await res.blob();
+        const saved = await saveToNativeAndroidDownloads(blob, targetName, item.mimeType);
+        if (saved.ok) {
+          upsertVerifiedDownload({
+            ...item,
+            savedAutomatically: true,
+            savedViaFilePicker: true,
+            updatedAt: Date.now(),
+          });
+        }
+      } catch {
+        // Ignore background bridge errors
+      }
+    })();
+  }
+
+  if (typeof document === 'undefined' || !document.body) return true;
   const anchor = document.createElement('a');
   anchor.href = href;
   anchor.download = targetName;
@@ -558,6 +692,11 @@ export function triggerBlobDownload(
   const safeFilename = sanitizeDownloadFilename(filename);
   const objectUrl = existingObjectUrl ?? URL.createObjectURL(blob);
   const hadActiveGesture = hasActiveUserGesture();
+
+  const bridge = getNativeAndroidStorageBridge();
+  if (bridge) {
+    void saveToNativeAndroidDownloads(blob, safeFilename);
+  }
 
   // Always attempt programmatic save so desktop/mobile browsers save immediately even if a
   // multi-chunk transfer lasted longer than 5s; VerifiedDownloadDock + inline controls still

@@ -35,12 +35,14 @@ export type TouchDockTab =
   | 'captures'
   | 'ble-audio'
   | 'defense'
+  | 'akademia'
   | 'bounty'
   | 'arena'
   | 'terminal'
   | 'openwrt'
   | 'tor'
   | 'drivers'
+  | 'hardware'
   | 'assistant'
   | 'api-keys'
   | 'flash-drive'
@@ -82,12 +84,14 @@ const ORDERED_ALL_TABS: TouchDockTab[] = [
   'captures',
   'ble-audio',
   'defense',
+  'akademia',
   'bounty',
   'arena',
   'terminal',
   'openwrt',
   'tor',
   'drivers',
+  'hardware',
   'assistant',
   'api-keys',
   'flash-drive',
@@ -464,7 +468,7 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
                 className="min-h-[48px] px-3 rounded-xl bg-[#26140D] border border-[#E65C2E] text-[#FDBA74] font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 <Usb className="w-4 h-4 text-[#E65C2E]" aria-hidden="true" />
-                <span>Pi 5 USB Flasher</span>
+                <span>Pi 5 OS &amp; Imager</span>
               </button>
               <button
                 type="button"

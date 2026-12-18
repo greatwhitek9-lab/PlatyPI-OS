@@ -69,11 +69,17 @@ describe('androidPackagingLogic', () => {
 
     assert.match(BUILD_APK_SH, /gradlew assembleDebug/);
     assert.match(BUILD_APK_SH, /ic_launcher_foreground\.png/);
+    assert.match(BUILD_APK_SH, /READ_EXTERNAL_STORAGE/);
+    assert.match(BUILD_APK_SH, /WRITE_EXTERNAL_STORAGE/);
     assert.match(BUILD_APK_BAT, /gradlew\.bat assembleDebug/);
     assert.match(BUILD_APK_BAT, /ic_launcher_round\.png/);
+    assert.match(BUILD_APK_BAT, /READ_EXTERNAL_STORAGE/);
+    assert.match(BUILD_APK_BAT, /WRITE_EXTERNAL_STORAGE/);
     assert.match(GITHUB_ACTIONS_BUILD_APK_YML, /upload-artifact@v4/);
     assert.match(GITHUB_ACTIONS_BUILD_APK_YML, /app-debug\.apk/);
     assert.match(GITHUB_ACTIONS_BUILD_APK_YML, /ic_launcher\.png/);
+    assert.match(GITHUB_ACTIONS_BUILD_APK_YML, /READ_EXTERNAL_STORAGE/);
+    assert.match(GITHUB_ACTIONS_BUILD_APK_YML, /WRITE_EXTERNAL_STORAGE/);
     assert.match(TERMUX_ANDROID_START_SH, /portable-server\.mjs/);
     assert.match(TERMUX_ANDROID_START_SH, /install_termux_pkg node nodejs-lts nodejs/);
     assert.ok(TERMUX_ANDROID_START_SH.includes('is_bin_runnable'));

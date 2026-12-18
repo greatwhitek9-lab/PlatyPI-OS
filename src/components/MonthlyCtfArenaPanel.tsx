@@ -25,6 +25,7 @@ import {
   type MonthlyCtfChallenge,
   type MonthlyCtfWorkspaceState,
 } from '../utils/monthlyCtfEngine';
+import { CtfCelebrationParticles } from './CtfCelebrationParticles';
 
 interface MonthlyCtfArenaPanelProps {
   profile: CompanionProfile;
@@ -38,6 +39,10 @@ interface MonthlyCtfArenaPanelProps {
   ) => {
     ok: boolean;
     alreadySolved?: boolean;
+    stageAdvanced?: boolean;
+    currentStageIndex: number;
+    totalStages: number;
+    challengeCompleted?: boolean;
     feedback: string;
     xpAwarded: number;
     epAwarded: number;
@@ -78,8 +83,10 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
     ok: boolean;
     feedback: string;
     seasonBonusUnlocked?: boolean;
+    challengeCompleted?: boolean;
   } | null>(null);
   const [artifactCopied, setArtifactCopied] = useState(false);
+  const [celebrationActive, setCelebrationActive] = useState(false);
 
   // Built-in Offline CTF Decoder Workbench
   const [decoderOpen, setDecoderOpen] = useState(false);
@@ -109,6 +116,13 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
   );
   const companionEp = ctfState.evolutionPoints[activeCompanion] ?? 0;
 
+  const progressKey = `${activeCompanion}:${activeChallenge.id}`;
+  const currentStageIndex = ctfState.challengeProgress[progressKey] ?? 0;
+  const isFullySolved = solvedIds.has(activeChallenge.id);
+  const activeStage =
+    activeChallenge.stages[Math.min(currentStageIndex, activeChallenge.stages.length - 1)] ??
+    activeChallenge.stages[0];
+
   const hintKey = `${activeCompanion}:${activeChallenge.id}`;
   const revealedHintLevel = ctfState.revealedHints[hintKey] ?? 0;
 
@@ -122,22 +136,7 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
 
   const handleLoadArtifactIntoDecoder = () => {
     setDecoderOpen(true);
-    if (activeChallenge.category === 'Crypto & Encoding') {
-      setDecoderMode('base64');
-      setDecoderInput(activeChallenge.artifactContent.split('PAYLOAD:\n')[1]?.trim() ?? '');
-    } else if (activeChallenge.category === 'Network & PCAP') {
-      setDecoderMode('hex');
-      setDecoderInput(activeChallenge.artifactContent.split('HEX_BYTES:\n')[1]?.trim() ?? '');
-    } else if (activeChallenge.category === 'Web & AppSec') {
-      setDecoderMode('jwt');
-      setDecoderInput(activeChallenge.artifactContent.split('Bearer ')[1]?.trim() ?? '');
-    } else if (activeChallenge.category === 'DFIR & Logs') {
-      setDecoderMode('rot13');
-      setDecoderInput(activeChallenge.artifactContent.split('ARTIFACT: ')[1]?.trim() ?? '');
-    } else {
-      setDecoderMode('hex');
-      setDecoderInput(activeChallenge.artifactContent.split('CAPSULE:\n')[1]?.trim() ?? '');
-    }
+    setDecoderInput(activeStage.artifactContent || activeChallenge.artifactContent);
   };
 
   const handleFlagFormSubmit = (e: React.FormEvent) => {
@@ -148,14 +147,19 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
       ok: res.ok,
       feedback: res.feedback,
       seasonBonusUnlocked: res.seasonBonusUnlocked,
+      challengeCompleted: res.challengeCompleted,
     });
     if (res.ok) {
       setFlagDraft('');
+      setCelebrationActive(true);
+      window.setTimeout(() => setCelebrationActive(false), 2200);
     }
   };
 
   return (
-    <div data-testid="monthly-ctf-arena" className="min-w-0 space-y-4 pt-2 border-t border-[#222D3A]">
+    <div data-testid="monthly-ctf-arena" className="min-w-0 space-y-4 pt-2 border-t border-[#222D3A] relative">
+      <CtfCelebrationParticles active={celebrationActive} />
+
       {/* Season Header & Monthly Rotation Countdown */}
       <div className="bg-[#0B0F14] border border-[#222D3A] rounded-lg p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -262,6 +266,8 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
             {season.challenges.map((ch) => {
               const solved = solvedIds.has(ch.id);
               const active = ch.id === activeChallenge.id;
+              const stagesCount = ch.stages.length;
+              const chProg = ctfState.challengeProgress[`${activeCompanion}:${ch.id}`] ?? 0;
               return (
                 <button
                   key={ch.id}
@@ -288,14 +294,18 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                           : 'text-[#FDBA74]'
                       }`}
                     >
-                      {ch.category} · {ch.difficulty}
+                      {ch.category} · {ch.difficulty} ({stagesCount} {stagesCount === 1 ? 'Stage' : 'Stages'})
                     </span>
-                    {solved && (
+                    {solved ? (
                       <span className="inline-flex items-center gap-1 text-[#22C55E] shrink-0 whitespace-nowrap">
                         <Check className="w-3 h-3" aria-hidden="true" />
                         Captured
                       </span>
-                    )}
+                    ) : chProg > 0 ? (
+                      <span className="text-[#FBBF24] shrink-0 whitespace-nowrap">
+                        Stage {chProg + 1}/{stagesCount}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-xs font-semibold leading-snug">{ch.title}</div>
                   <div
@@ -334,16 +344,50 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <h3 className="text-sm font-display font-semibold text-[#F8FAFC]">
-                {activeChallenge.title}
-              </h3>
-              <p className="text-xs text-[#CBD5E1] leading-relaxed">{activeChallenge.briefing}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-semibold text-[#F8FAFC]">
+                  {activeChallenge.title}
+                </h3>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#182330] text-[#5EEAD4] border border-[#2C3A4B]">
+                  {isFullySolved
+                    ? 'Fully Cleared ✓'
+                    : `Stage ${activeStage.stageNumber} of ${activeChallenge.stages.length}: ${activeStage.title}`}
+                </span>
+              </div>
+              <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                {isFullySolved ? activeChallenge.briefing : activeStage.briefing}
+              </p>
+            </div>
+
+            {/* Progressive Stage Stepper Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {activeChallenge.stages.map((st) => {
+                const isCurrent = !isFullySolved && st.stageNumber === activeStage.stageNumber;
+                const isPast = isFullySolved || st.stageNumber < activeStage.stageNumber;
+                return (
+                  <div
+                    key={st.stageNumber}
+                    className={`px-2.5 py-1 text-[10px] font-mono rounded-md border flex items-center gap-1 transition-all ${
+                      isCurrent
+                        ? 'bg-[#14B8A6]/20 border-[#5EEAD4] text-[#5EEAD4] font-semibold'
+                        : isPast
+                        ? 'bg-[#0E1A17] border-[#22C55E]/40 text-[#22C55E]'
+                        : 'bg-[#11161D] border-[#222D3A] text-[#64748B]'
+                    }`}
+                  >
+                    {isPast ? <Check className="w-3 h-3" /> : <span className="w-2 h-2 rounded-full bg-current inline-block" />}
+                    <span>Stage {st.stageNumber}: {st.title.split(':')[1]?.trim() || st.title}</span>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Artifact Code Box */}
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="font-mono text-[#8A9DB2]">{activeChallenge.artifactLabel}</span>
+                <span className="font-mono text-[#8A9DB2]">
+                  {activeStage.artifactLabel || activeChallenge.artifactLabel}
+                </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -358,7 +402,9 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                     type="button"
                     onClick={async () => {
                       try {
-                        await navigator.clipboard.writeText(activeChallenge.artifactContent);
+                        await navigator.clipboard.writeText(
+                          activeStage.artifactContent || activeChallenge.artifactContent
+                        );
                         setArtifactCopied(true);
                         window.setTimeout(() => setArtifactCopied(false), 1500);
                       } catch {
@@ -376,7 +422,7 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                 data-testid="ctf-artifact-block"
                 className="p-3 rounded-md bg-[#05080C] border border-[#1E293B] text-[#E2E8F0] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap break-all leading-relaxed"
               >
-                {activeChallenge.artifactContent}
+                {activeStage.artifactContent || activeChallenge.artifactContent}
               </pre>
             </div>
 
@@ -477,28 +523,35 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
             )}
 
             {/* Flag Submission Form */}
-            <form onSubmit={handleFlagFormSubmit} className="flex flex-col sm:flex-row gap-2">
-              <label htmlFor="ctf-flag-input" className="sr-only">
-                Submit CTF flag in PLATYPI format
-              </label>
-              <input
-                id="ctf-flag-input"
-                data-testid="ctf-flag-input"
-                type="text"
-                value={flagDraft}
-                onChange={(e) => setFlagDraft(e.target.value)}
-                placeholder="Enter flag e.g. PLATYPI{...}"
-                className="flex-1 min-w-0 px-3 py-2 text-xs font-mono rounded-lg bg-[#11161D] border border-[#2C3A4B] text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EEAD4]"
-              />
-              <button
-                type="submit"
-                data-testid="ctf-submit-flag-btn"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#14B8A6] text-[#041412] hover:brightness-110 whitespace-nowrap transition-all"
-              >
-                <Flag className="w-3.5 h-3.5" aria-hidden="true" />
-                Submit Flag
-              </button>
-            </form>
+            {!isFullySolved ? (
+              <form onSubmit={handleFlagFormSubmit} className="flex flex-col sm:flex-row gap-2">
+                <label htmlFor="ctf-flag-input" className="sr-only">
+                  Submit Stage {activeStage.stageNumber} flag in PLATYPI format
+                </label>
+                <input
+                  id="ctf-flag-input"
+                  data-testid="ctf-flag-input"
+                  type="text"
+                  value={flagDraft}
+                  onChange={(e) => setFlagDraft(e.target.value)}
+                  placeholder={`Enter Stage ${activeStage.stageNumber} flag e.g. PLATYPI{...}`}
+                  className="flex-1 min-w-0 px-3 py-2 text-xs font-mono rounded-lg bg-[#11161D] border border-[#2C3A4B] text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EEAD4]"
+                />
+                <button
+                  type="submit"
+                  data-testid="ctf-submit-flag-btn"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#14B8A6] text-[#041412] hover:brightness-110 whitespace-nowrap transition-all"
+                >
+                  <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                  Submit Stage {activeStage.stageNumber} Flag
+                </button>
+              </form>
+            ) : (
+              <div className="rounded-lg bg-[#081A17] border border-[#14B8A6]/4id p-3 text-center text-xs text-[#5EEAD4] font-semibold flex items-center justify-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
+                <span>Challenge Fully Cleared &amp; Captured!</span>
+              </div>
+            )}
 
             {/* Progressive Hints & Live AI Mentor Shortcut */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -528,7 +581,7 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                 type="button"
                 onClick={() =>
                   onAskCompanionHint(
-                    `Give me a gentle methodology hint (without spoiling the final answer) for solving "${activeChallenge.title}" (${activeChallenge.category} / ${activeChallenge.mitreOrOwaspRef}).`
+                    `Give me a gentle methodology hint (without spoiling the final answer) for solving Stage ${activeStage.stageNumber} of "${activeChallenge.title}" (${activeChallenge.category} / ${activeChallenge.mitreOrOwaspRef}).`
                   )
                 }
                 className="inline-flex items-center gap-1 text-[#5EEAD4] hover:text-white font-semibold transition-colors"
@@ -564,7 +617,7 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                 }`}
               >
                 <p className="font-semibold inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#22C55E]" aria-hidden="true" />
                   {submitStatus.feedback}
                 </p>
                 {submitStatus.seasonBonusUnlocked && (
@@ -573,7 +626,7 @@ export const MonthlyCtfArenaPanel: React.FC<MonthlyCtfArenaPanelProps> = ({
                     +{season.completionBonusEp} Bonus Evolution Points!
                   </p>
                 )}
-                {submitStatus.ok && (
+                {submitStatus.challengeCompleted && (
                   <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
                     <strong className="text-[#5EEAD4]">Security Debrief:</strong>{' '}
                     {activeChallenge.debrief}

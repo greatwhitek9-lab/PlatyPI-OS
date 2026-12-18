@@ -1,3 +1,4 @@
+import { ungzip, inflate } from 'pako';
 import type { Pi5OneShotConfig } from './pi5OneShotInstaller';
 import { sanitizePi5Hostname, type Pi5OsBuildConfig } from './pi5ImageBuilderLogic';
 
@@ -629,19 +630,66 @@ export async function flashRawImageViaAndroidUsb(params: {
 
 /**
  * Reads an `.img` or `.img.gz` Blob/File in browser/Android WebView and returns raw sector bytes.
+ * Handles both uncompressed disk images and GZIP containers (including multi-member/pigz streams),
+ * with native DecompressionStream support and pako fallback for WebViews that lack DecompressionStream.
  */
-export async function readPossiblyGzippedImageBlob(blob: Blob): Promise<Uint8Array> {
+export async function readPossiblyGzippedImageBlob(
+  blob: Blob,
+  onProgress?: (progress: { phase: string; percent: number; detail: string }) => void
+): Promise<Uint8Array> {
+  onProgress?.({ phase: 'reading', percent: 5, detail: 'Probing image format & magic bytes...' });
   const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
   const isGzip = head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
   if (!isGzip) {
-    return new Uint8Array(await blob.arrayBuffer());
+    onProgress?.({ phase: 'reading', percent: 20, detail: 'Reading uncompressed raw disk image...' });
+    const ab = await blob.arrayBuffer();
+    return new Uint8Array(ab);
   }
-  if (typeof DecompressionStream === 'undefined') {
-    throw new Error('This WebView does not support gzip decompression. Select an uncompressed .img file.');
+
+  onProgress?.({ phase: 'decompressing', percent: 15, detail: 'Decompressing custom .gz image container...' });
+
+  // 1. Try native Web DecompressionStream first (fastest C++ streaming when supported)
+  if (typeof DecompressionStream === 'function') {
+    try {
+      const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          total += value.length;
+        }
+      }
+      if (total > 0) {
+        const out = new Uint8Array(total);
+        let cursor = 0;
+        for (const c of chunks) {
+          out.set(c, cursor);
+          cursor += c.length;
+        }
+        return out;
+      }
+    } catch {
+      // DecompressionStream failed (multi-member gzip, stream disturbed, or unsupported); fall through to pako
+    }
   }
-  const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
-  const ab = await new Response(stream).arrayBuffer();
-  return new Uint8Array(ab);
+
+  // 2. High-performance, 100% reliable pako fallback (handles pigz, concatenated gzip, and stored DEFLATE)
+  onProgress?.({ phase: 'decompressing', percent: 30, detail: 'Inflating GZIP image with fallback engine...' });
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  try {
+    return ungzip(rawBytes);
+  } catch (pakoErr: unknown) {
+    try {
+      return inflate(rawBytes);
+    } catch {
+      const msg = pakoErr instanceof Error ? pakoErr.message : String(pakoErr);
+      throw new Error(`Failed to decompress .gz image: ${msg}. Please verify the file is not corrupted.`);
+    }
+  }
 }
 
 // ============================================================================

@@ -11,6 +11,7 @@ import {
   formatPi5DirectImageFilename,
   generateStandalonePi5CmdlineTxt,
   generateStandalonePi5ConfigTxt,
+  generateZeroPiOsGithubWorkflowYml,
   generateZeroPiOsStandaloneBakerSh,
   PI5_BOOTFS_DATA_START_SECTOR,
   PI5_BOOTFS_FAT_SECTORS,
@@ -112,6 +113,11 @@ test('standalone config.txt, cmdline.txt, bare-metal baker, and Pi Imager repo J
   assert.match(bakerSh, /mmdebstrap/);
   assert.match(bakerSh, /linux-image-rpi-2712/);
   assert.match(bakerSh, /Bypassing Raspberry Pi OS/i);
+
+  const zeroWorkflow = generateZeroPiOsGithubWorkflowYml(nvmeConfig);
+  assert.match(zeroWorkflow, /actions\/setup-node@v4/);
+  assert.match(zeroWorkflow, /if \[ -f package-lock\.json \]/);
+  assert.match(zeroWorkflow, /npm install --no-audit --no-fund/);
 
   const repoJson = JSON.parse(
     buildPi5DirectImagerRepoJson({

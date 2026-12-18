@@ -990,6 +990,7 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
       {/* Routing Policy + Sensitive Target Data Lock */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div
+          data-testid="studio-hybrid-router-selector"
           role="group"
           aria-label="Select hybrid AI routing mode"
           className="flex flex-wrap items-center gap-1 p-1 bg-[#0B0F14] border border-[#222D3A] rounded-lg self-start"
@@ -998,6 +999,7 @@ export const HybridRouterPanel: React.FC<HybridRouterPanelProps> = ({
             <button
               key={m.id}
               type="button"
+              data-testid={`studio-routing-mode-${m.id}`}
               aria-pressed={routingMode === m.id}
               onClick={() => onChangeRoutingMode(m.id)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${

@@ -1768,24 +1768,57 @@ export function parseLocalLlmAssistantResponse(
 
   // 1. Try JSON or prose-wrapped JSON
   const jsonObj = extractFirstJsonObject(cleaned);
-  if (jsonObj && ('code' in jsonObj || 'explanation' in jsonObj || 'title' in jsonObj)) {
+  if (
+    jsonObj &&
+    ('code' in jsonObj ||
+      'explanation' in jsonObj ||
+      'answer' in jsonObj ||
+      'response' in jsonObj ||
+      'summary' in jsonObj ||
+      'guidance' in jsonObj ||
+      'title' in jsonObj)
+  ) {
+    const rawJsonExplanation = [
+      jsonObj.explanation,
+      jsonObj.answer,
+      jsonObj.response,
+      jsonObj.summary,
+      jsonObj.guidance,
+      jsonObj.description,
+    ]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .find((v) => v.length > 0 && !/^(?:[a-z]+gotchi\s+)?defensive\s+answer$/i.test(v));
+
+    const checklistArr =
+      Array.isArray(jsonObj.safetyChecklist) && jsonObj.safetyChecklist.length > 0
+        ? jsonObj.safetyChecklist.map(String)
+        : defaultChecklist;
+
+    const codeStr =
+      typeof jsonObj.code === 'string'
+        ? jsonObj.code
+        : jsonObj.code !== undefined
+        ? JSON.stringify(jsonObj.code, null, 2)
+        : '';
+
+    const synthesizedExplanation =
+      rawJsonExplanation ||
+      (checklistArr.length > 0
+        ? checklistArr.join(' ')
+        : `Generated locally via ${opts.engineLabel || 'local AI'} (zero cloud traffic).`);
+
+    const rawTitle = String(jsonObj.title || fallbackTitle).trim();
+    const safeTitle =
+      rawTitle && !/^(?:[a-z]+gotchi\s+)?defensive\s+answer$/i.test(rawTitle)
+        ? rawTitle
+        : fallbackTitle;
+
     return {
-      title: String(jsonObj.title || fallbackTitle).trim(),
+      title: safeTitle,
       shell: String(jsonObj.shell || fallbackShell).trim(),
-      explanation: String(
-        jsonObj.explanation ||
-          `Generated locally via ${opts.engineLabel || 'local AI'} (zero cloud traffic).`
-      ).trim(),
-      code:
-        typeof jsonObj.code === 'string'
-          ? jsonObj.code
-          : jsonObj.code !== undefined
-          ? JSON.stringify(jsonObj.code, null, 2)
-          : '',
-      safetyChecklist:
-        Array.isArray(jsonObj.safetyChecklist) && jsonObj.safetyChecklist.length > 0
-          ? jsonObj.safetyChecklist.map(String)
-          : defaultChecklist,
+      explanation: synthesizedExplanation,
+      code: codeStr,
+      safetyChecklist: checklistArr,
       parseMode: 'json',
     };
   }
@@ -1807,7 +1840,7 @@ export function parseLocalLlmAssistantResponse(
   const titleMatch = cleaned.match(/^(?:\*\*|#{1,3}\s*)?Title(?:\*\*)?:\s*(.+)$/im);
   const shellMatch = cleaned.match(/^(?:\*\*|#{1,3}\s*)?Shell(?:\*\*)?:\s*(.+)$/im);
   const explanationMatch = cleaned.match(
-    /^(?:\*\*|#{1,3}\s*)?(?:Explanation|Summary|Analysis)(?:\*\*)?:\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?|Safety Checklist|Checklist|Verification)(?:\*\*)?:|\n```|(?![\s\S]))/im
+    /^(?:\*\*|#{1,3}\s*)?(?:Explanation|Answer|Response|Summary|Analysis)(?:\*\*)?:\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?|Safety Checklist|Checklist|Verification)(?:\*\*)?:|\n```|(?![\s\S]))/im
   );
   const checklistSectionMatch = cleaned.match(
     /^(?:\*\*|#{1,3}\s*)?(?:Safety Checklist|Checklist|Verification)(?:\*\*)?:\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:Code|Script|Commands?)(?:\*\*)?:|\n```|(?![\s\S]))/im
@@ -1831,7 +1864,7 @@ export function parseLocalLlmAssistantResponse(
     if (shellMatch) prose = prose.replace(shellMatch[0], '');
     if (checklistSectionMatch) prose = prose.replace(checklistSectionMatch[0], '');
     prose = prose
-      .replace(/^(?:\*\*|#{1,3}\s*)?(?:Explanation|Summary|Code|Script|Commands?)(?:\*\*)?:\s*/gim, '')
+      .replace(/^(?:\*\*|#{1,3}\s*)?(?:Explanation|Answer|Response|Summary|Code|Script|Commands?)(?:\*\*)?:\s*/gim, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
 
@@ -1867,6 +1900,7 @@ export function parseLocalLlmAssistantResponse(
       shell: shellMatch?.[1]?.trim() || fallbackShell,
       explanation:
         explanationText ||
+        cleaned ||
         `Parsed from ${opts.engineLabel || 'local AI'} plain-text response (zero cloud traffic).`,
       code: (codeSectionMatch?.[1] || '').trim(),
       safetyChecklist: extractedChecklist.length > 0 ? extractedChecklist : defaultChecklist,
@@ -1874,7 +1908,7 @@ export function parseLocalLlmAssistantResponse(
     };
   }
 
-  // 4. Raw Unstructured Plain-Text fallback (extract command-like lines if any, preserve full text as explanation)
+  // 4. Raw Unstructured Plain-Text fallback (preserve full written explanation)
   const lines = cleaned.split('\n');
   const commandLines = lines.filter((line) =>
     /^(?:\s*(?:#|\$|Get-|Set-|nmap\b|tshark\b|nmcli\b|iw\b|ss\b|ip\b|curl\b|sudo\b|ollama\b|ufw\b|netsh\b|python3?\b))/i.test(
@@ -1889,12 +1923,9 @@ export function parseLocalLlmAssistantResponse(
 
   return {
     title: derivedTitle || fallbackTitle,
-    shell: fallbackShell,
+    shell: commandLines.length > 0 ? fallbackShell : 'Guide',
     explanation: cleaned,
-    code:
-      commandLines.length > 0
-        ? commandLines.join('\n')
-        : `# Local Specialist Advisory (${opts.engineLabel || 'Ollama / llama.cpp'})\n# Review plain-text guidance above — zero cloud calls made.`,
+    code: commandLines.length > 0 ? commandLines.join('\n') : '',
     safetyChecklist: extractedChecklist.length > 0 ? extractedChecklist : defaultChecklist,
     parseMode: 'raw-plaintext',
   };

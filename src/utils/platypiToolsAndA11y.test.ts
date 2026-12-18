@@ -1,12 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildOfflineToolsCatalogFallback,
   collectUniqueProbeBinaries,
   countEnabledPermissions,
   createFullToolAccessPolicy,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
   isFullToolAccessEnabled,
+  normalizePlatyPiToolsCatalogResponse,
   PLATYPI_KEYBOARD_SHORTCUTS,
   PLATYPI_TOOL_CATALOG,
   type PlatyPiWorkspaceTabId,
@@ -203,5 +205,35 @@ describe('Tool Launcher Filtering & Accessibility Normalization', () => {
     assert.equal(invalidScale.textScale, DEFAULT_A11Y_PREFERENCES.textScale);
     assert.equal(invalidScale.readableSpacing, true);
     assert.equal(invalidScale.strongFocus, true);
+  });
+
+  it('rejects offline error payloads lacking summary and normalizes partial or offline tool catalog payloads cleanly', () => {
+    assert.equal(
+      normalizePlatyPiToolsCatalogResponse({
+        ok: false,
+        offline: true,
+        error: 'Offline APK mode',
+      }),
+      null
+    );
+    assert.equal(normalizePlatyPiToolsCatalogResponse({ summary: null }), null);
+    assert.equal(normalizePlatyPiToolsCatalogResponse(null), null);
+
+    const normalizedPartial = normalizePlatyPiToolsCatalogResponse({
+      platform: 'linux',
+      arch: 'arm64',
+      summary: { binariesDetected: 4, binariesChecked: 20 },
+    });
+    assert.ok(normalizedPartial);
+    assert.equal(normalizedPartial.summary.binariesDetected, 4);
+    assert.equal(normalizedPartial.summary.binariesChecked, 20);
+    assert.deepEqual(normalizedPartial.toolStatus, {});
+
+    const fallback = buildOfflineToolsCatalogFallback('android', 'arm64');
+    assert.equal(fallback.platform, 'android');
+    assert.equal(fallback.summary.totalTools, PLATYPI_TOOL_CATALOG.length);
+    assert.equal(fallback.summary.binariesDetected, 0);
+    assert.ok(fallback.summary.binariesChecked > 0);
+    assert.equal(fallback.toolStatus[PLATYPI_TOOL_CATALOG[0].id]?.toolId, PLATYPI_TOOL_CATALOG[0].id);
   });
 });

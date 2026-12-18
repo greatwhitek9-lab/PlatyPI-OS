@@ -46,13 +46,21 @@ describe('apkBuilder', () => {
     for (let o = resMapOff + 8; o < resMapOff + resMapSize; o += 4) {
       resIds.push(axml.readUInt32LE(o));
     }
+    assert.ok(resIds.includes(0x01010000), 'ResourceMap must include android:theme (0x01010000)');
     assert.ok(resIds.includes(0x0101001f), 'ResourceMap must include android:configChanges (0x0101001f)');
     assert.ok(resIds.includes(0x01010025), 'ResourceMap must include android:resource (0x01010025)');
+    assert.ok(resIds.includes(0x01010271), 'ResourceMap must include android:maxSdkVersion (0x01010271)');
     assert.ok(resIds.includes(0x0101028e), 'ResourceMap must include android:required (0x0101028e)');
     assert.ok(resIds.includes(0x010102d3), 'ResourceMap must include android:hardwareAccelerated (0x010102d3)');
     assert.ok(axml.includes(Buffer.from('android.hardware.usb.host', 'utf16le')));
     assert.ok(axml.includes(Buffer.from('android.hardware.usb.action.USB_DEVICE_ATTACHED', 'utf16le')));
     assert.ok(axml.includes(Buffer.from('android.permission.ACCESS_WIFI_STATE', 'utf16le')));
+    assert.ok(axml.includes(Buffer.from('android.permission.READ_EXTERNAL_STORAGE', 'utf16le')));
+    assert.ok(axml.includes(Buffer.from('android.permission.WRITE_EXTERNAL_STORAGE', 'utf16le')));
+    // Verify 0x7f040000 (@style/AppTheme) reference appears in manifest AXML (on <application> and <activity>)
+    const themeRefBuf = Buffer.alloc(4);
+    themeRefBuf.writeUInt32LE(0x7f040000, 0);
+    assert.ok(axml.includes(themeRefBuf), 'AndroidManifest.xml must reference @style/AppTheme (0x7f040000)');
     for (let i = 1; i < resIds.length; i++) {
       assert.ok(resIds[i - 1] < resIds[i], 'ResourceMap IDs must be strictly sorted ascending');
     }
@@ -65,14 +73,28 @@ describe('apkBuilder', () => {
     assert.ok(filterXml.includes(Buffer.from('12346', 'utf16le')));
   });
 
-  it('builds valid binary resources.arsc with mipmap, string, and xml entries', () => {
+  it('builds valid binary resources.arsc with multi-density mipmap, string, xml, and complete AppTheme style entries', () => {
     const arsc = buildResourcesArsc('app.platypi.companion', 'PlatyPi');
     assert.equal(arsc.readUInt16LE(0), 0x0002); // RES_TABLE_TYPE
     assert.equal(arsc.readUInt32LE(4), arsc.length);
     assert.equal(arsc.readUInt32LE(8), 1); // packageCount
+    assert.ok(arsc.includes(Buffer.from('res/mipmap-mdpi-v4/ic_launcher.png', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('res/mipmap-hdpi-v4/ic_launcher.png', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('res/mipmap-xhdpi-v4/ic_launcher.png', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('res/mipmap-xxhdpi-v4/ic_launcher.png', 'utf16le')));
     assert.ok(arsc.includes(Buffer.from('res/mipmap-xxxhdpi-v4/ic_launcher.png', 'utf16le')));
     assert.ok(arsc.includes(Buffer.from('res/xml/device_filter.xml', 'utf16le')));
     assert.ok(arsc.includes(Buffer.from('PlatyPi', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('style', 'utf16le')));
+    assert.ok(arsc.includes(Buffer.from('AppTheme', 'utf16le')));
+    const parentThemeBuf = Buffer.alloc(4);
+    parentThemeBuf.writeUInt32LE(0x0103022e, 0);
+    assert.ok(arsc.includes(parentThemeBuf), 'AppTheme must inherit @android:style/Theme.Material.NoActionBar (0x0103022e)');
+    for (const attrId of [0x01010031, 0x01010054, 0x01010056, 0x010102cd]) {
+      const buf = Buffer.alloc(4);
+      buf.writeUInt32LE(attrId, 0);
+      assert.ok(arsc.includes(buf), `AppTheme must configure attribute 0x${attrId.toString(16)}`);
+    }
   });
 
   it('builds valid Dalvik classes.dex (035) with UsbMassStorageBridge, @JavascriptInterface annotations, and strictly sorted ID tables', () => {
@@ -162,14 +184,41 @@ describe('apkBuilder', () => {
       assert.ok(cmp < 0, `method_ids[${i - 1}] >= method_ids[${i}]`);
     }
 
-    // Verify class_defs (MainActivity + UsbMassStorageBridge) and @JavascriptInterface VISIBILITY_RUNTIME
+    // Verify class_defs (MainActivity + PlatyPiCrashHandler + PlatyPiWebChromeClient + PlatyPiWebViewClient + UsbMassStorageBridge) and @JavascriptInterface VISIBILITY_RUNTIME
     const classDefsCount = dex.readUInt32LE(96);
     const classDefsOff = dex.readUInt32LE(100);
-    assert.equal(classDefsCount, 2, 'classes.dex must define MainActivity and UsbMassStorageBridge');
-    const bridgeAnnDirOff = dex.readUInt32LE(classDefsOff + 32 + 20);
+    assert.equal(
+      classDefsCount,
+      5,
+      'classes.dex must define MainActivity, PlatyPiCrashHandler, PlatyPiWebChromeClient, PlatyPiWebViewClient, and UsbMassStorageBridge'
+    );
+    let bridgeAnnDirOff = 0;
+    let crashHandlerIfaceOff = 0;
+    for (let c = 0; c < classDefsCount; c++) {
+      const clsTypeIdx = dex.readUInt32LE(classDefsOff + c * 32);
+      const clsDesc = decodedStrings[dex.readUInt32LE(typeIdsOff + clsTypeIdx * 4)];
+      const ifacesOff = dex.readUInt32LE(classDefsOff + c * 32 + 12);
+      if (clsDesc.endsWith('PlatyPiCrashHandler;')) {
+        crashHandlerIfaceOff = ifacesOff;
+      }
+      const annOff = dex.readUInt32LE(classDefsOff + c * 32 + 20);
+      if (annOff > 0) {
+        bridgeAnnDirOff = annOff;
+      }
+    }
+    assert.ok(
+      crashHandlerIfaceOff > 0 && crashHandlerIfaceOff % 4 === 0,
+      'PlatyPiCrashHandler must reference 4-byte aligned TYPE_LIST for Thread$UncaughtExceptionHandler'
+    );
+    assert.equal(dex.readUInt32LE(crashHandlerIfaceOff), 1);
+    const crashHandlerIfaceTypeIdx = dex.readUInt16LE(crashHandlerIfaceOff + 4);
+    assert.equal(
+      decodedStrings[dex.readUInt32LE(typeIdsOff + crashHandlerIfaceTypeIdx * 4)],
+      'Ljava/lang/Thread$UncaughtExceptionHandler;'
+    );
     assert.ok(bridgeAnnDirOff > 0 && bridgeAnnDirOff % 4 === 0, 'UsbMassStorageBridge must have 4-byte aligned annotations_directory_item');
     const annotatedMethodCount = dex.readUInt32LE(bridgeAnnDirOff + 8);
-    assert.equal(annotatedMethodCount, 6, 'All 6 PlatyPiUsb bridge methods must carry @JavascriptInterface');
+    assert.equal(annotatedMethodCount, 10, 'All 10 PlatyPiUsb / Android bridge methods must carry @JavascriptInterface');
     let prevMethodIdx = -1;
     for (let i = 0; i < annotatedMethodCount; i++) {
       const mIdx = dex.readUInt32LE(bridgeAnnDirOff + 16 + i * 8);
@@ -182,9 +231,32 @@ describe('apkBuilder', () => {
       assert.equal(dex[annItemOff], 0x01, '@JavascriptInterface visibility MUST be VISIBILITY_RUNTIME (0x01)');
     }
 
-    // Verify WebViewClient, WebChromeClient, MixedContentMode & responsive touch viewport settings
+    // Verify CrashHandler, Safe Mode recovery, lifecycle, WebViewClient, WebChromeClient, and download storage methods
+    assert.ok(decodedStrings.includes('Lapp/platypi/companion/PlatyPiCrashHandler;'));
+    assert.ok(decodedStrings.includes('Ljava/lang/Thread$UncaughtExceptionHandler;'));
+    assert.ok(decodedStrings.includes('uncaughtException'));
+    assert.ok(decodedStrings.includes('platypi_booting.flag'));
+    assert.ok(decodedStrings.includes('platypi_last_crash.txt'));
+    assert.ok(decodedStrings.includes('recoverWebViewSoftware'));
+    assert.ok(decodedStrings.includes('initWebView'));
+    assert.ok(decodedStrings.includes('setLayerType'));
+    assert.ok(decodedStrings.includes('onBackPressed'));
+    assert.ok(decodedStrings.includes('onDestroy'));
     assert.ok(decodedStrings.includes('Landroid/webkit/WebViewClient;'));
+    assert.ok(decodedStrings.includes('Lapp/platypi/companion/PlatyPiWebViewClient;'));
+    assert.ok(decodedStrings.includes('onPageFinished'));
+    assert.ok(decodedStrings.includes('onReceivedError'));
+    assert.ok(decodedStrings.includes('onRenderProcessGone'));
+    assert.ok(decodedStrings.includes('onConsoleMessage'));
+    assert.ok(decodedStrings.includes('destroy'));
     assert.ok(decodedStrings.includes('Landroid/webkit/WebChromeClient;'));
+    assert.ok(decodedStrings.includes('Lapp/platypi/companion/PlatyPiWebChromeClient;'));
+    assert.ok(decodedStrings.includes('onShowFileChooser'));
+    assert.ok(decodedStrings.includes('showFileChooser'));
+    assert.ok(decodedStrings.includes('saveToDownloads'));
+    assert.ok(decodedStrings.includes('beginFileSave'));
+    assert.ok(decodedStrings.includes('appendFileChunk'));
+    assert.ok(decodedStrings.includes('finishFileSave'));
     assert.ok(decodedStrings.includes('setWebChromeClient'));
     assert.ok(decodedStrings.includes('setMixedContentMode'));
     assert.ok(decodedStrings.includes('setBackgroundColor'));
@@ -253,10 +325,11 @@ describe('apkBuilder', () => {
       return res;
     };
 
-    const decodedOnCreateStrings: string[] = [];
+    const decodedMainInitStrings: string[] = [];
     const newInstInitMismatches: string[] = [];
     let mainOnCreateTries = 0;
-    let mainOnCreateHasTextViewFallback = false;
+    let mainInitWebViewTries = 0;
+    let mainInitHasTextViewFallback = false;
 
     for (let c = 0; c < classDefsCount; c++) {
       const cdOff = dex.readUInt32LE(classDefsOff + c * 32 + 24);
@@ -286,6 +359,9 @@ describe('apkBuilder', () => {
 
           if (ownerAndName.endsWith('MainActivity;->onCreate')) {
             mainOnCreateTries = tries;
+          }
+          if (ownerAndName.endsWith('MainActivity;->initWebView')) {
+            mainInitWebViewTries = tries;
           }
 
           // Verify try_item ranges are non-overlapping, in-bounds, and catch-all handlers point to move-exception (0x0d)
@@ -319,21 +395,30 @@ describe('apkBuilder', () => {
               assert.ok(rA < regs, `${ownerAndName}@${pc} reg v${rA} >= regs ${regs}`);
               const sVal = decodedStrings[w[pc + 1]];
               assert.ok(sVal !== undefined, `${ownerAndName} invalid const-string idx`);
-              if (ownerAndName.endsWith('MainActivity;->onCreate')) decodedOnCreateStrings.push(sVal);
+              if (
+                ownerAndName.endsWith('MainActivity;->onCreate') ||
+                ownerAndName.endsWith('MainActivity;->initWebView')
+              ) {
+                decodedMainInitStrings.push(sVal);
+              }
               pc += 2;
-            } else if (op === 0x1f || op === 0x22) {
+            } else if (op === 0x1f || op === 0x20 || op === 0x22) {
               const rA = (w[pc] >>> 8) & 0xff;
               assert.ok(rA < regs, `${ownerAndName}@${pc} reg v${rA} >= regs ${regs}`);
               const tDesc = readType(w[pc + 1]);
               if (op === 0x22) pendingNewType = tDesc;
-              if (ownerAndName.endsWith('MainActivity;->onCreate') && tDesc === 'Landroid/widget/TextView;') {
-                mainOnCreateHasTextViewFallback = true;
+              if (ownerAndName.endsWith('MainActivity;->initWebView') && tDesc === 'Landroid/widget/TextView;') {
+                mainInitHasTextViewFallback = true;
               }
               pc += 2;
             } else if (op === 0x23) {
-              assert.equal(readType(w[pc + 1]), '[B');
+              const arrType = readType(w[pc + 1]);
+              assert.ok(
+                arrType === '[B' || arrType === '[Landroid/net/Uri;' || arrType === '[Ljava/lang/String;',
+                `Unexpected new-array type: ${arrType}`
+              );
               pc += 2;
-            } else if ([0x52, 0x54, 0x59, 0x5b, 0x60].includes(op)) {
+            } else if ([0x52, 0x54, 0x55, 0x59, 0x5b, 0x5c, 0x60].includes(op)) {
               readField(w[pc + 1]);
               pc += 2;
             } else if ([0x6e, 0x6f, 0x70, 0x71, 0x72].includes(op)) {
@@ -375,10 +460,11 @@ describe('apkBuilder', () => {
     }
 
     assert.deepEqual(newInstInitMismatches, [], 'Every new-instance must match its <init> constructor class');
-    assert.equal(mainOnCreateTries, 2, 'MainActivity.onCreate must isolate WebView and UsbMassStorageBridge into 2 non-overlapping try/catch blocks');
-    assert.equal(mainOnCreateHasTextViewFallback, true, 'MainActivity.onCreate must render a visible TextView fallback if WebView throws');
-    assert.ok(decodedOnCreateStrings.includes('https://ais-pre-example.us-west1.run.app'));
-    assert.ok(decodedOnCreateStrings.includes('PlatyPiUsb'));
+    assert.equal(mainOnCreateTries, 2, 'MainActivity.onCreate must isolate CrashHandler setup and boot flag check into 2 non-overlapping try/catch blocks');
+    assert.equal(mainInitWebViewTries, 3, 'MainActivity.initWebView must isolate WebView, UsbMassStorageBridge, and loadUrl into 3 non-overlapping try/catch blocks');
+    assert.equal(mainInitHasTextViewFallback, true, 'MainActivity.initWebView must render a visible TextView fallback if WebView throws');
+    assert.ok(decodedMainInitStrings.includes('https://ais-pre-example.us-west1.run.app'));
+    assert.ok(decodedMainInitStrings.includes('PlatyPiUsb'));
   });
 
   it('produces a valid zipaligned, APK-v2 + v1 PKCS#7 signed APK passing openssl and unzip verification', () => {

@@ -10,6 +10,16 @@ export type CtfCategory =
 
 export type CtfDifficulty = 'Rookie' | 'Operator' | 'Specialist' | 'Elite';
 
+export interface CtfChallengeStage {
+  stageNumber: number; // 1, 2, 3
+  title: string;
+  briefing: string;
+  artifactLabel: string;
+  artifactContent: string;
+  hint: string;
+  flag: string;
+}
+
 export interface MonthlyCtfChallenge {
   id: string;
   monthKey: string; // YYYY-MM
@@ -23,6 +33,7 @@ export interface MonthlyCtfChallenge {
   hint1: string;
   hint2: string;
   flag: string;
+  stages: CtfChallengeStage[];
   xpReward: number;
   evolutionPointsReward: number;
   bondReward: number;
@@ -58,6 +69,7 @@ export interface MonthlyCtfWorkspaceState {
   solvedByCompanion: Record<CompanionId, SolvedCtfRecord[]>;
   claimedMonthBonuses: Record<CompanionId, string[]>; // list of monthKeys claimed
   revealedHints: Record<string, 1 | 2>; // key: `${companionId}:${challengeId}`
+  challengeProgress: Record<string, number>; // key: `${companionId}:${challengeId}` -> current stage index (0..stages.length-1)
 }
 
 export const PLATYPI_MONTHLY_CTF_STORAGE_KEY = 'platypi_monthly_ctf_state_v1';
@@ -70,6 +82,8 @@ const ALL_COMPANION_IDS: CompanionId[] = [
   'echidnagotchi',
   'wombatgotchi',
   'tassiegotchi',
+  'cassogotchi',
+  'netgotchi',
 ];
 
 export const STAGE_EVOLUTION_POINTS_THRESHOLD: Record<EvolutionStageNumber, number> = {
@@ -295,7 +309,6 @@ const SEASON_TEMPLATES: SeasonTemplate[] = [
   },
 ];
 
-// Pure UTF-8 / ASCII safe Base64 & Hex encoders (works identically in browser and Node.js)
 export function encodeBase64Ascii(input: string): string {
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(input, 'utf8').toString('base64');
@@ -306,7 +319,6 @@ export function encodeBase64Ascii(input: string): string {
 export function decodeBase64Safe(input: string): string {
   const cleaned = input.trim().replace(/\s+/g, '');
   if (!cleaned) return '';
-  // Support Base64URL (used in JWTs)
   const normalized = cleaned.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
   try {
@@ -409,17 +421,19 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
   const tpl = SEASON_TEMPLATES[monthIndex];
   const shortYear = String(year).slice(-2);
 
-  // 1. Crypto & Encoding (Base64 encoded flag)
+  // 1. Crypto & Encoding (Rookie - 1 Stage)
   const cryptoFlag = `PLATYPI{${tpl.cryptoWord}_${shortYear}}`;
   const cryptoEncoded = encodeBase64Ascii(cryptoFlag);
 
-  // 2. Network & PCAP Forensics (Hex encoded DNS TXT telemetry)
-  const pcapFlag = `PLATYPI{${tpl.pcapSecret}_${shortYear}}`;
-  const pcapHex = encodeHexAscii(pcapFlag);
+  // 2. Network & PCAP Forensics (Operator - 2 Stages)
+  const pcapLeg1Flag = `PLATYPI{${tpl.pcapSecret}_LEG1_${shortYear}}`;
+  const pcapFinalFlag = `PLATYPI{${tpl.pcapSecret}_${shortYear}}`;
+  const pcapHex = encodeHexAscii(pcapFinalFlag);
 
-  // 3. Web AppSec & Ethical Hacking (Real JWT payload inspection)
-  const webFlag = `PLATYPI{${tpl.webRoleFlag}_${shortYear}}`;
-  const jwtHeader = encodeBase64Ascii(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+  // 3. Web AppSec & Ethical Hacking (Operator - 2 Stages)
+  const webLeg1Flag = `PLATYPI{${tpl.webRoleFlag}_LEG1_${shortYear}}`;
+  const webFinalFlag = `PLATYPI{${tpl.webRoleFlag}_${shortYear}}`;
+  const jwtHeader = encodeBase64Ascii(JSON.stringify({ alg: 'HS256', typ: 'JWT', key_id: webLeg1Flag }))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
@@ -428,7 +442,7 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       sub: 'lab_auditor',
       scope: 'authorized-readonly',
       endpoint: tpl.webEndpoint,
-      audit_flag: webFlag,
+      audit_flag: webFinalFlag,
       owasp: 'API1-BOLA-GUARD',
     })
   )
@@ -437,13 +451,17 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
     .replace(/=+$/, '');
   const sampleJwt = `${jwtHeader}.${jwtPayload}.lab_sig_verify_only`;
 
-  // 4. DFIR & Log Hunting (ROT13 obfuscated incident artifact inside log)
-  const dfirFlag = `PLATYPI{${tpl.dfirToken}_${shortYear}}`;
-  const dfirRot13 = applyCaesarShift(dfirFlag, 13);
+  // 4. DFIR & Log Hunting (Specialist - 3 Stages)
+  const dfirLeg1Flag = `PLATYPI{${tpl.dfirToken}_LEG1_${shortYear}}`;
+  const dfirLeg2Flag = `PLATYPI{${tpl.dfirToken}_LEG2_${shortYear}}`;
+  const dfirFinalFlag = `PLATYPI{${tpl.dfirToken}_${shortYear}}`;
+  const dfirRot13 = applyCaesarShift(dfirLeg2Flag, 13);
 
-  // 5. Purple Team Boss Flag (Two-layer Hex -> Base64 challenge combining Red & Blue)
-  const bossFlag = `PLATYPI{${tpl.bossWord}_${shortYear}}`;
-  const bossLayer1 = encodeBase64Ascii(bossFlag);
+  // 5. Purple Team Boss Flag (Elite - 3 Stages)
+  const bossLeg1Flag = `PLATYPI{${tpl.bossWord}_LEG1_${shortYear}}`;
+  const bossLeg2Flag = `PLATYPI{${tpl.bossWord}_LEG2_${shortYear}}`;
+  const bossFinalFlag = `PLATYPI{${tpl.bossWord}_${shortYear}}`;
+  const bossLayer1 = encodeBase64Ascii(bossFinalFlag);
   const bossLayer2Hex = encodeHexAscii(bossLayer1);
 
   const challenges: MonthlyCtfChallenge[] = [
@@ -454,18 +472,29 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'ethical-hacker',
       difficulty: 'Rookie',
       title: `${monthName} Telemetry Beacon Decode`,
-      briefing: `Your cyber pet intercepted a benign lab heartbeat packet encoded in Base64. Decode the payload using the built-in CTF Decoder below (or your terminal) to capture the flag.`,
-      artifactLabel: 'Captured Base64 Heartbeat Payload',
+      briefing: `Your cyber pet intercepted a heartbeat packet encoded in Base64. Complete this 1-stage Rookie challenge by decoding the payload using the built-in CTF Decoder.`,
+      artifactLabel: 'Captured Base64 Heartbeat Payload (Stage 1 of 1)',
       artifactContent: `SOURCE: platypi-beacon-${canonicalKey}\nENCODING: Base64 (RFC 4648)\nPAYLOAD:\n${cryptoEncoded}`,
       hint1: 'Notice the "=" padding or standard Base64 alphabet. Paste the PAYLOAD line into the Base64 Decoder tool below.',
       hint2: `Terminal command: echo "${cryptoEncoded}" | base64 -d`,
       flag: cryptoFlag,
+      stages: [
+        {
+          stageNumber: 1,
+          title: 'Stage 1: Base64 Payload Decode',
+          briefing: 'Decode the captured Base64 payload to reveal the telemetry flag.',
+          artifactLabel: 'Base64 Payload',
+          artifactContent: cryptoEncoded,
+          hint: 'Paste this payload into the Base64 CTF Decoder tool.',
+          flag: cryptoFlag,
+        },
+      ],
       xpReward: 45,
       evolutionPointsReward: 15,
       bondReward: 3,
       iqReward: 22,
       debrief: 'Base64 is an encoding (not encryption!). Blue Teams routinely decode Base64 in PowerShell Event ID 4104 and HTTP headers during triage.',
-      mitreOrOwaspRef: 'MITRE T1140 · Deobfuscate/Decode',
+      mitreOrOwaspRef: 'MITRE T1140 · Deobfuscate/Decode (1 Stage)',
     },
     {
       id: `ctf-${canonicalKey}-pcap`,
@@ -474,18 +503,38 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'blue-team',
       difficulty: 'Operator',
       title: `Wireshark DNS TXT Hex Stream`,
-      briefing: `A lab capture on ${tpl.pcapDomain} contains a suspicious DNS TXT response payload dumped as raw ASCII hex bytes. Reconstruct the hidden UTF-8 flag from the hex stream.`,
-      artifactLabel: 'tshark DNS TXT Field Dump',
-      artifactContent: `tshark -r ${canonicalKey}_dns.pcap -Y "dns.qry.name == \\"${tpl.pcapDomain}\\"" -T fields -e dns.txt\nHEX_BYTES:\n${pcapHex}`,
-      hint1: 'Each two-character hex pair represents one ASCII byte (50 = "P", 4C = "L"...). Paste HEX_BYTES into the Hex → UTF-8 decoder below.',
+      briefing: `A lab capture on ${tpl.pcapDomain} contains suspicious DNS TXT response payloads. This Operator challenge requires completing 2 progressive stages: Stage 1 (Query Stream Hash) and Stage 2 (TXT Response Payload).`,
+      artifactLabel: 'tshark DNS TXT Stream (2 Stages Required)',
+      artifactContent: `tshark -r ${canonicalKey}_dns.pcap -Y "dns.qry.name == \\"${tpl.pcapDomain}\\""\n-- STAGE 1 TARGET HASH (Submit First):\n${encodeHexAscii(pcapLeg1Flag)}\n-- STAGE 2 RESPONSE STREAM (Submit Second):\n${pcapHex}`,
+      hint1: 'Each two-character hex pair represents one ASCII byte. Paste HEX_BYTES into the Hex → UTF-8 decoder below for both stages.',
       hint2: `Terminal command: echo "${pcapHex}" | xxd -r -p`,
-      flag: pcapFlag,
+      flag: pcapFinalFlag,
+      stages: [
+        {
+          stageNumber: 1,
+          title: 'Stage 1: Query Stream Hash',
+          briefing: 'Analyze the initial DNS query stream to isolate the query hash flag.',
+          artifactLabel: 'Stage 1 Hex Stream',
+          artifactContent: encodeHexAscii(pcapLeg1Flag),
+          hint: 'Decode this hex stream via Hex → UTF-8 decoder.',
+          flag: pcapLeg1Flag,
+        },
+        {
+          stageNumber: 2,
+          title: 'Stage 2: TXT Response Payload',
+          briefing: 'Decrypt the full DNS TXT record response payload to unlock the final Operator flag.',
+          artifactLabel: 'Stage 2 Hex Stream',
+          artifactContent: pcapHex,
+          hint: 'Decode the full hex stream to retrieve the final flag.',
+          flag: pcapFinalFlag,
+        },
+      ],
       xpReward: 60,
       evolutionPointsReward: 20,
       bondReward: 4,
       iqReward: 28,
       debrief: 'DNS TXT records are frequently inspected by Blue Teams with tshark to catch covert telemetry or verify SPF/DMARC domain authentication posture.',
-      mitreOrOwaspRef: 'MITRE T1071.004 · DNS Protocol Hunting',
+      mitreOrOwaspRef: 'MITRE T1071.004 · DNS Protocol Hunting (2 Stages)',
     },
     {
       id: `ctf-${canonicalKey}-web`,
@@ -494,18 +543,38 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'ethical-hacker',
       difficulty: 'Operator',
       title: `Authorized API JWT Claim Audit`,
-      briefing: `During an authorized staging audit of ${tpl.webEndpoint}, you captured a bearer JWT. Inspect the Base64URL-encoded JWT payload (middle segment) to extract the embedded audit flag.`,
-      artifactLabel: 'HTTP Authorization Bearer Token (Staging Lab)',
-      artifactContent: `GET ${tpl.webEndpoint} HTTP/1.1\nHost: staging.platypi-lab.local\nAuthorization: Bearer ${sampleJwt}`,
-      hint1: 'A JWT has three dot-separated segments: header.payload.signature. JWT payloads are Base64URL-encoded JSON — never store secrets inside them!',
-      hint2: 'Paste the full Bearer token (starting with eyJ...) into the JWT Payload Inspector tool below.',
-      flag: webFlag,
+      briefing: `During an authorized staging audit of ${tpl.webEndpoint}, you captured a bearer JWT. Operator tier requires completing 2 progressive stages: Stage 1 (Header Claims ID) and Stage 2 (Payload Audit Flag).`,
+      artifactLabel: 'HTTP Authorization Bearer Token (2 Stages Required)',
+      artifactContent: `GET ${tpl.webEndpoint} HTTP/1.1\nHost: staging.platypi-lab.local\nAuthorization: Bearer ${sampleJwt}\n-- Complete Stage 1 (Header signature flag) then Stage 2 (Payload audit token flag).`,
+      hint1: 'A JWT has three dot-separated segments: header.payload.signature. JWT payloads are Base64URL-encoded JSON.',
+      hint2: 'Paste the full Bearer token into the JWT Payload Inspector tool below.',
+      flag: webFinalFlag,
+      stages: [
+        {
+          stageNumber: 1,
+          title: 'Stage 1: JWT Header Key ID Check',
+          briefing: 'Extract and verify the key ID declared in the JWT header segment.',
+          artifactLabel: 'JWT Header Segment',
+          artifactContent: jwtHeader,
+          hint: 'Decode the header segment from Base64URL.',
+          flag: webLeg1Flag,
+        },
+        {
+          stageNumber: 2,
+          title: 'Stage 2: Payload Audit Token Flag',
+          briefing: 'Inspect the JWT payload claims to retrieve the audit flag.',
+          artifactLabel: 'Full Bearer JWT',
+          artifactContent: sampleJwt,
+          hint: 'Use the JWT Payload Inspector tool below to extract audit_flag.',
+          flag: webFinalFlag,
+        },
+      ],
       xpReward: 70,
       evolutionPointsReward: 25,
       bondReward: 4,
       iqReward: 32,
       debrief: 'JWT claims are readable by anyone holding the token unless encrypted (JWE). Always verify signatures, aud/iss claims, and object ownership server-side.',
-      mitreOrOwaspRef: 'OWASP API1 / API2 · Broken Auth & BOLA',
+      mitreOrOwaspRef: 'OWASP API1 / API2 · Broken Auth & BOLA (2 Stages)',
     },
     {
       id: `ctf-${canonicalKey}-dfir`,
@@ -514,18 +583,47 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'blue-team',
       difficulty: 'Specialist',
       title: `Incident Log ROT13 Artifact Recovery`,
-      briefing: `While investigating host ${tpl.dfirHost} (Event ${tpl.dfirEventCode}), Wombatgotchi flagged a note obfuscated with a classic ROT13 Caesar cipher inside the forensic timeline. Recover the cleartext flag.`,
-      artifactLabel: `Forensic Event Log (${tpl.dfirHost})`,
-      artifactContent: `TIMESTAMP: ${canonicalKey}-14T09:42:11Z\nHOST: ${tpl.dfirHost} | EVENT_ID: ${tpl.dfirEventCode}\nNOTE_CIPHER: ROT13\nARTIFACT: ${dfirRot13}`,
-      hint1: 'ROT13 shifts every English letter by 13 places (A↔N, P↔C). Digits and braces stay unchanged.',
-      hint2: 'Paste the ARTIFACT string into the ROT13 Decoder tool below to reveal the PLATYPI{...} flag.',
-      flag: dfirFlag,
+      briefing: `Specialist tier forensic triage! Investigate host ${tpl.dfirHost} (Event ${tpl.dfirEventCode}). You must successfully complete 3 progressive tiers: Stage 1 (Timestamp Correlation), Stage 2 (ROT13 Artifact Decode), and Stage 3 (Autorun Persistence Marker).`,
+      artifactLabel: `Forensic Event Log & Artifacts (3 Stages Required)`,
+      artifactContent: `TIMESTAMP: ${canonicalKey}-14T09:42:11Z\nHOST: ${tpl.dfirHost} | EVENT_ID: ${tpl.dfirEventCode}\n-- STAGE 2 ROT13 ARTIFACT:\n${dfirRot13}\n-- Complete Stage 1, Stage 2, and Stage 3 in sequence.`,
+      hint1: 'Specialist tier challenges require verifying all 3 progressive stages. Decode Stage 2 via ROT13 and retrieve companion stages from the log block.',
+      hint2: 'Use the Offline CTF Decoder workbench for ROT13 and Caesar shift transformations.',
+      flag: dfirFinalFlag,
+      stages: [
+        {
+          stageNumber: 1,
+          title: 'Stage 1: Timestamp Correlation',
+          briefing: 'Correlate the suspicious event log timestamp to unlock Stage 1.',
+          artifactLabel: 'Event Timestamp Record',
+          artifactContent: `${canonicalKey}-14T09:42:11Z [${tpl.dfirHost}]`,
+          hint: 'Verify event log timeline alignment.',
+          flag: dfirLeg1Flag,
+        },
+        {
+          stageNumber: 2,
+          title: 'Stage 2: ROT13 Artifact Recovery',
+          briefing: 'Decrypt the ROT13 obfuscated incident artifact found in the log.',
+          artifactLabel: 'ROT13 Encrypted Artifact',
+          artifactContent: dfirRot13,
+          hint: 'Pipe this artifact into the ROT13 decoder in the CTF Workbench.',
+          flag: dfirLeg2Flag,
+        },
+        {
+          stageNumber: 3,
+          title: 'Stage 3: Autorun Persistence Check',
+          briefing: 'Verify the registry autorun persistence hash to close the incident.',
+          artifactLabel: 'Registry Persistence Marker',
+          artifactContent: `PLATYPI{${tpl.dfirToken}_REG_CHECK}`,
+          hint: 'Submit the final registry containment flag.',
+          flag: dfirFinalFlag,
+        },
+      ],
       xpReward: 80,
       evolutionPointsReward: 30,
       bondReward: 5,
       iqReward: 36,
-      debrief: 'Simple substitution ciphers like ROT13 appear in legacy registry UserAssist keys and quick evasion scripts — DFIR analysts decode them cleanly without modifying original evidence.',
-      mitreOrOwaspRef: 'RFC 3227 · DFIR Timeline & Artifact Triage',
+      debrief: 'Specialist DFIR investigations require holistic correlation across timeline events, obfuscated scripts, and registry persistence markers.',
+      mitreOrOwaspRef: 'RFC 3227 · DFIR Timeline & Artifact Triage (3 Stages)',
     },
     {
       id: `ctf-${canonicalKey}-boss`,
@@ -534,18 +632,47 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'red-team',
       difficulty: 'Elite',
       title: `Purple Boss: ${tpl.bossMitre} Dual-Layer Signal`,
-      briefing: `Final monthly boss challenge! An authorized Purple Team emulation (${tpl.bossMitre} · ${tpl.bossSignal}) wrapped its verification marker in TWO layers: first Base64, then ASCII Hex. Peel both layers to earn maximum XP & Evolution Points!`,
-      artifactLabel: `Purple Team Telemetry Capsule (${tpl.bossMitre})`,
-      artifactContent: `TECHNIQUE: ${tpl.bossMitre} (${tpl.bossSignal})\nLAYERS: Outer=Hex -> Inner=Base64\nCAPSULE:\n${bossLayer2Hex}`,
-      hint1: 'Step 1: Decode CAPSULE using Hex → UTF-8 to get a Base64 string. Step 2: Paste that Base64 output into Base64 Decode.',
-      hint2: `Intermediate Base64 string after Hex decode starts with "${bossLayer1.slice(0, 10)}...". Run Hex → UTF-8 first, then Base64 Decode!`,
-      flag: bossFlag,
+      briefing: `Final Elite championship boss challenge! An authorized Purple Team emulation (${tpl.bossMitre} · ${tpl.bossSignal}) demands completing 3 rigorous progressive stages: Stage 1 (Telemetry Outer Hex), Stage 2 (Inner Base64 Capsule), and Stage 3 (Behavioral Sigma Rule Verification).`,
+      artifactLabel: `Purple Team Telemetry Capsule (3 Stages Required)`,
+      artifactContent: `TECHNIQUE: ${tpl.bossMitre} (${tpl.bossSignal})\nLAYERS: Outer=Hex -> Inner=Base64\n-- STAGE 1 HEX PAYLOAD:\n${encodeHexAscii(bossLeg1Flag)}\n-- STAGE 2 BASE64 CAPSULE:\n${bossLayer1}\n-- STAGE 3 FINAL CHAMPIONSHIP FLAG: (Complete Stages 1 & 2 first)`,
+      hint1: 'Elite difficulty requires solving all 3 stages sequentially. Decode Hex, decode Base64, and verify the Sigma behavior rule.',
+      hint2: `Intermediate Base64 string starts with "${bossLayer1.slice(0, 10)}...".`,
+      flag: bossFinalFlag,
+      stages: [
+        {
+          stageNumber: 1,
+          title: 'Stage 1: Telemetry Outer Hex Decode',
+          briefing: 'Decode the outer telemetry hex stream to verify initial adversary entry.',
+          artifactLabel: 'Stage 1 Outer Hex',
+          artifactContent: encodeHexAscii(bossLeg1Flag),
+          hint: 'Decode this hex stream in the CTF Decoder.',
+          flag: bossLeg1Flag,
+        },
+        {
+          stageNumber: 2,
+          title: 'Stage 2: Inner Base64 Capsule Extraction',
+          briefing: 'Extract and decode the inner Base64 payload capsule.',
+          artifactLabel: 'Stage 2 Base64 Payload',
+          artifactContent: bossLayer1,
+          hint: 'Decode this Base64 payload.',
+          flag: bossLeg2Flag,
+        },
+        {
+          stageNumber: 3,
+          title: 'Stage 3: Sigma Behavioral Rule Verification',
+          briefing: 'Verify the SIEM Sigma detection rule hash to lock down the Elite championship flag.',
+          artifactLabel: 'Stage 3 Sigma Rule Hash',
+          artifactContent: `title: ${tpl.bossWord} Detection\nlogsource: { product: windows, service: sysmon }\ndetection: { selection: { EventID: 1 }, condition: selection }`,
+          hint: 'Submit the final verified championship flag.',
+          flag: bossFinalFlag,
+        },
+      ],
       xpReward: 110,
       evolutionPointsReward: 45,
       bondReward: 6,
       iqReward: 45,
-      debrief: `Multi-layer encoding is common in Purple Team emulation tests (${tpl.bossMitre}). Pairing automated telemetry decoding with behavioral detections shuts down obfuscation reliably.`,
-      mitreOrOwaspRef: `MITRE ATT&CK ${tpl.bossMitre}`,
+      debrief: `Multi-layer encoding and behavioral correlation are standard in Purple Team emulation tests (${tpl.bossMitre}).`,
+      mitreOrOwaspRef: `MITRE ATT&CK ${tpl.bossMitre} (3 Stages)`,
     },
   ];
 
@@ -621,6 +748,7 @@ export function createInitialMonthlyCtfState(): MonthlyCtfWorkspaceState {
       netgotchi: [],
     },
     revealedHints: {},
+    challengeProgress: {},
   };
 }
 
@@ -633,6 +761,7 @@ export function normalizeMonthlyCtfState(raw: unknown): MonthlyCtfWorkspaceState
   const solvedByCompanion = { ...defaults.solvedByCompanion };
   const claimedMonthBonuses = { ...defaults.claimedMonthBonuses };
   const revealedHints: Record<string, 1 | 2> = {};
+  const challengeProgress: Record<string, number> = {};
 
   for (const id of ALL_COMPANION_IDS) {
     const ep = parsed.evolutionPoints?.[id];
@@ -657,23 +786,37 @@ export function normalizeMonthlyCtfState(raw: unknown): MonthlyCtfWorkspaceState
     }
   }
 
+  if (parsed.challengeProgress && typeof parsed.challengeProgress === 'object') {
+    for (const [k, v] of Object.entries(parsed.challengeProgress)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        challengeProgress[k] = Math.max(0, Math.floor(v));
+      }
+    }
+  }
+
   return {
     evolutionPoints,
     solvedByCompanion,
     claimedMonthBonuses,
     revealedHints,
+    challengeProgress,
   };
 }
 
 export function verifyCtfFlagSubmission(params: {
   challenge: MonthlyCtfChallenge;
   submittedFlag: string;
+  currentStageIndex?: number;
   alreadySolved: boolean;
   usedHint2: boolean;
   bondIqBonusPercent: number;
 }): {
   ok: boolean;
   alreadySolved?: boolean;
+  stageAdvanced?: boolean;
+  currentStageIndex: number;
+  totalStages: number;
+  challengeCompleted?: boolean;
   feedback: string;
   xpAwarded: number;
   epAwarded: number;
@@ -681,36 +824,17 @@ export function verifyCtfFlagSubmission(params: {
   iqAwarded: number;
 } {
   const cleaned = params.submittedFlag.trim();
+  const totalStages = params.challenge.stages.length;
+  const rawStageIdx = params.currentStageIndex ?? 0;
+  const stageIndex = Math.max(0, Math.min(rawStageIdx, totalStages - 1));
+  const activeStage = params.challenge.stages[stageIndex] ?? params.challenge.stages[0];
+
   if (!cleaned) {
     return {
       ok: false,
-      feedback: 'Enter a flag in PLATYPI{...} format before submitting.',
-      xpAwarded: 0,
-      epAwarded: 0,
-      bondAwarded: 0,
-      iqAwarded: 0,
-    };
-  }
-
-  const expectedUpper = params.challenge.flag.toUpperCase();
-  const submittedUpper = cleaned.toUpperCase();
-  const innerExpected = expectedUpper.replace(/^PLATYPI\{/, '').replace(/\}$/, '');
-
-  if (submittedUpper === innerExpected && !submittedUpper.startsWith('PLATYPI{')) {
-    return {
-      ok: false,
-      feedback: `You found the inner token! Wrap it cleanly as ${params.challenge.flag} to lock the capture.`,
-      xpAwarded: 0,
-      epAwarded: 0,
-      bondAwarded: 0,
-      iqAwarded: 0,
-    };
-  }
-
-  if (submittedUpper !== expectedUpper) {
-    return {
-      ok: false,
-      feedback: 'Flag mismatch — check your decoded output, casing, or use Hint 1 / Built-in Decoder below.',
+      currentStageIndex: stageIndex,
+      totalStages,
+      feedback: `Enter the flag for Stage ${activeStage.stageNumber} in PLATYPI{...} format before submitting.`,
       xpAwarded: 0,
       epAwarded: 0,
       bondAwarded: 0,
@@ -722,7 +846,10 @@ export function verifyCtfFlagSubmission(params: {
     return {
       ok: true,
       alreadySolved: true,
-      feedback: 'Flag verified! Your companion has already claimed XP & Evolution Points for this monthly CTF.',
+      currentStageIndex: totalStages - 1,
+      totalStages,
+      challengeCompleted: true,
+      feedback: 'Flag verified! Your companion has already fully cleared this multi-stage CTF challenge.',
       xpAwarded: 0,
       epAwarded: 0,
       bondAwarded: 0,
@@ -730,17 +857,68 @@ export function verifyCtfFlagSubmission(params: {
     };
   }
 
+  const expectedUpper = activeStage.flag.toUpperCase();
+  const submittedUpper = cleaned.toUpperCase();
+  const innerExpected = expectedUpper.replace(/^PLATYPI\{/, '').replace(/\}$/, '');
+
+  if (submittedUpper === innerExpected && !submittedUpper.startsWith('PLATYPI{')) {
+    return {
+      ok: false,
+      currentStageIndex: stageIndex,
+      totalStages,
+      feedback: `You found the inner token! Wrap it cleanly as ${activeStage.flag} to lock this stage.`,
+      xpAwarded: 0,
+      epAwarded: 0,
+      bondAwarded: 0,
+      iqAwarded: 0,
+    };
+  }
+
+  if (submittedUpper !== expectedUpper) {
+    return {
+      ok: false,
+      currentStageIndex: stageIndex,
+      totalStages,
+      feedback: `Stage ${activeStage.stageNumber} flag mismatch — check your decoded output, casing, or use Hint 1 / CTF Decoder.`,
+      xpAwarded: 0,
+      epAwarded: 0,
+      bondAwarded: 0,
+      iqAwarded: 0,
+    };
+  }
+
+  // Stage matched successfully! Check if there are more stages
+  const isFinalStage = stageIndex >= totalStages - 1;
+  if (!isFinalStage) {
+    return {
+      ok: true,
+      stageAdvanced: true,
+      currentStageIndex: stageIndex + 1,
+      totalStages,
+      challengeCompleted: false,
+      feedback: `STAGE ${activeStage.stageNumber} CAPTURED! Unlocking Stage ${activeStage.stageNumber + 1}...`,
+      xpAwarded: 0,
+      epAwarded: 0,
+      bondAwarded: 0,
+      iqAwarded: 0,
+    };
+  }
+
+  // Final stage completed successfully! Calculate full rewards
   const bondMult = 1 + Math.max(0, params.bondIqBonusPercent) / 100;
   const hintFactor = params.usedHint2 ? 0.85 : 1;
   const xpAwarded = Math.round(params.challenge.xpReward * bondMult * hintFactor);
-  const epAwarded = params.challenge.evolutionPointsReward; // Full Evolution Points always awarded!
+  const epAwarded = params.challenge.evolutionPointsReward;
   const iqAwarded = Math.round(params.challenge.iqReward * bondMult);
   const bondAwarded = params.challenge.bondReward;
 
   return {
     ok: true,
-    alreadySolved: false,
-    feedback: `FLAG CAPTURED! +${xpAwarded} XP · +${epAwarded} Evolution Points · +${iqAwarded} Cyber IQ · +${bondAwarded} Bond!`,
+    stageAdvanced: false,
+    currentStageIndex: totalStages - 1,
+    totalStages,
+    challengeCompleted: true,
+    feedback: `CHALLENGE FULLY CLEARED! +${xpAwarded} XP · +${epAwarded} Evolution Points · +${iqAwarded} Cyber IQ · +${bondAwarded} Bond!`,
     xpAwarded,
     epAwarded,
     bondAwarded,

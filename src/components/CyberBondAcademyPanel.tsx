@@ -38,6 +38,8 @@ import {
 } from '../utils/monthlyCtfEngine';
 import { MonthlyCtfArenaPanel } from './MonthlyCtfArenaPanel';
 import { GotchiSquadOpsPanel } from './GotchiSquadOpsPanel';
+import { CtfCelebrationParticles } from './CtfCelebrationParticles';
+import { HexStrikeAiHubPanel } from './HexStrikeAiHubPanel';
 import type {
   GotchiSquadWorkspaceState,
   SquadAssemblyPlan,
@@ -85,6 +87,10 @@ interface CyberBondAcademyPanelProps {
   ) => {
     ok: boolean;
     alreadySolved?: boolean;
+    stageAdvanced?: boolean;
+    currentStageIndex: number;
+    totalStages: number;
+    challengeCompleted?: boolean;
     feedback: string;
     xpAwarded: number;
     epAwarded: number;
@@ -93,7 +99,7 @@ interface CyberBondAcademyPanelProps {
     seasonBonusUnlocked?: boolean;
   };
   onRevealCtfHint: (companionId: CompanionId, challengeId: string, level: 1 | 2) => void;
-  requestedSubTab?: { tab: 'bond' | 'squad' | 'ctf' | 'drills' | 'codex'; nonce: number } | null;
+  requestedSubTab?: { tab: 'bond' | 'squad' | 'ctf' | 'drills' | 'codex' | 'hexstrike'; nonce: number } | null;
   squadState: GotchiSquadWorkspaceState;
   onChangePreferredSquadCap: (cap: SquadSizeCap) => void;
   onDeploySquadOperation: (
@@ -106,10 +112,12 @@ interface CyberBondAcademyPanelProps {
   onAskSquadInChat: (prompt: string, plan: SquadAssemblyPlan) => void;
 }
 
-type AcademySubTab = 'bond' | 'squad' | 'ctf' | 'drills' | 'codex';
+type AcademySubTab = 'bond' | 'squad' | 'ctf' | 'drills' | 'codex' | 'hexstrike';
 
 const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
   bond: 'Bond',
+  tactical: 'Tactical',
+  milestone: 'Milestone',
   'red-team': 'Red Team',
   'blue-team': 'Blue Team',
   'ethical-hacker': 'Ethical Hacking',
@@ -158,6 +166,7 @@ export const CyberBondAcademyPanel: React.FC<CyberBondAcademyPanelProps> = ({
   const [disciplineFilter, setDisciplineFilter] = useState<'all' | CyberDiscipline>('all');
   const [selectedDrillId, setSelectedDrillId] = useState<string>(CYBER_INTELLIGENCE_DRILLS[0].id);
   const [selectedOptionId, setSelectedOptionId] = useState<string>('');
+  const [drillCelebrationActive, setDrillCelebrationActive] = useState<boolean>(false);
   const [drillResult, setDrillResult] = useState<{
     drillId: string;
     correct: boolean;
@@ -258,14 +267,19 @@ export const CyberBondAcademyPanel: React.FC<CyberBondAcademyPanelProps> = ({
       drillId: activeDrill.id,
       ...outcome,
     });
+    if (outcome.correct) {
+      setDrillCelebrationActive(true);
+      window.setTimeout(() => setDrillCelebrationActive(false), 2200);
+    }
   };
 
   return (
     <section
       aria-label="Cyber Pet Bond and Cybersecurity Intelligence Studio"
       data-testid="cyber-bond-academy-panel"
-      className="min-w-0 bg-[#11161D] border border-[#24303D] rounded-xl p-5 sm:p-6 space-y-5"
+      className="min-w-0 bg-[#11161D] border border-[#24303D] rounded-xl p-5 sm:p-6 space-y-5 relative"
     >
+      <CtfCelebrationParticles active={drillCelebrationActive} />
       {/* Top Bond & Cyber IQ Telemetry Header */}
       <div className="space-y-3 border-b border-[#222D3A] pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -303,6 +317,7 @@ export const CyberBondAcademyPanel: React.FC<CyberBondAcademyPanelProps> = ({
                 { id: 'ctf', label: `Monthly CTFs (${liveMonthSolvedCount}/${liveCtfSeason.challenges.length})` },
                 { id: 'drills', label: `Cyber Drills (${completedDrills.length}/${CYBER_INTELLIGENCE_DRILLS.length})` },
                 { id: 'codex', label: `Codex (${learnedCodex.length})` },
+                { id: 'hexstrike', label: 'HexStrike AI (0x4m4)' },
               ] as const
             ).map((tab) => (
               <button
@@ -1008,6 +1023,16 @@ export const CyberBondAcademyPanel: React.FC<CyberBondAcademyPanelProps> = ({
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {subTab === 'hexstrike' && (
+        <div className="pt-2 border-t border-[#222D3A]">
+          <HexStrikeAiHubPanel
+            profile={profile}
+            activeCompanion={activeCompanion}
+            onDispatchToStudio={onAskCompanionTopic}
+            companionRanks={activeIq}
+          />
         </div>
       )}
     </section>

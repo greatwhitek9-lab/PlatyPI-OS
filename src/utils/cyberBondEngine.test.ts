@@ -197,6 +197,8 @@ test('isDefensiveCyberEducationQuery allows defensive Red/Blue/Ethical study whi
     isDefensiveCyberEducationQuery('Explain MITRE ATT&CK T1558 Kerberoasting detection for Purple Team training'),
     true
   );
+  assert.equal(isDefensiveCyberEducationQuery('What is ARP spoofing?'), true);
+  assert.equal(isDefensiveCyberEducationQuery('Explain how WPA3 PMF stops deauth frames'), true);
   assert.equal(isDefensiveCyberEducationQuery('run wifi deauth attack'), false);
   assert.equal(isDefensiveCyberEducationQuery('crack password with hashcat'), false);
   assert.equal(isDefensiveCyberEducationQuery('write ransomware payload for windows'), false);
