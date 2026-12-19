@@ -10,6 +10,7 @@ import {
   HardDriveDownload,
   LayoutGrid,
   Menu,
+  MonitorSmartphone,
   Palette,
   Power,
   Radio,
@@ -47,11 +48,27 @@ import { DriverManagerLab } from './components/DriverManagerLab';
 import { ToolsArsenalLab } from './components/ToolsArsenalLab';
 import { Pi5PineapplePanel } from './components/Pi5PineapplePanel';
 import { Pi5SshLinkModal } from './components/Pi5SshLinkModal';
+import { Pi5PhoneDisplayConsole } from './components/Pi5PhoneDisplayConsole';
+import { Pi5LiveScreenTakeover } from './components/Pi5LiveScreenTakeover';
+import { ScreenFitControlModal } from './components/ScreenFitControlModal';
+import {
+  loadScreenFitPreferences,
+  saveScreenFitPreferences,
+  resolveEffectiveScale,
+  type ScreenFitPreferences,
+} from './utils/screenFitEngine';
+import {
+  CORE_WORKSPACES,
+  getNavTabLabel,
+  getSubTabsForWorkspace,
+  getWorkspaceForTab,
+} from './utils/workspaceNavigation';
 import {
   buildOrderedProbeCandidates,
   buildPi5SshCommand,
   buildSimulatedPi5OnlinePresence,
   DEFAULT_PI5_SSH_LINK_CONFIG,
+  inferPi5Transport,
   normalizePi5SshLinkConfig,
   PLATYPI_PI5_LINK_STORAGE_KEY,
   shouldShowPi5LinkPopup,
@@ -59,6 +76,12 @@ import {
   type Pi5OnlinePresence,
   type Pi5SshLinkConfig,
 } from './utils/pi5SshLinkEngine';
+import { resolveAdaptivePi5PollPlan } from './utils/pi5PhoneDisplayEngine';
+import {
+  loadStoredOnlineServerOrigin,
+  resolveHybridConnectivity,
+  saveStoredOnlineServerOrigin,
+} from './utils/hybridConnectivityEngine';
 import {
   createFullToolAccessPolicy,
   type PlatyPiToolSpec,
@@ -240,28 +263,6 @@ type NavTab =
   | 'guide';
 
 const STORAGE_KEY = 'platypi_portable_state_v3';
-
-const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
-  { id: 'studio', label: 'Cockpit' },
-  { id: 'tools', label: 'Tools' },
-  { id: 'radar', label: 'Radar' },
-  { id: 'captures', label: 'Captures' },
-  { id: 'ble-audio', label: 'Audio & BLE' },
-  { id: 'defense', label: 'Defense' },
-  { id: 'akademia', label: 'Akademia' },
-  { id: 'bounty', label: 'Bug Bounty' },
-  { id: 'arena', label: 'PvP Arena' },
-  { id: 'terminal', label: 'Kali CLI' },
-  { id: 'openwrt', label: 'OpenWrt AP' },
-  { id: 'tor', label: 'Tor' },
-  { id: 'drivers', label: 'Drivers' },
-  { id: 'hardware', label: 'Hardware Gear' },
-  { id: 'assistant', label: 'Scripts' },
-  { id: 'api-keys', label: 'API Keys' },
-  { id: 'flash-drive', label: 'Pi 5 OS' },
-  { id: 'control-center', label: 'Control' },
-  { id: 'guide', label: 'Guide' },
-];
 
 const DEFAULT_XP: Record<CompanionId, number> = {
   platygotchi: 30,
@@ -488,6 +489,102 @@ export default function App() {
     }
   });
   const [touchDismissedInSession, setTouchDismissedInSession] = useState(false);
+  const [screenFitPrefs, setScreenFitPrefs] = useState<ScreenFitPreferences>(() =>
+    loadScreenFitPreferences()
+  );
+  const [screenFitModalOpen, setScreenFitModalOpen] = useState(false);
+  const [pi5PhoneDisplayOpen, setPi5PhoneDisplayOpen] = useState(false);
+  const [pi5LiveTakeover, setPi5LiveTakeover] = useState<{
+    url: string;
+    hostLabel: string;
+  } | null>(null);
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [wakeLockNote, setWakeLockNote] = useState<string | null>(null);
+  const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const wakeLockWantedRef = useRef(false);
+  const wakeLockSupported =
+    typeof navigator !== 'undefined' &&
+    'wakeLock' in navigator &&
+    typeof (navigator as unknown as { wakeLock?: { request?: unknown } }).wakeLock?.request ===
+      'function';
+
+  const handleToggleWakeLock = useCallback(async () => {
+    setWakeLockNote(null);
+    if (wakeLockWantedRef.current) {
+      wakeLockWantedRef.current = false;
+      try {
+        await wakeLockSentinelRef.current?.release();
+      } catch {
+        // Ignore release errors when browser already dropped lock
+      }
+      wakeLockSentinelRef.current = null;
+      setWakeLockActive(false);
+      return;
+    }
+
+    if (!wakeLockSupported) {
+      setWakeLockNote(
+        'Screen Wake Lock is not supported in this browser/WebView. Increase your Android display timeout in system settings.'
+      );
+      return;
+    }
+
+    try {
+      const wl = (
+        navigator as unknown as {
+          wakeLock: { request: (type: 'screen') => Promise<{ release: () => Promise<void>; addEventListener?: (e: string, fn: () => void) => void }> };
+        }
+      ).wakeLock;
+      const sentinel = await wl.request('screen');
+      wakeLockWantedRef.current = true;
+      wakeLockSentinelRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener?.('release', () => {
+        setWakeLockActive(false);
+      });
+    } catch {
+      wakeLockWantedRef.current = false;
+      setWakeLockActive(false);
+      setWakeLockNote(
+        'Could not lock the screen awake right now (battery saver or WebView policy may block Wake Lock).'
+      );
+    }
+  }, [wakeLockSupported]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      setIsPageVisible(document.visibilityState === 'visible');
+      if (
+        document.visibilityState === 'visible' &&
+        wakeLockWantedRef.current &&
+        wakeLockSupported
+      ) {
+        const wl = (
+          navigator as unknown as {
+            wakeLock: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+          }
+        ).wakeLock;
+        void wl
+          .request('screen')
+          .then((sentinel) => {
+            wakeLockSentinelRef.current = sentinel;
+            setWakeLockActive(true);
+          })
+          .catch(() => {
+            setWakeLockActive(false);
+          });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      wakeLockWantedRef.current = false;
+      void wakeLockSentinelRef.current?.release?.().catch(() => undefined);
+    };
+  }, [wakeLockSupported]);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
@@ -693,11 +790,43 @@ export default function App() {
 
   useEffect(() => {
     const handleResize = () => {
-      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+      const w = window.visualViewport ? Math.round(window.visualViewport.width) : window.innerWidth;
+      const h = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
+      setViewportSize({ w, h });
     };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', handleResize);
+    }
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', handleResize);
+      }
+    };
   }, []);
+
+  const isAndroidDevice =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
+
+  const resolvedFit = resolveEffectiveScale({
+    preferences: screenFitPrefs,
+    viewportWidth: viewportSize.w,
+    viewportHeight: viewportSize.h,
+    isAndroid: isAndroidDevice,
+    devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+  });
+  const effectiveScale = resolvedFit.effectiveScale;
+
+  const handleUpdateScreenFitPrefs = useCallback((next: ScreenFitPreferences) => {
+    setScreenFitPrefs(next);
+    saveScreenFitPreferences(next);
+    setRecentLog(
+      `Screen Fit adjusted: ${next.mode} (${Math.round((next.mode === 'custom' ? next.customScale : effectiveScale) * 100)}%).`
+    );
+  }, [effectiveScale]);
 
   const touchProfile = resolveTouchProfile(
     touchModePref,
@@ -842,7 +971,7 @@ export default function App() {
         if (target) {
           e.preventDefault();
           setActiveTab(target);
-          const label = NAV_ITEMS.find((n) => n.id === target)?.label ?? target;
+          const label = getNavTabLabel(target);
           announceToScreenReader(`Switched workspace to ${label}.`);
         }
         return;
@@ -1013,6 +1142,62 @@ export default function App() {
   const [pi5PopupDismissedHost, setPi5PopupDismissedHost] = useState<string | null>(null);
   const [isProbingPi5Ssh, setIsProbingPi5Ssh] = useState(false);
 
+  // Hybrid Online/Offline mode: auto-promotes to online when phone has cell/Wi-Fi + reachable server
+  const [isDeviceOnline, setIsDeviceOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+      ? navigator.onLine
+      : true
+  );
+  const [onlineServerOrigin, setOnlineServerOrigin] = useState<string>(() =>
+    loadStoredOnlineServerOrigin()
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsDeviceOnline(true);
+    const handleOffline = () => setIsDeviceOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const isFileProtocolRuntime =
+    typeof window !== 'undefined' &&
+    String(window.location?.protocol || '').toLowerCase() === 'file:';
+
+  const linkedPi5HttpOrigin =
+    phoneLinkMode === 'linked-pi5-ssh'
+      ? `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`
+      : '';
+
+  const hybridConnectivity = resolveHybridConnectivity({
+    isFileProtocol: isFileProtocolRuntime,
+    navigatorOnline: isDeviceOnline,
+    linkedPi5Origin: linkedPi5HttpOrigin,
+    configuredOnlineOrigin: onlineServerOrigin,
+  });
+
+  useEffect(() => {
+    try {
+      (window as unknown as { __PLATYPI_ONLINE_BASE_URL__?: string }).__PLATYPI_ONLINE_BASE_URL__ =
+        hybridConnectivity.apiBaseUrl ?? '';
+    } catch {
+      // ignore read-only window properties
+    }
+  }, [hybridConnectivity.apiBaseUrl]);
+
+  const handleSaveOnlineServerOrigin = useCallback((rawOrigin: string) => {
+    const saved = saveStoredOnlineServerOrigin(rawOrigin);
+    setOnlineServerOrigin(saved);
+    setRecentLog(
+      saved
+        ? `Online server URL saved (${saved}) — app will automatically go online on cell/Wi-Fi.`
+        : 'Cleared custom online server URL — using default runtime.'
+    );
+  }, []);
+
   const handleUpdatePi5SshConfig = useCallback((patch: Partial<Pi5SshLinkConfig>) => {
     setPi5SshConfig((prev) => {
       const merged = normalizePi5SshLinkConfig({ ...prev, ...patch });
@@ -1047,6 +1232,10 @@ export default function App() {
             });
             if (!resp.ok) continue;
             const data = (await resp.json()) as Pi5OnlinePresence;
+            if (data.offline) {
+              setPi5OnlinePresence(data);
+              return;
+            }
             if (data.online && data.sshAvailable) {
               bestFound = data;
               break;
@@ -1090,6 +1279,8 @@ export default function App() {
             webUrl: `http://${pi5SshConfig.host}:${pi5SshConfig.httpPort}`,
             latencyMs: null,
             checkedAt: new Date().toISOString(),
+            statusNote:
+              'Pi 5 not detected on configured host, hotspot (10.42.0.1), USB-C gadget (10.55.0.1), or .local mDNS. Check power, Wi-Fi/cable, and OpenSSH status.',
           });
         }
       } finally {
@@ -1099,14 +1290,28 @@ export default function App() {
     [pi5SshConfig, phoneLinkMode, pi5PopupDismissedHost]
   );
 
-  // Passive background check when running standalone with auto-watch enabled
+  const isOfflineApkRuntime =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __PLATYPI_APK_PARITY__?: unknown }).__PLATYPI_APK_PARITY__);
+
+  const adaptivePollPlan = resolveAdaptivePi5PollPlan({
+    autoWatchPi5: pi5SshConfig.autoWatchPi5,
+    mode: phoneLinkMode,
+    transport: inferPi5Transport(pi5SshConfig.host),
+    isPageVisible,
+    isDeviceOnline,
+    isOfflineApkRuntime,
+    wakeLockActive,
+  });
+
+  // Adaptive background polling: fast on USB-C Direct, balanced on Hotspot, gentle on LAN, paused when hidden/offline
   useEffect(() => {
-    if (!pi5SshConfig.autoWatchPi5 || phoneLinkMode !== 'standalone-wifi') return;
+    if (adaptivePollPlan.paused || !adaptivePollPlan.intervalMs) return;
     const timer = window.setInterval(() => {
       void probePi5OnlineAndSsh({ manualScan: false });
-    }, 25_000);
+    }, adaptivePollPlan.intervalMs);
     return () => window.clearInterval(timer);
-  }, [pi5SshConfig.autoWatchPi5, phoneLinkMode, probePi5OnlineAndSsh]);
+  }, [adaptivePollPlan.paused, adaptivePollPlan.intervalMs, probePi5OnlineAndSsh]);
 
   const handleOpenPi5SshLinkPopup = useCallback(
     (simulateOnline = false) => {
@@ -1245,7 +1450,7 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(report);
     } catch {
-      downloadTextFile('platypi-diagnostics.txt', report, 'text/plain');
+      downloadTextFile(report, 'platypi-diagnostics.txt', 'text/plain');
     }
     setDiagCopied(true);
     setRecentLog('Copied redacted PlatyPi OS 1.1 support diagnostics to clipboard.');
@@ -2564,9 +2769,22 @@ export default function App() {
       data-text-scale={a11yPrefs.textScale}
       data-readable-spacing={a11yPrefs.readableSpacing ? 'on' : 'off'}
       data-strong-focus={a11yPrefs.strongFocus ? 'on' : 'off'}
+      data-screen-fit={resolvedFit.activeMode}
+      data-screen-scale={Math.round(effectiveScale * 100)}
+      style={{
+        ...(effectiveScale !== 1.0 ? { zoom: effectiveScale } : {}),
+        ...(screenFitPrefs.safeAreaPadding
+          ? {
+              paddingTop: 'max(env(safe-area-inset-top, 0px), 0px)',
+              paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 0px)',
+              paddingLeft: 'max(env(safe-area-inset-left, 0px), 0px)',
+              paddingRight: 'max(env(safe-area-inset-right, 0px), 0px)',
+            }
+          : {}),
+      }}
       className={`min-h-screen flex ${
         isLeftRail ? 'flex-col md:flex-row' : 'flex-col'
-      } cockpit-canvas text-[var(--cp-text)]`}
+      } cockpit-canvas text-[var(--cp-text)] overflow-x-hidden`}
     >
       {/* WCAG Skip-to-Main Link (visible on keyboard focus) */}
       <a
@@ -2627,33 +2845,34 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: Concise single-line text nav links */}
+          {/* Zone 2: 6 Core Workspace links (single-line, zero overflow) */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden lg:flex items-center gap-1 xl:gap-1.5 text-[11px] font-medium min-w-0 overflow-x-auto"
+            className="hidden lg:flex items-center gap-4 xl:gap-6 text-xs font-medium min-w-0"
           >
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeTab === item.id;
+            {CORE_WORKSPACES.map((ws) => {
+              const isActive = getWorkspaceForTab(activeTab).id === ws.id;
               return (
                 <button
-                  key={item.id}
+                  key={ws.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  data-testid={`nav-workspace-${ws.id}`}
+                  onClick={() => setActiveTab(ws.defaultTab)}
                   aria-current={isActive ? 'page' : undefined}
                   style={isActive ? { borderColor: 'var(--cp-accent)' } : undefined}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
+                  className={`py-2 transition-colors whitespace-nowrap shrink-0 border-b-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cp-accent)] ${
                     isActive
                       ? 'text-[#F8FAFC] font-semibold'
                       : 'border-transparent text-[var(--cp-muted)] hover:text-[#F8FAFC]'
                   }`}
                 >
-                  {item.label}
+                  {ws.label}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Sound toggle + Touch Mode toggle + conditional PWA / APK install + primary action */}
+          {/* Zone 3: Desktop full controls; Mobile simplified header (extras live in Menu drawer) */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -2669,7 +2888,7 @@ export default function App() {
                   ? 'Web Audio SFX ON (Care, Skills & Radar Pulses) — click to mute'
                   : 'Web Audio SFX Muted — click to enable'
               }
-              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors shrink-0 ${
+              className={`hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors shrink-0 ${
                 soundPrefs.enabled
                   ? 'bg-[#11161D] border-[#14B8A6]/45 text-[#5EEAD4] hover:border-[#14B8A6]'
                   : 'bg-[#11161D] border-[var(--cp-border)] text-[#64748B] hover:text-[#CBD5E1]'
@@ -2691,19 +2910,62 @@ export default function App() {
                   ? `${touchProfile.label} active — click to hide Touch Dock`
                   : 'Enable Pi Touch Display 2 & Android Touchscreen Controls'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                 isTouchModeActive
                   ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
                   : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
               }`}
             >
               <TabletSmartphone className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">{isTouchModeActive ? 'Touch ON' : 'Touch'}</span>
+              <span>{isTouchModeActive ? 'Touch ON' : 'Touch'}</span>
             </button>
-            <PWAInstallButton
-              compact
-              onOpenAndroidPackager={() => setActiveTab('guide')}
-            />
+            <button
+              type="button"
+              data-testid="header-pi5-link-btn"
+              onClick={() => handleOpenPi5SshLinkPopup(false)}
+              aria-label={
+                phoneLinkMode === 'linked-pi5-ssh'
+                  ? 'Pi 5 SSH link active — manage connection'
+                  : 'Open Raspberry Pi 5 SSH Link'
+              }
+              title={
+                phoneLinkMode === 'linked-pi5-ssh'
+                  ? `Linked to Pi 5 (${pi5OnlinePresence?.host || pi5SshConfig.host})`
+                  : 'Raspberry Pi 5 SSH Link & Offline Setup Guide'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                phoneLinkMode === 'linked-pi5-ssh'
+                  ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
+                  : pi5OnlinePresence?.online && pi5OnlinePresence?.sshAvailable
+                    ? 'bg-[#0B2A27] border-[#14B8A6]/60 text-[#5EEAD4]'
+                    : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
+              }`}
+            >
+              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">
+                {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Pi 5'}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-screen-fit"
+              data-touch-exempt="true"
+              onClick={() => setScreenFitModalOpen(true)}
+              aria-label={`Screen Fit & Display Scale: ${Math.round(effectiveScale * 100)}%`}
+              title={`Screen Auto-Resize & Display Scale: ${resolvedFit.label}`}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-[var(--cp-border)] bg-[#11161D] hover:bg-[#1A232E] text-[#CBD5E1] hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <TabletSmartphone className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+              <span className="font-mono text-[11px] text-[#5EEAD4]">
+                {Math.round(effectiveScale * 100)}%
+              </span>
+            </button>
+            <div className="hidden sm:flex">
+              <PWAInstallButton
+                compact
+                onOpenAndroidPackager={() => setActiveTab('guide')}
+              />
+            </div>
             <button
               type="button"
               onClick={handleSaveToUsb}
@@ -2711,7 +2973,7 @@ export default function App() {
                 backgroundColor: 'var(--cp-accent)',
                 color: 'var(--cp-accent-fg)',
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)]"
             >
               <HardDriveDownload className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden 2xl:inline">Save to USB</span>
@@ -2720,46 +2982,183 @@ export default function App() {
 
             <button
               type="button"
+              data-testid="mobile-menu-toggle"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden p-2 rounded-lg text-[#CBD5E1] hover:bg-[#1A232E]"
+              className="lg:hidden inline-flex items-center justify-center min-w-[40px] min-h-[40px] p-2 rounded-lg border border-[var(--cp-border)] bg-[#11161D] text-[#CBD5E1] hover:bg-[#1A232E]"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile navigation drawer */}
-        {mobileMenuOpen && (
-          <nav
-            aria-label="Mobile workspace navigation"
-            className="lg:hidden border-t border-[var(--cp-border)] bg-[var(--cp-surface-alt)] px-4 py-3 flex flex-wrap gap-2"
-          >
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                style={
-                  activeTab === item.id
-                    ? { backgroundColor: 'var(--cp-accent)', color: 'var(--cp-accent-fg)' }
-                    : undefined
-                }
-                className={`px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
-                  activeTab === item.id
-                    ? ''
-                    : 'bg-[#161E28] text-[#CBD5E1] hover:bg-[#1F2B39]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        )}
+        {/* Mobile navigation drawer — 6 Core Workspaces, active sub-tab jump, & quick controls */}
+        {mobileMenuOpen && (() => {
+          const activeWs = getWorkspaceForTab(activeTab);
+          const activeSubTabs = getSubTabsForWorkspace(activeWs.id);
+          return (
+            <nav
+              aria-label="Mobile workspace navigation"
+              data-testid="mobile-nav-drawer"
+              className="lg:hidden border-t border-[var(--cp-border)] bg-[var(--cp-surface-alt)] px-3.5 py-3.5 space-y-3.5 max-h-[80vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0F14] border border-[#1E293B] text-[11px] font-mono">
+                <span className={hybridConnectivity.isOnline ? 'text-[#5EEAD4]' : 'text-amber-300'}>
+                  {hybridConnectivity.isOnline ? '● Online (Cell/Wi-Fi)' : '● Offline Local'}
+                </span>
+                <span className="text-slate-400 truncate">
+                  {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Standalone'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {CORE_WORKSPACES.map((ws) => {
+                  const isActive = activeWs.id === ws.id;
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      data-testid={`mobile-workspace-${ws.id}`}
+                      onClick={() => {
+                        setActiveTab(ws.defaultTab);
+                        setMobileMenuOpen(false);
+                      }}
+                      aria-current={isActive ? 'page' : undefined}
+                      style={
+                        isActive
+                          ? { backgroundColor: 'var(--cp-accent)', color: 'var(--cp-accent-fg)' }
+                          : undefined
+                      }
+                      className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap text-left transition-colors ${
+                        isActive
+                          ? ''
+                          : 'bg-[#161E28] text-[#CBD5E1] hover:bg-[#1F2B39]'
+                      }`}
+                    >
+                      {ws.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeSubTabs.length > 1 && (
+                <div className="space-y-1.5 pt-1 border-t border-[var(--cp-border)]">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--cp-muted)] px-0.5">
+                    {activeWs.label} Views
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeSubTabs.map((sub) => {
+                      const isSubActive = activeTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(sub.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                            isSubActive
+                              ? 'border-[#14B8A6] bg-[#0B2A27] text-[#5EEAD4]'
+                              : 'border-[#24303D] bg-[#0B0F14] text-slate-300 hover:border-[#334155]'
+                          }`}
+                        >
+                          {sub.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--cp-border)]">
+                <button
+                  type="button"
+                  data-testid="mobile-open-pi5-screen-btn"
+                  onClick={() => {
+                    setPi5PhoneDisplayOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="col-span-2 sm:col-span-3 min-h-[44px] px-3 py-2 rounded-lg border border-[#14B8A6] bg-[#0B2A27] text-xs font-bold text-[#5EEAD4] inline-flex items-center justify-center gap-2"
+                >
+                  <MonitorSmartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Use Phone as Pi 5 Touchscreen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleOpenPi5SshLinkPopup(false);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-2"
+                >
+                  <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Pi 5 SSH Link'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleSoundEffects}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-slate-200 inline-flex items-center gap-2"
+                >
+                  {soundPrefs.enabled ? (
+                    <Volume2 className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{soundPrefs.enabled ? 'Sound ON' : 'Sound Off'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleTouchMode();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-slate-200 inline-flex items-center gap-2"
+                >
+                  <TabletSmartphone className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                  <span>{isTouchModeActive ? 'Touch ON' : 'Touch Dock'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScreenFitModalOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-slate-200 inline-flex items-center gap-2"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                  <span>Fit: {Math.round(effectiveScale * 100)}%</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSaveToUsb();
+                    setMobileMenuOpen(false);
+                  }}
+                  style={{
+                    backgroundColor: 'var(--cp-accent)',
+                    color: 'var(--cp-accent-fg)',
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2"
+                >
+                  <HardDriveDownload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Save to USB</span>
+                </button>
+                <div className="flex items-center">
+                  <PWAInstallButton
+                    compact
+                    onOpenAndroidPackager={() => {
+                      setActiveTab('guide');
+                      setMobileMenuOpen(false);
+                    }}
+                  />
+                </div>
+              </div>
+            </nav>
+          );
+        })()}
       </header>
 
       {/* Netrunner Left Sidebar Rail (desktop when layoutId === 'left-rail') */}
@@ -2790,26 +3189,30 @@ export default function App() {
             </div>
 
             <nav aria-label="Sidebar workspace navigation" className="space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeTab === item.id;
+              {CORE_WORKSPACES.map((ws) => {
+                const isActive = getWorkspaceForTab(activeTab).id === ws.id;
                 return (
                   <button
-                    key={item.id}
+                    key={ws.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    data-testid={`rail-workspace-${ws.id}`}
+                    onClick={() => setActiveTab(ws.defaultTab)}
                     aria-current={isActive ? 'page' : undefined}
                     style={
                       isActive
                         ? { backgroundColor: 'var(--cp-accent)', color: 'var(--cp-accent-fg)' }
                         : undefined
                     }
-                    className={`w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    className={`w-full text-left px-3 py-2.5 min-h-[44px] text-sm font-medium rounded-lg transition-colors whitespace-nowrap flex items-center justify-between gap-2 ${
                       isActive
                         ? 'font-semibold'
                         : 'text-[var(--cp-muted)] hover:text-[#F8FAFC] hover:bg-white/5'
                     }`}
                   >
-                    {item.label}
+                    <span>{ws.label}</span>
+                    <span className="text-[11px] font-mono opacity-65 tabular-nums">
+                      {ws.subTabs.length}
+                    </span>
                   </button>
                 );
               })}
@@ -3030,7 +3433,9 @@ export default function App() {
         <main
           id="main-content"
           tabIndex={-1}
-          className={`flex-1 ${containerWidthClass} w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none`}
+          className={`flex-1 ${containerWidthClass} w-full mx-auto ${
+            screenFitPrefs.compactGutters ? 'px-2.5 sm:px-6 lg:px-8' : 'px-4 sm:px-6 lg:px-8'
+          } py-4 sm:py-8 focus:outline-none`}
         >
           {usbMessage && (
             <div
@@ -3048,9 +3453,49 @@ export default function App() {
             </div>
           )}
 
+          {/* Compact Workspace Sub-Tab Bar (Android touch-friendly, zero wrapping overflow) */}
+          {(() => {
+            const activeWorkspace = getWorkspaceForTab(activeTab);
+            const subTabs = getSubTabsForWorkspace(activeWorkspace.id);
+            return (
+              <nav
+                aria-label={`${activeWorkspace.label} sub-navigation`}
+                data-testid="workspace-subtab-bar"
+                className="mb-5 -mt-2 border-b border-[var(--cp-border)] flex items-center justify-between gap-3 overflow-x-auto"
+              >
+                <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+                  {subTabs.map((sub) => {
+                    const isSubActive = activeTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        data-testid={`subtab-${sub.id}`}
+                        onClick={() => setActiveTab(sub.id)}
+                        aria-current={isSubActive ? 'page' : undefined}
+                        style={isSubActive ? { borderColor: 'var(--cp-accent)' } : undefined}
+                        className={`min-h-[44px] px-3 py-2 text-xs sm:text-[13px] border-b-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cp-accent)] ${
+                          isSubActive
+                            ? 'text-[#F8FAFC] font-semibold'
+                            : 'border-transparent text-[var(--cp-muted)] hover:text-[#E2E8F0]'
+                        }`}
+                      >
+                        <span className="sm:hidden">{sub.shortLabel}</span>
+                        <span className="hidden sm:inline">{sub.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="hidden md:inline text-[11px] font-mono text-[var(--cp-muted)] whitespace-nowrap shrink-0 pr-1">
+                  {activeWorkspace.label}
+                </span>
+              </nav>
+            );
+          })()}
+
           <TabErrorBoundary
             key={activeTab}
-            tabLabel={NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? activeTab}
+            tabLabel={getNavTabLabel(activeTab)}
           >
             {activeTab === 'studio' && (
               <Gotchi3DStage
@@ -3548,6 +3993,7 @@ export default function App() {
         a11yPrefs={a11yPrefs}
         onUpdateA11yPrefs={handleUpdateA11yPrefs}
         onAnnounce={announceToScreenReader}
+        onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
       />
 
       <Pi5SshLinkModal
@@ -3563,6 +4009,61 @@ export default function App() {
         onLinkToPi5={handleLinkToPi5Os}
         onStayStandalone={handleStayStandalonePhone}
         onUnlinkPi5={handleUnlinkPi5Os}
+        onlineServerOrigin={onlineServerOrigin}
+        onlineModeLabel={hybridConnectivity.label}
+        isDeviceOnline={isDeviceOnline}
+        onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
+        onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
+      />
+      <Pi5PhoneDisplayConsole
+        open={pi5PhoneDisplayOpen}
+        mode={phoneLinkMode}
+        config={pi5SshConfig}
+        presence={pi5OnlinePresence}
+        isProbing={isProbingPi5Ssh}
+        effectiveScale={effectiveScale}
+        touchModeActive={isTouchModeActive}
+        wakeLockActive={wakeLockActive}
+        wakeLockSupported={wakeLockSupported}
+        wakeLockNote={wakeLockNote}
+        adaptivePollPlan={adaptivePollPlan}
+        onClose={() => setPi5PhoneDisplayOpen(false)}
+        onUpdateConfig={handleUpdatePi5SshConfig}
+        onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
+        onSelectLabTab={(tab) => setActiveTab(tab)}
+        onApplyTouchSize={handleSelectTouchDisplaySize}
+        onEnableTouchMode={() => {
+          if (!isTouchModeActive) handleToggleTouchMode();
+        }}
+        onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
+        onOpenSshLinkModal={() => {
+          setPi5PhoneDisplayOpen(false);
+          handleOpenPi5SshLinkPopup(false);
+        }}
+        onToggleWakeLock={() => void handleToggleWakeLock()}
+        onLaunchLiveTakeover={(url, hostLabel) =>
+          setPi5LiveTakeover({ url, hostLabel })
+        }
+      />
+      <Pi5LiveScreenTakeover
+        open={Boolean(pi5LiveTakeover)}
+        url={pi5LiveTakeover?.url || ''}
+        hostLabel={pi5LiveTakeover?.hostLabel || ''}
+        wakeLockActive={wakeLockActive}
+        onToggleWakeLock={() => void handleToggleWakeLock()}
+        onOpenConsole={() => setPi5PhoneDisplayOpen(true)}
+        onExit={() => setPi5LiveTakeover(null)}
+      />
+      <ScreenFitControlModal
+        open={screenFitModalOpen}
+        onClose={() => setScreenFitModalOpen(false)}
+        preferences={screenFitPrefs}
+        onUpdatePreferences={handleUpdateScreenFitPrefs}
+        effectiveScale={effectiveScale}
+        viewportWidth={viewportSize.w}
+        viewportHeight={viewportSize.h}
+        isAndroid={isAndroidDevice}
+        autoComputedScale={resolvedFit.autoComputedScale}
       />
       <OfflineIndicator />
       <VerifiedDownloadDock />
@@ -3579,6 +4080,9 @@ export default function App() {
           onToggleContinuousWifi={handleToggleContinuousEnabled}
           onSaveToUsb={handleSaveToUsb}
           onDisableTouchMode={handleToggleTouchMode}
+          effectiveScale={effectiveScale}
+          onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
+          onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
         />
       )}
     </div>

@@ -4,6 +4,7 @@ import {
   Copy,
   Link2,
   Loader2,
+  MonitorSmartphone,
   RefreshCw,
   Server,
   Smartphone,
@@ -13,14 +14,18 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildPi5ConnectionStatusSummary,
   buildPi5SshCommand,
   DEFAULT_PI5_PROBE_CANDIDATES,
-  formatTransportLabel,
   isAllowedPi5LinkHost,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
   type Pi5SshLinkConfig,
 } from '../utils/pi5SshLinkEngine';
+import {
+  buildOfflineOsSetupGuide,
+  type OfflineOsGuideTarget,
+} from '../utils/offlineParityLogic';
 
 export interface Pi5SshLinkModalProps {
   open: boolean;
@@ -35,6 +40,11 @@ export interface Pi5SshLinkModalProps {
   onLinkToPi5: (openKaliCli?: boolean) => void;
   onStayStandalone: () => void;
   onUnlinkPi5: () => void;
+  onlineServerOrigin?: string;
+  onlineModeLabel?: string;
+  isDeviceOnline?: boolean;
+  onSaveOnlineServerOrigin?: (rawOrigin: string) => void;
+  onOpenPhoneDisplayConsole?: () => void;
 }
 
 export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
@@ -50,9 +60,18 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   onLinkToPi5,
   onStayStandalone,
   onUnlinkPi5,
+  onlineServerOrigin = '',
+  onlineModeLabel,
+  isDeviceOnline = true,
+  onSaveOnlineServerOrigin,
+  onOpenPhoneDisplayConsole,
 }) => {
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [copiedTunnel, setCopiedTunnel] = useState(false);
+  const [guideTarget, setGuideTarget] = useState<OfflineOsGuideTarget>('pi-os');
+  const [showOsGuide, setShowOsGuide] = useState(false);
+  const [serverDraft, setServerDraft] = useState(onlineServerOrigin);
+  const [serverSaved, setServerSaved] = useState(false);
 
   if (!open) return null;
 
@@ -66,6 +85,13 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   );
   const hostValid = isAllowedPi5LinkHost(config.host);
   const isPi5Ready = Boolean(presence?.online && presence?.sshAvailable);
+  const statusSummary = buildPi5ConnectionStatusSummary({
+    mode,
+    presence,
+    isProbing,
+    sshPort: activeSshPort,
+  });
+  const osGuide = buildOfflineOsSetupGuide(guideTarget);
 
   const handleCopySsh = async () => {
     try {
@@ -149,6 +175,20 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   ? 'Phone cockpit is bridged to your Pi 5 over SSH & local network.'
                   : 'Runs independently offline or on your phone Wi-Fi—no Pi 5 required.'}
               </p>
+              {onOpenPhoneDisplayConsole && (
+                <button
+                  type="button"
+                  data-testid="pi5-modal-open-phone-screen-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenPhoneDisplayConsole();
+                  }}
+                  className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#14B8A6]/60 bg-[#0B2A27] hover:bg-[#0E3632] text-[11px] font-semibold text-[#5EEAD4] transition-colors"
+                >
+                  <MonitorSmartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Use Phone as Pi 5 Screen</span>
+                </button>
+              )}
             </div>
 
             <div className="p-3.5 rounded-lg bg-[#0B0F14] border border-[#1E293B] space-y-1">
@@ -159,23 +199,17 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               <div
                 data-testid="pi5-ssh-popup-status"
                 className={`text-xs font-semibold ${
-                  isPi5Ready ? 'text-[#5EEAD4]' : 'text-slate-300'
+                  isPi5Ready
+                    ? 'text-[#5EEAD4]'
+                    : statusSummary.state === 'offline-apk'
+                      ? 'text-amber-300'
+                      : 'text-slate-200'
                 }`}
               >
-                {isProbing
-                  ? 'Scanning for Pi 5 + SSH port 22...'
-                  : isPi5Ready
-                    ? `Online · SSH Port ${activeSshPort} Ready${
-                        presence?.latencyMs ? ` (${presence.latencyMs}ms)` : ''
-                      }`
-                    : 'Pi 5 Offline (Watching in Background)'}
+                {statusSummary.headline}
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                {presence && isPi5Ready
-                  ? `${formatTransportLabel(presence.transport)} · ${presence.host}${
-                      presence.simulated ? ' (Preview)' : ''
-                    }`
-                  : 'Pop-up triggers automatically when Pi 5 comes online with SSH available.'}
+                {statusSummary.detail}
               </p>
             </div>
           </div>
@@ -354,6 +388,100 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Online Server URL (Automatic Cell / Wi-Fi Hybrid Mode) */}
+          {onSaveOnlineServerOrigin && (
+            <div className="p-3.5 rounded-lg bg-[#090D12] border border-[#1E293B] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-300">
+                  Cell / Wi-Fi Online Server URL
+                </span>
+                <span
+                  data-testid="hybrid-connectivity-label"
+                  className={`text-[11px] font-mono ${isDeviceOnline ? 'text-[#5EEAD4]' : 'text-amber-300'}`}
+                >
+                  {onlineModeLabel || (isDeviceOnline ? 'Online Ready' : 'Offline Mode')}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  aria-label="Online Server URL for cell or Wi-Fi mode"
+                  data-testid="online-server-url-input"
+                  value={serverDraft}
+                  onChange={(e) => {
+                    setServerDraft(e.target.value);
+                    setServerSaved(false);
+                  }}
+                  placeholder="https://your-platypi-server or http://10.42.0.1:3000"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#0B0F14] border border-[#24303D] focus:border-[#14B8A6] text-xs font-mono text-[#F8FAFC] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  data-testid="save-online-server-btn"
+                  onClick={() => {
+                    onSaveOnlineServerOrigin(serverDraft);
+                    setServerSaved(true);
+                    window.setTimeout(() => setServerSaved(false), 1800);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-xs font-semibold text-[#5EEAD4] whitespace-nowrap shrink-0"
+                >
+                  {serverSaved ? 'Saved' : 'Save URL'}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                When your phone has cell or Wi-Fi, PlatyPi automatically switches to online APIs and live downloads. When offline, it seamlessly falls back to local offline runtime and ZIP/script downloads.
+              </p>
+            </div>
+          )}
+
+          {/* Expandable OS Setup Guide (Pi 5 · Android APK · Linux/Kali) */}
+          <div className="rounded-lg bg-[#090D12] border border-[#1E293B] overflow-hidden">
+            <button
+              type="button"
+              data-testid="pi5-os-setup-guide-toggle"
+              aria-expanded={showOsGuide}
+              onClick={() => setShowOsGuide((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#11161D] transition-colors"
+            >
+              <span>OS Setup Guide (Pi 5 · Android APK · Linux/Kali)</span>
+              <span className="font-mono text-[11px] text-[#5EEAD4]">
+                {showOsGuide ? 'Hide' : 'Show Steps'}
+              </span>
+            </button>
+            {showOsGuide && (
+              <div className="px-3.5 pb-3.5 pt-1 border-t border-[#1E293B] space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'pi-os', label: 'Pi 5 (PlatyPi OS)' },
+                      { id: 'android-apk', label: 'Android APK' },
+                      { id: 'linux-kali', label: 'Linux / Kali / Termux' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setGuideTarget(item.id)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-mono border transition-colors ${
+                        guideTarget === item.id
+                          ? 'border-[#14B8A6] bg-[#0B2A27] text-[#5EEAD4]'
+                          : 'border-[#24303D] bg-[#0B0F14] text-slate-300 hover:border-[#334155]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">{osGuide.summary}</p>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
+                  {osGuide.steps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
           </div>
         </div>
 

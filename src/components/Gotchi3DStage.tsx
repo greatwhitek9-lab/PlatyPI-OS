@@ -68,6 +68,7 @@ import {
 import { GotchiAvatarOverlay } from './GotchiAvatarOverlay';
 import { LivingGotchiCanvas } from './LivingGotchiCanvas';
 import { Pi5DashboardHeader } from './Pi5DashboardHeader';
+import { CockpitNextStepsDeck } from './CockpitNextStepsDeck';
 import type { LivingActionState } from '../utils/livingGotchiMotion';
 import {
   computePi5AvatarBudget,
@@ -1012,6 +1013,8 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         reducedMotion={reducedMotion}
         onOpenToolsHub={onOpenToolsHub}
       />
+
+      <CockpitNextStepsDeck onNavigateTab={onNavigateTab} />
 
       {evolutionBanner && (
         <div

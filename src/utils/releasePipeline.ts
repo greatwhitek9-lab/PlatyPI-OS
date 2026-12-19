@@ -161,6 +161,11 @@ import {
   buildUnifiedModelVaultManagerScript,
   VAULT_MODEL_CATALOG,
 } from './modelVaultLogic.ts';
+import {
+  type ApkParityMetadata,
+  buildApkParityMetadata,
+  OFFLINE_SHIMMED_ENDPOINTS,
+} from './offlineParityLogic.ts';
 
 export const DEFAULT_ANDROID_OFFLINE_ENTRY_URL =
   'file:///android_asset/www/index.html?touch=1';
@@ -536,8 +541,23 @@ export function computeReleaseSourceFingerprint(rootDir: string): string {
   return hash.digest('hex');
 }
 
-const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
+function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string {
+  const versionName = parity?.versionName || '1.1.0-offline-apk';
+  const versionCode = parity?.versionCode || 29950110;
+  const sourceFingerprint = parity?.sourceFingerprint || 'apk-embedded';
+  const assetCount = parity?.assetCount || 0;
+  const imageAssetCount = parity?.imageAssetCount || 0;
+  const shimmedCount = parity?.shimmedEndpointCount || OFFLINE_SHIMMED_ENDPOINTS.length;
+  return `(function(){
   window.__PLATYPI_OFFLINE_APK__ = true;
+  window.__PLATYPI_APK_PARITY__ = ${JSON.stringify({
+    versionName,
+    versionCode,
+    sourceFingerprint,
+    assetCount,
+    imageAssetCount,
+    shimmedEndpointCount: shimmedCount,
+  })};
   function escapeBootHtml(text) {
     return String(text || 'Unknown initialization error')
       .replace(/&/g, '&amp;')
@@ -676,6 +696,119 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
     }
   } catch (e) {}
 
+  function getActiveOnlineOrigin() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return '';
+      var cand = window.__PLATYPI_ONLINE_BASE_URL__ || '';
+      if (!cand && window.localStorage) {
+        cand = window.localStorage.getItem('platypi_online_server_origin_v1') || '';
+      }
+      cand = String(cand || '').trim();
+      if (!/^https?:\\/\\//i.test(cand)) return '';
+      var parsed = new URL(cand);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.origin.replace(/\\/+$/, '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function utf8Bytes(str) {
+    try {
+      if (typeof TextEncoder === 'function') return new TextEncoder().encode(String(str || ''));
+    } catch (e) {}
+    var s = unescape(encodeURIComponent(String(str || '')));
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+
+  var crcTable = (function() {
+    var t = new Uint32Array(256);
+    for (var i = 0; i < 256; i++) {
+      var c = i;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    var c = 0xffffffff;
+    for (var i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function buildLocalStoreZip(entries) {
+    var prep = [];
+    var localTotal = 0;
+    var centralTotal = 0;
+    for (var i = 0; i < entries.length; i++) {
+      var nb = utf8Bytes(entries[i].path);
+      var db = entries[i].bytes instanceof Uint8Array ? entries[i].bytes : utf8Bytes(entries[i].text || '');
+      prep.push({ nb: nb, db: db, crc: crc32(db) });
+      localTotal += 30 + nb.length + db.length;
+      centralTotal += 46 + nb.length;
+    }
+    var out = new Uint8Array(localTotal + centralTotal + 22);
+    var dv = new DataView(out.buffer);
+    var offsets = [];
+    var pos = 0;
+    for (var j = 0; j < prep.length; j++) {
+      var it = prep[j];
+      offsets.push(pos);
+      dv.setUint32(pos, 0x04034b50, true);
+      dv.setUint16(pos + 4, 20, true);
+      dv.setUint16(pos + 6, 0x0800, true);
+      dv.setUint16(pos + 8, 0, true);
+      dv.setUint16(pos + 10, 0, true);
+      dv.setUint16(pos + 12, 0x5821, true);
+      dv.setUint32(pos + 14, it.crc, true);
+      dv.setUint32(pos + 18, it.db.length, true);
+      dv.setUint32(pos + 22, it.db.length, true);
+      dv.setUint16(pos + 26, it.nb.length, true);
+      dv.setUint16(pos + 28, 0, true);
+      pos += 30;
+      out.set(it.nb, pos); pos += it.nb.length;
+      out.set(it.db, pos); pos += it.db.length;
+    }
+    var cdOff = pos;
+    for (var m = 0; m < prep.length; m++) {
+      var it2 = prep[m];
+      dv.setUint32(pos, 0x02014b50, true);
+      dv.setUint16(pos + 4, 20, true);
+      dv.setUint16(pos + 6, 20, true);
+      dv.setUint16(pos + 8, 0x0800, true);
+      dv.setUint16(pos + 10, 0, true);
+      dv.setUint16(pos + 12, 0, true);
+      dv.setUint16(pos + 14, 0x5821, true);
+      dv.setUint32(pos + 16, it2.crc, true);
+      dv.setUint32(pos + 20, it2.db.length, true);
+      dv.setUint32(pos + 24, it2.db.length, true);
+      dv.setUint16(pos + 28, it2.nb.length, true);
+      dv.setUint32(pos + 42, offsets[m], true);
+      pos += 46;
+      out.set(it2.nb, pos); pos += it2.nb.length;
+    }
+    dv.setUint32(pos, 0x06054b50, true);
+    dv.setUint16(pos + 8, prep.length, true);
+    dv.setUint16(pos + 10, prep.length, true);
+    dv.setUint32(pos + 12, centralTotal, true);
+    dv.setUint32(pos + 16, cdOff, true);
+    return out;
+  }
+
+  function binaryDownloadResp(bytes, filename, contentType) {
+    return Promise.resolve(new Response(bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Content-Disposition': 'attachment; filename="' + filename + '"',
+        'X-PlatyPi-Offline-Generated': '1'
+      }
+    }));
+  }
+
   function jsonResp(payload, status) {
     return Promise.resolve(new Response(JSON.stringify(payload), {
       status: status || 200,
@@ -684,23 +817,7 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
   }
 
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
-  window.fetch = function(input, init) {
-    var rawUrl = typeof input === 'string'
-      ? input
-      : (input && typeof input.url === 'string' ? input.url : String(input || ''));
-    var url = rawUrl;
-    try {
-      if (rawUrl && (rawUrl.indexOf('http://') === 0 || rawUrl.indexOf('https://') === 0) && typeof URL === 'function') {
-        var parsedU = new URL(rawUrl);
-        if (parsedU.pathname && parsedU.pathname.indexOf('/api/') === 0) {
-          url = parsedU.pathname + parsedU.search;
-        }
-      }
-    } catch (e) {}
-    if (typeof url === 'string' && (url.indexOf('/src/assets/') === 0 || url.indexOf('/pwa-') === 0)) {
-      if (origFetch) return origFetch(rewriteLocalPath(url), init);
-    }
-    if (typeof url === 'string' && url.indexOf('/api/') === 0) {
+  function handleOfflineApi(url, init) {
       if (url.indexOf('/api/health') === 0) {
         return jsonResp({ ok: true, mode: 'offline-apk', status: 'local-embedded', offline: true });
       }
@@ -881,26 +998,22 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           note: 'Offline Android APK mode: live CelesTrak orbital propagation requires internet or a local PlatyPi host gpsd feed.'
         });
       }
-      if (url.indexOf('/api/live/sdr-probe') === 0) {
-        return jsonResp({
-          ok: true,
-          offline: true,
-          devices: [],
-          note: 'Offline Android APK mode: attach HackRF or RTL-SDR to a Pi 5 / Linux PlatyPi host.'
-        });
-      }
       if (url.indexOf('/api/release/manifest') === 0) {
         return jsonResp({
           ok: true,
           appName: 'PlatyPi',
           edition: 'PlatyPi OS 1.1: Reliable Offline Edition',
           channel: 'stable',
-          versionName: '1.1.0-offline-apk',
-          versionCode: 29950110,
+          versionName: ${JSON.stringify(versionName)},
+          versionCode: ${JSON.stringify(versionCode)},
+          sourceFingerprint: ${JSON.stringify(sourceFingerprint)},
           apkMode: 'offline-local',
           offline: true,
           signingFingerprint: 'local-apk-embedded',
           signatureAlgorithm: 'RSA-SHA256',
+          assetCount: ${JSON.stringify(assetCount)},
+          imageAssetCount: ${JSON.stringify(imageAssetCount)},
+          shimmedEndpointCount: ${JSON.stringify(shimmedCount)},
           artifacts: []
         });
       }
@@ -909,16 +1022,17 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           ok: true,
           offline: true,
           checkedAt: new Date().toISOString(),
-          versionName: '1.1.0-offline-apk',
-          versionCode: 29950110,
+          versionName: ${JSON.stringify(versionName)},
+          versionCode: ${JSON.stringify(versionCode)},
           edition: 'PlatyPi OS 1.1: Reliable Offline Edition',
           signatureValid: true,
           signingFingerprint: 'android-apk-v2-signed',
           overallStatus: 'healthy',
-          summary: { verified: 2, missing: 0, modified: 0, outdated: 0, total: 2 },
+          summary: { verified: 3, missing: 0, modified: 0, outdated: 0, total: 3 },
           items: [
-            { id: 'apk-bundle', category: 'package', name: 'Android Offline WebView Bundle', status: 'verified', detail: 'Verified locally inside signed Android APK package.' },
-            { id: 'apk-offline-shim', category: 'launcher', name: 'Zero-Network Local Runtime', status: 'verified', detail: 'Running 100% locally on device with zero remote dependency.' }
+            { id: 'apk-bundle', category: 'package', name: 'Android Offline WebView Bundle', status: 'verified', detail: 'Verified locally inside signed Android APK package (' + ${JSON.stringify(assetCount)} + ' bundled files).' },
+            { id: 'apk-assets', category: 'assets', name: 'Offline Images & Icons', status: 'verified', detail: ${JSON.stringify(imageAssetCount)} + ' local image/icon assets embedded for zero-network rendering.' },
+            { id: 'apk-offline-shim', category: 'launcher', name: 'Zero-Network Local Runtime', status: 'verified', detail: ${JSON.stringify(shimmedCount)} + ' offline API handlers active locally.' }
           ]
         });
       }
@@ -928,12 +1042,100 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           offline: true,
           phase: 'idle',
           channel: 'stable',
-          activeRelease: { slotId: 'active-apk', versionName: '1.1.0-offline-apk', versionCode: 29950110, sourceFingerprint: 'apk-embedded', manifestSha256: 'apk-v2', capturedAt: new Date().toISOString(), artifactCount: 1 },
+          activeRelease: { slotId: 'active-apk', versionName: ${JSON.stringify(versionName)}, versionCode: ${JSON.stringify(versionCode)}, sourceFingerprint: ${JSON.stringify(sourceFingerprint)}, manifestSha256: 'apk-v2', capturedAt: new Date().toISOString(), artifactCount: 1 },
           stagedRelease: null,
           previousRelease: null,
           lastTransitionAt: new Date().toISOString(),
           lastMessage: 'Standalone Android APK is up to date. Install newer signed APK releases directly over this app without losing data.',
           history: []
+        });
+      }
+      if (url.indexOf('/api/pi5-os/ssh-probe') === 0) {
+        var reqBody = {};
+        try {
+          if (init && typeof init.body === 'string') reqBody = JSON.parse(init.body || '{}');
+        } catch (e) {}
+        var pHost = (typeof reqBody.host === 'string' && reqBody.host.trim()) ? reqBody.host.trim().toLowerCase() : '10.42.0.1';
+        var pUser = (typeof reqBody.sshUser === 'string' && reqBody.sshUser.trim()) ? reqBody.sshUser.trim().replace(/[^a-zA-Z0-9._-]/g, '') : 'platypi';
+        var pSshPort = Number(reqBody.sshPort) || 22;
+        var pHttpPort = Number(reqBody.httpPort) || 3000;
+        var pTransport = pHost === '10.42.0.1' ? 'pi5-hotspot' : (pHost === '10.55.0.1' ? 'pi5-usbgadget' : (pHost.slice(-6) === '.local' ? 'pi5-lan-mdns' : 'custom'));
+        var pSshCmd = pSshPort === 22 ? ('ssh ' + pUser + '@' + pHost) : ('ssh -p ' + pSshPort + ' ' + pUser + '@' + pHost);
+        return jsonResp({
+          online: false,
+          sshAvailable: false,
+          httpReady: false,
+          offline: true,
+          host: pHost,
+          sshPort: pSshPort,
+          httpPort: pHttpPort,
+          sshUser: pUser,
+          transport: pTransport,
+          sshCommand: pSshCmd,
+          webUrl: 'http://' + pHost + ':' + pHttpPort,
+          latencyMs: null,
+          checkedAt: new Date().toISOString(),
+          statusNote: 'Device not detected from offline Android APK: direct TCP SSH probing requires the local PlatyPi bridge or Termux tunnel on the same Wi-Fi/USB-C network.'
+        });
+      }
+      if (url.indexOf('/api/pi5-os/health') === 0 || url.indexOf('/api/pi5-os/repos-status') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          pi5Connected: false,
+          reposReady: false,
+          checkedAt: new Date().toISOString(),
+          note: 'Offline Android APK mode: connect to a live Raspberry Pi 5 PlatyPi OS host or Termux bridge to query live Pi 5 health and package repos.'
+        });
+      }
+      if (url.indexOf('/api/drivers/probe') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          catalogCount: 0,
+          report: {
+            platform: 'android',
+            arch: 'arm64',
+            detected: false,
+            devices: [],
+            loadedModules: [],
+            missingDrivers: [],
+            scannedAt: new Date().toISOString(),
+            note: 'Offline Android APK mode: OS-level USB/driver probing (lsusb/lsmod) requires a Raspberry Pi 5, Linux/Kali, Windows, or Termux host bridge.'
+          }
+        });
+      }
+      if (url.indexOf('/api/drivers/lookup') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          query: '',
+          category: 'all',
+          count: 0,
+          drivers: [],
+          note: 'Offline Android APK mode: live server driver search unavailable offline. Use the bundled driver catalog UI for Kali/Debian, Arch/BlackArch, Windows, and macOS setup commands.'
+        });
+      }
+      if (url.indexOf('/api/hardware/profiles') === 0) {
+        return jsonResp({ ok: true, offline: true, profiles: [] });
+      }
+      if (url.indexOf('/api/hardware/scan') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          attached: [],
+          count: 0,
+          scannedAt: new Date().toISOString(),
+          note: 'Device not detected: offline Android APK cannot scan host USB/PCI buses directly. Plug adapters into a Pi 5 / Linux / Termux host or use WebUSB where supported.'
+        });
+      }
+      if (url.indexOf('/api/hardware/auto-setup') === 0) {
+        return jsonResp({
+          ok: false,
+          offline: true,
+          deviceFound: false,
+          connected: false,
+          error: 'Device not detected: automatic OS hardware setup requires the local PlatyPi host bridge (Pi 5, Kali/Linux, Windows, macOS, or Termux).'
         });
       }
       if (url.indexOf('/api/pi5-runtime/telemetry') === 0) {
@@ -953,7 +1155,7 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           uptimeSec: 0,
           bindUrls: ['http://127.0.0.1:3000'],
           discoveriesCount: 0,
-          executableVersion: '1.1.0-offline-apk',
+          executableVersion: ${JSON.stringify(versionName)},
           recommendedProfile: 'balanced',
           sampledAtIso: new Date().toISOString()
         });
@@ -1017,20 +1219,70 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
       }
       if (
         url.indexOf('/api/portable-bundle') === 0 ||
-        url.indexOf('/api/android-apk') === 0 ||
-        url.indexOf('/api/installer/') === 0 ||
         url.indexOf('/api/rpi-sd-kit') === 0 ||
-        url.indexOf('/api/portable-launcher') === 0 ||
-        url.indexOf('/api/router/download') === 0
+        url.indexOf('/api/pi5-os/bootfs-bundle') === 0
       ) {
-        return jsonResp(
-          {
-            ok: false,
-            offline: true,
-            error: 'Offline APK mode: this package archive is generated by the PlatyPi USB/Desktop server or hosted web workspace.'
-          },
-          503
-        );
+        var zipName = url.indexOf('/api/rpi-sd-kit') === 0
+          ? 'PlatyPi-Pi5-SD-Offline-Kit.zip'
+          : (url.indexOf('/api/pi5-os/bootfs-bundle') === 0 ? 'PlatyPi-Pi5-Bootfs-Offline.zip' : 'PlatyPi-USB-Offline-Pack.zip');
+        var connectScript = [
+          '#!/usr/bin/env bash',
+          'set -euo pipefail',
+          'HOST="\${1:-10.42.0.1}"',
+          'USER="\${2:-platypi}"',
+          'echo "Connecting to PlatyPi OS on Raspberry Pi 5 ($USER@$HOST)..."',
+          'exec ssh -N -L 3000:127.0.0.1:3000 "$USER@$HOST"'
+        ].join('\\n') + '\\n';
+        var readmeTxt = [
+          'PlatyPi Offline Companion Kit (' + ${JSON.stringify(versionName)} + ')',
+          '==========================================================',
+          'Generated locally inside the PlatyPi offline app without internet.',
+          '',
+          '1. For full live OS images & big binary bundles, connect your phone',
+          '   to Wi-Fi/cell and set your Online Server URL (or link to Pi 5).',
+          '2. To tunnel to a Raspberry Pi 5 running PlatyPi OS from Termux:',
+          '   bash platypi-pi5-connect.sh 10.42.0.1 platypi',
+          ''
+        ].join('\\n');
+        var zipBytes = buildLocalStoreZip([
+          { path: 'README-OFFLINE.txt', text: readmeTxt },
+          { path: 'platypi-pi5-connect.sh', text: connectScript },
+          { path: 'release.json', text: JSON.stringify(window.__PLATYPI_APK_PARITY__ || {}, null, 2) }
+        ]);
+        return binaryDownloadResp(zipBytes, zipName, 'application/zip');
+      }
+      if (
+        url.indexOf('/api/portable-launcher') === 0 ||
+        url.indexOf('/api/router/download') === 0 ||
+        url.indexOf('/api/installer/') === 0 ||
+        url.indexOf('/api/pi5-os/one-shot-install') === 0 ||
+        url.indexOf('/api/pi5-os/imager.sh') === 0 ||
+        url.indexOf('/api/pi5-os/standalone-baker') === 0
+      ) {
+        var scriptName = url.indexOf('imager.sh') !== -1
+          ? 'PlatyPi-Pi5-Imager-Offline.sh'
+          : (url.indexOf('standalone-baker') !== -1 ? 'PlatyPi-Standalone-Baker-Offline.sh' : 'Launch-PlatyPi-Offline.sh');
+        var shText = [
+          '#!/usr/bin/env bash',
+          'set -euo pipefail',
+          'echo "[PlatyPi Offline Launcher v' + ${JSON.stringify(versionName)} + ']"',
+          'echo "Starting SSH bridge tunnel to Raspberry Pi 5 (10.42.0.1)..."',
+          'echo "Tip: Connect phone/host to Wi-Fi or cell to pull full online updates."',
+          'exec ssh -N -L 3000:127.0.0.1:3000 "\${1:-platypi}@\${2:-10.42.0.1}"'
+        ].join('\\n') + '\\n';
+        return binaryDownloadResp(utf8Bytes(shText), scriptName, 'text/x-shellscript; charset=utf-8');
+      }
+      if (url.indexOf('/api/android-apk') === 0) {
+        var apkInfo = [
+          'PlatyPi Signed Offline Android APK — Info',
+          'Version: ' + ${JSON.stringify(versionName)},
+          'Version Code: ' + ${JSON.stringify(versionCode)},
+          'Mode: Standalone Offline + Hybrid Online (auto-switches on cell/Wi-Fi)',
+          '',
+          'You are already running the signed Android APK locally on this device.',
+          'When connected to cell/Wi-Fi with an Online Server URL configured, tap Download again to pull the latest APK release.'
+        ].join('\\n') + '\\n';
+        return binaryDownloadResp(utf8Bytes(apkInfo), 'PlatyPi-Offline-APK-Info.txt', 'text/plain; charset=utf-8');
       }
       if (url.indexOf('/api/tools/catalog') === 0) {
         return jsonResp(
@@ -1041,11 +1293,47 @@ const OFFLINE_WEBVIEW_SHIM_JS = `(function(){
           )
         );
       }
-      return jsonResp({ ok: false, offline: true, error: 'Offline APK mode: this action runs without a remote server.' }, 200);
+      return jsonResp({ ok: false, offline: true, error: 'Offline APK mode: connect to Wi-Fi/cell with a server URL or link to Pi 5 for live host actions.' }, 200);
+  }
+
+  window.fetch = function(input, init) {
+    var rawUrl = typeof input === 'string'
+      ? input
+      : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+    var url = rawUrl;
+    var isLocalApi = false;
+    try {
+      if (rawUrl && (rawUrl.indexOf('http://') === 0 || rawUrl.indexOf('https://') === 0) && typeof URL === 'function') {
+        var parsedU = new URL(rawUrl);
+        if (parsedU.pathname && parsedU.pathname.indexOf('/api/') === 0) {
+          if (parsedU.origin && parsedU.origin !== 'null' && rawUrl.indexOf('file://') !== 0) {
+            return origFetch ? origFetch(input, init) : handleOfflineApi(parsedU.pathname + parsedU.search, init);
+          }
+          url = parsedU.pathname + parsedU.search;
+          isLocalApi = true;
+        }
+      }
+    } catch (e) {}
+    if (typeof url === 'string' && (url.indexOf('/src/assets/') === 0 || url.indexOf('/pwa-') === 0)) {
+      if (origFetch) return origFetch(rewriteLocalPath(url), init);
+    }
+    if (typeof url === 'string' && (isLocalApi || url.indexOf('/api/') === 0)) {
+      var onlineOrigin = getActiveOnlineOrigin();
+      if (onlineOrigin && origFetch && url.indexOf('/api/pi5-os/ssh-probe') !== 0) {
+        var proxyInit = Object.assign({}, init || {}, { credentials: 'omit' });
+        return origFetch(onlineOrigin + url, proxyInit).then(function(resp) {
+          if (resp && resp.ok) return resp;
+          return handleOfflineApi(url, init);
+        }).catch(function() {
+          return handleOfflineApi(url, init);
+        });
+      }
+      return handleOfflineApi(url, init);
     }
     return origFetch ? origFetch(input, init) : Promise.reject(new Error('Fetch unavailable'));
   };
 })();`;
+}
 
 /**
  * Rewrites root-relative asset paths in bundled JS/CSS so every image, logo, and font
@@ -1114,7 +1402,8 @@ export function ensureCompiledDistExistsSync(rootDir: string): boolean {
  * and zero `file://` ES-module CORS failures.
  */
 export function buildOfflineWebViewAssetsSync(
-  rootDir: string
+  rootDir: string,
+  meta?: { versionName?: string; versionCode?: number; sourceFingerprint?: string }
 ): Array<{ path: string; content: Buffer | string }> {
   ensureCompiledDistExistsSync(rootDir);
   const assetMap = new Map<string, Buffer | string>();
@@ -1211,6 +1500,15 @@ export function buildOfflineWebViewAssetsSync(
     assetMap.set('assets/www/offline-app.js', fallbackJs);
   }
 
+  const parity = buildApkParityMetadata({
+    versionName: meta?.versionName || '1.1.0-offline-apk',
+    versionCode: meta?.versionCode || 29950110,
+    sourceFingerprint: meta?.sourceFingerprint || 'apk-embedded',
+    apkMode: 'offline-local',
+    assetPaths: [...Array.from(assetMap.keys()), 'assets/www/index.html'],
+  });
+  const offlineShimJs = buildOfflineWebViewShimJs(parity);
+
   const offlineHtml = `<!doctype html>
 <html lang="en">
   <head>
@@ -1230,7 +1528,7 @@ export function buildOfflineWebViewAssetsSync(
         </div>
       </div>
     </div>
-    <script>${OFFLINE_WEBVIEW_SHIM_JS}</script>
+    <script>${offlineShimJs}</script>
     <script src="./offline-app.js"></script>
   </body>
 </html>`;
@@ -1275,7 +1573,11 @@ export function buildReleaseApkArtifact(
   const assetMap = new Map<string, Uint8Array | string>();
 
   if (isOfflineLocal) {
-    for (const asset of buildOfflineWebViewAssetsSync(rootDir)) {
+    for (const asset of buildOfflineWebViewAssetsSync(rootDir, {
+      versionName,
+      versionCode,
+      sourceFingerprint,
+    })) {
       assetMap.set(asset.path.replace(/^\/+/, ''), asset.content);
     }
   } else if (fs.existsSync(path.join(rootDir, 'dist', 'index.html'))) {
@@ -1288,18 +1590,24 @@ export function buildReleaseApkArtifact(
     assetMap.set(extra.path.replace(/^\/+/, ''), extra.content);
   }
 
+  const apkMode: ApkParityMetadata['apkMode'] = isOfflineLocal
+    ? 'offline-local'
+    : targetUrl.startsWith('http://127.0.0.1')
+      ? 'termux-local'
+      : 'hosted';
+  const parityMeta = buildApkParityMetadata({
+    versionName,
+    versionCode,
+    sourceFingerprint,
+    apkMode,
+    assetPaths: Array.from(assetMap.keys()),
+  });
+
   assetMap.set(
     'assets/www/release.json',
     JSON.stringify(
       {
-        versionName,
-        versionCode,
-        sourceFingerprint,
-        apkMode: isOfflineLocal
-          ? 'offline-local'
-          : targetUrl.startsWith('http://127.0.0.1')
-            ? 'termux-local'
-            : 'hosted',
+        ...parityMeta,
         targetUrl,
       },
       null,

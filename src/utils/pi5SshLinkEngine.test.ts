@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildOrderedProbeCandidates,
+  buildPi5ConnectionStatusSummary,
   buildPi5SshCommand,
   buildPi5WebUrl,
   buildSimulatedPi5OnlinePresence,
@@ -109,4 +110,46 @@ test('normalizePi5SshLinkConfig and buildOrderedProbeCandidates preserve custom 
   assert.ok(candidates.some((c) => c.host === '10.42.0.1'));
   assert.ok(candidates.some((c) => c.host === '10.55.0.1'));
   assert.ok(candidates.some((c) => c.host === 'platypi.local'));
+});
+
+test('buildPi5ConnectionStatusSummary reports honest offline-apk and not-found messages', () => {
+  const probing = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    presence: null,
+    isProbing: true,
+    sshPort: 22,
+  });
+  assert.equal(probing.state, 'probing');
+
+  const offline = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    presence: {
+      online: false,
+      sshAvailable: false,
+      httpReady: false,
+      offline: true,
+      host: '10.42.0.1',
+      sshPort: 22,
+      httpPort: 3000,
+      sshUser: 'platypi',
+      transport: 'pi5-hotspot',
+      sshCommand: 'ssh platypi@10.42.0.1',
+      webUrl: 'http://10.42.0.1:3000',
+      latencyMs: null,
+      checkedAt: new Date().toISOString(),
+    },
+    isProbing: false,
+    sshPort: 22,
+  });
+  assert.equal(offline.state, 'offline-apk');
+  assert.match(offline.headline, /Not Detected/i);
+
+  const notFound = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    presence: null,
+    isProbing: false,
+    sshPort: 22,
+  });
+  assert.equal(notFound.state, 'not-found');
+  assert.match(notFound.headline, /Not Detected/i);
 });

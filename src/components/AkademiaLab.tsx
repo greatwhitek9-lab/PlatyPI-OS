@@ -514,19 +514,19 @@ export const AkademiaLab: React.FC<AkademiaLabProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
                   <Users className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                  2-Player Practice Sandbox
+                  2-Player Sandbox &amp; AI Rival
                 </div>
                 <p className="text-xs text-[#9FB0C3] leading-relaxed">
-                  Safe, mutual opt-in 2-operator wireless training arena supporting Cooperative
-                  Blue-Team defense or Competitive Analyst Duels with JSON audit logs.
+                  Mutual opt-in 2-operator wireless training arena supporting human partners or
+                  offline AI opponents (Rookie, Analyst, Apex) with JSON audit logs.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSection('sandbox-2p')}
-                className="self-start px-3.5 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold hover:bg-sky-400"
+                className="self-start min-h-[44px] px-4 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold hover:bg-sky-400"
               >
-                Enter 2-Player Sandbox
+                Play Sandbox / vs AI
               </button>
             </div>
 
@@ -534,19 +534,19 @@ export const AkademiaLab: React.FC<AkademiaLabProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
                   <Shield className="w-4 h-4 text-rose-400" aria-hidden="true" />
-                  6v6 Blue Team vs Red Team Range
+                  Versus Arena vs AI &amp; 6v6 Range
                 </div>
                 <p className="text-xs text-[#9FB0C3] leading-relaxed">
-                  Real-time multiplayer cyber warfare range with team rooms (up to 6v6), network node
-                  hardening/exploitation tactics, and live victory scoring.
+                  Play 1v1–6v6 offline against AI squads or online in team rooms with an interactive
+                  network topology map and scrubbable match timeline replay.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSection('warfare-6v6')}
-                className="self-start px-3.5 py-1.5 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-400"
+                className="self-start min-h-[44px] px-4 py-2 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-400"
               >
-                Join 6v6 Cyber Range
+                Enter Versus Arena
               </button>
             </div>
 

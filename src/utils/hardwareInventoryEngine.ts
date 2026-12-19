@@ -103,6 +103,15 @@ export const HARDWARE_INVENTORY_CATEGORIES: HardwareCategoryGroup[] = [
     description: 'Bluetooth 4.0/5.0/5.3 HCI adapters and dedicated 2.4 GHz BLE sniffing dongles.',
     items: [
       {
+        id: 'ble-heltec-t114',
+        name: 'Heltec T114 (Platypus / Naughty Platypus BLE Dongle)',
+        chipset: 'Nordic nRF52840 + SX1262',
+        category: 'ble',
+        description: 'Nordic nRF52840 USB-C BLE dongle flashed with Platypus or Naughty Platypus firmware for BLE sniffing, NUS telemetry, and 2.4 GHz packet inspection.',
+        recommendedLabTab: 'ble-audio',
+        recommendedLabLabel: 'BLE Audio Lab & T114 UF2 Flasher',
+      },
+      {
         id: 'ble-nrf52840',
         name: 'Nordic nRF52840 USB Dongle (PCA10059)',
         chipset: 'nRF52840',
@@ -399,7 +408,10 @@ export function derivePhysicalAdaptersFromInventory(
   const bleAdapterConnected = Boolean(enabled.ble) && bleItems.length > 0;
   const bleUbertoothConnected =
     Boolean(enabled.ble) &&
-    (Boolean(owned['ble-ubertooth']) || Boolean(owned['ble-nrf52840']) || bleItems.length > 0);
+    (Boolean(owned['ble-ubertooth']) ||
+      Boolean(owned['ble-nrf52840']) ||
+      Boolean(owned['ble-heltec-t114']) ||
+      bleItems.length > 0);
   const sdrHackRfConnected =
     Boolean(enabled.sdr) &&
     (Boolean(owned['sdr-hackrf']) || Boolean(owned['sdr-rtlsdr']) || Boolean(owned['sdr-flipper']));
@@ -513,16 +525,22 @@ export function computeSuggestedActions(state: SavedHardwareInventoryState): Sug
 
   // Bluetooth & BLE Adapters
   if (enabled['ble']) {
-    if (owned['ble-ubertooth'] || owned['ble-nrf52840']) {
+    if (owned['ble-ubertooth'] || owned['ble-nrf52840'] || owned['ble-heltec-t114']) {
+      const bleDongleLabel = owned['ble-heltec-t114']
+        ? 'Heltec T114 (Platypus / Naughty Platypus)'
+        : owned['ble-ubertooth']
+        ? 'Ubertooth One'
+        : 'Nordic nRF52840 Dongle';
+
       suggestions.push({
         id: 'sug-ble-sniff',
         title: 'Initiate BLE Baseband & GATT Beacon Sniffing',
         description:
-          'Dedicated BLE sniffing hardware detected. Open the BLE Audio Lab to capture Ch 37/38/39 advertisements, inspect GATT services, and detect hidden trackers.',
+          'BLE sniffing gear selected in your checklist. Open the BLE Audio Lab to capture Ch 37/38/39 advertisements, inspect GATT services, and detect hidden trackers once physically connected.',
         priority: 'high',
         targetTab: 'ble-audio',
         targetLabel: 'Audio & BLE Lab',
-        triggeredByHardwareName: owned['ble-ubertooth'] ? 'Ubertooth One' : 'nRF52840 Dongle',
+        triggeredByHardwareName: bleDongleLabel,
         recommendedCliCommand: 'ubertooth-btle -f || bluetoothctl scan on',
       });
     } else if (

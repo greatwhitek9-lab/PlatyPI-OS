@@ -602,4 +602,227 @@ describe('apkBuilder', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('passes strict Dalvik opcode checks across all methods in classes.dex (no aput on object arrays, matching iget/iput types, valid catch handlers)', () => {
+    const dex = buildWebViewMainActivityDex('file:///android_asset/www/index.html?touch=1');
+    const readUleb128 = (off: number): [number, number] => {
+      let res = 0;
+      let shift = 0;
+      let p = off;
+      while (true) {
+        const b = dex[p++];
+        res |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) return [res, p];
+        shift += 7;
+      }
+    };
+    const readSleb128 = (off: number): [number, number] => {
+      let res = 0;
+      let shift = 0;
+      let p = off;
+      while (true) {
+        const b = dex[p++];
+        res |= (b & 0x7f) << shift;
+        shift += 7;
+        if ((b & 0x80) === 0) {
+          if (shift < 32 && (b & 0x40) !== 0) res |= -(1 << shift);
+          return [res, p];
+        }
+      }
+    };
+    const opLen = (op: number): number => {
+      if (
+        [0x00, 0x01, 0x04, 0x07, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x1d, 0x1e, 0x21, 0x27, 0x28].includes(op) ||
+        (op >= 0x7b && op <= 0x8f) ||
+        (op >= 0xb0 && op <= 0xcf)
+      ) {
+        return 1;
+      }
+      if (
+        [0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29].includes(op) ||
+        (op >= 0x2d && op <= 0x3d) ||
+        (op >= 0x44 && op <= 0x6d) ||
+        (op >= 0x90 && op <= 0xaf) ||
+        (op >= 0xd0 && op <= 0xe2)
+      ) {
+        return 2;
+      }
+      if ([0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c].includes(op) || (op >= 0x6e && op <= 0x78)) {
+        return 3;
+      }
+      if (op === 0x18) return 5;
+      throw new Error(`Unknown Dalvik opcode 0x${op.toString(16)}`);
+    };
+
+    const stringCount = dex.readUInt32LE(56);
+    const stringIdsOff = dex.readUInt32LE(60);
+    const strings: string[] = [];
+    for (let i = 0; i < stringCount; i++) {
+      const [, start] = readUleb128(dex.readUInt32LE(stringIdsOff + i * 4));
+      let end = start;
+      while (dex[end] !== 0) end++;
+      strings.push(dex.subarray(start, end).toString('utf8'));
+    }
+
+    const typeCount = dex.readUInt32LE(64);
+    const typeIdsOff = dex.readUInt32LE(68);
+    const types: string[] = [];
+    for (let i = 0; i < typeCount; i++) {
+      types.push(strings[dex.readUInt32LE(typeIdsOff + i * 4)]);
+    }
+
+    const fieldCount = dex.readUInt32LE(80);
+    const fieldIdsOff = dex.readUInt32LE(84);
+    const fields: Array<{ cls: string; type: string; name: string }> = [];
+    for (let i = 0; i < fieldCount; i++) {
+      const off = fieldIdsOff + i * 8;
+      fields.push({
+        cls: types[dex.readUInt16LE(off)],
+        type: types[dex.readUInt16LE(off + 2)],
+        name: strings[dex.readUInt32LE(off + 4)],
+      });
+    }
+
+    const methodCount = dex.readUInt32LE(88);
+    const methodIdsOff = dex.readUInt32LE(92);
+    const methods: Array<{ cls: string; proto: number; name: string }> = [];
+    for (let i = 0; i < methodCount; i++) {
+      const off = methodIdsOff + i * 8;
+      methods.push({
+        cls: types[dex.readUInt16LE(off)],
+        proto: dex.readUInt16LE(off + 2),
+        name: strings[dex.readUInt32LE(off + 4)],
+      });
+    }
+
+    const classDefsCount = dex.readUInt32LE(96);
+    const classDefsOff = dex.readUInt32LE(100);
+    let aputObjectCount = 0;
+    const directMethodIndices = new Set<number>();
+
+    for (let c = 0; c < classDefsCount; c++) {
+      const cdataOff = dex.readUInt32LE(classDefsOff + c * 32 + 24);
+      let p = cdataOff;
+      const [sf, p1] = readUleb128(p);
+      const [inf, p2] = readUleb128(p1);
+      const [dm, p3] = readUleb128(p2);
+      p = p3;
+      const [, p4] = readUleb128(p);
+      p = p4;
+      for (let i = 0; i < sf + inf; i++) {
+        [, p] = readUleb128(p);
+        [, p] = readUleb128(p);
+      }
+      let mIdx = 0;
+      for (let i = 0; i < dm; i++) {
+        const [d, np] = readUleb128(p);
+        mIdx += d;
+        directMethodIndices.add(mIdx);
+        [, p] = readUleb128(np);
+        [, p] = readUleb128(p);
+      }
+    }
+
+    for (let c = 0; c < classDefsCount; c++) {
+      const clsTypeIdx = dex.readUInt32LE(classDefsOff + c * 32);
+      const clsName = types[clsTypeIdx];
+      let p = dex.readUInt32LE(classDefsOff + c * 32 + 24);
+      const [sf, p1] = readUleb128(p);
+      const [inf, p2] = readUleb128(p1);
+      const [dm, p3] = readUleb128(p2);
+      const [vm, p4] = readUleb128(p3);
+      p = p4;
+      for (let i = 0; i < sf + inf; i++) {
+        [, p] = readUleb128(p);
+        [, p] = readUleb128(p);
+      }
+
+      for (const cnt of [dm, vm]) {
+        let mIdx = 0;
+        for (let i = 0; i < cnt; i++) {
+          const [d, pA] = readUleb128(p);
+          mIdx += d;
+          const [, pB] = readUleb128(pA);
+          const [codeOff, pC] = readUleb128(pB);
+          p = pC;
+          const mLabel = `${clsName}.${methods[mIdx].name}`;
+          const regs = dex.readUInt16LE(codeOff);
+          const triesSize = dex.readUInt16LE(codeOff + 6);
+          const insnsSize = dex.readUInt32LE(codeOff + 12);
+          const insns: number[] = [];
+          for (let w = 0; w < insnsSize; w++) {
+            insns.push(dex.readUInt16LE(codeOff + 16 + w * 2));
+          }
+
+          const validPcs = new Map<number, number>();
+          let pc = 0;
+          while (pc < insnsSize) {
+            const op = insns[pc] & 0xff;
+            const ln = opLen(op);
+            assert.ok(pc + ln <= insnsSize, `${mLabel} pc=${pc}: truncated opcode 0x${op.toString(16)}`);
+            validPcs.set(pc, op);
+
+            // Catch primitive aput (0x4b) ever being emitted in this DEX (all array puts in our classes are object arrays)
+            assert.notEqual(
+              op,
+              0x4b,
+              `${mLabel} pc=${pc}: primitive aput (0x4b) emitted; object arrays require aput-object (0x4d)`
+            );
+            if (op === 0x4d) aputObjectCount++;
+
+            if (op >= 0x52 && op <= 0x58) {
+              const f = fields[insns[pc + 1]];
+              const exp = f.type.startsWith('L') || f.type.startsWith('[') ? 0x54 : f.type === 'Z' ? 0x55 : 0x52;
+              assert.equal(op, exp, `${mLabel} pc=${pc}: iget opcode mismatch for ${f.name}:${f.type}`);
+            }
+            if (op >= 0x59 && op <= 0x5f) {
+              const f = fields[insns[pc + 1]];
+              const exp = f.type.startsWith('L') || f.type.startsWith('[') ? 0x5b : f.type === 'Z' ? 0x5c : 0x59;
+              assert.equal(op, exp, `${mLabel} pc=${pc}: iput opcode mismatch for ${f.name}:${f.type}`);
+            }
+            if (op === 0x70) {
+              const targetIdx = insns[pc + 1];
+              const tm = methods[targetIdx];
+              assert.ok(
+                tm.name === '<init>' || (directMethodIndices.has(targetIdx) && tm.cls === clsName),
+                `${mLabel} pc=${pc}: invalid invoke-direct target ${tm.cls}.${tm.name}`
+              );
+            }
+            if (op === 0x6f) {
+              const tm = methods[insns[pc + 1]];
+              assert.notEqual(tm.cls, clsName, `${mLabel} pc=${pc}: invoke-super cannot target self`);
+            }
+            if (op === 0x0a || op === 0x0c || op === 0x0d || op === 0x1a) {
+              const r = (insns[pc] >> 8) & 0xff;
+              assert.ok(r < regs, `${mLabel} pc=${pc}: register v${r} >= regs ${regs}`);
+            }
+            pc += ln;
+          }
+          assert.equal(pc, insnsSize, `${mLabel}: instruction walk did not end at insnsSize`);
+
+          if (triesSize > 0) {
+            const triesOff = codeOff + 16 + insnsSize * 2 + (insnsSize % 2 === 1 ? 2 : 0);
+            const handlersBase = triesOff + triesSize * 8;
+            for (let t = 0; t < triesSize; t++) {
+              const ho = dex.readUInt16LE(triesOff + t * 8 + 6);
+              const [ssz, hpStart] = readSleb128(handlersBase + ho);
+              let hp = hpStart;
+              for (let h = 0; h < Math.abs(ssz); h++) {
+                [, hp] = readUleb128(hp);
+                const [addr, np] = readUleb128(hp);
+                hp = np;
+                assert.equal(validPcs.get(addr), 0x0d, `${mLabel}: typed catch handler at pc=${addr} must start with move-exception`);
+              }
+              if (ssz <= 0) {
+                const [caAddr] = readUleb128(hp);
+                assert.equal(validPcs.get(caAddr), 0x0d, `${mLabel}: catch-all handler at pc=${caAddr} must start with move-exception`);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    assert.equal(aputObjectCount, 2, 'Expected both MainActivity.onActivityResult and UsbMassStorageBridge.finishFileSave to emit aput-object (0x4d)');
+  });
 });

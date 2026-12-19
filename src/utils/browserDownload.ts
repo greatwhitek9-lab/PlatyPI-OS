@@ -695,7 +695,11 @@ export function triggerBlobDownload(
 
   const bridge = getNativeAndroidStorageBridge();
   if (bridge) {
-    void saveToNativeAndroidDownloads(blob, safeFilename);
+    void saveToNativeAndroidDownloads(
+      blob,
+      safeFilename,
+      blob.type || inferMimeTypeForFilename(safeFilename)
+    );
   }
 
   // Always attempt programmatic save so desktop/mobile browsers save immediately even if a
@@ -769,8 +773,14 @@ async function fetchWithProxyCheck(
   url: string,
   init: RequestInit
 ): Promise<Response> {
+  const isCrossOriginAbsolute =
+    /^https?:\/\//i.test(url) &&
+    (typeof window === 'undefined' ||
+      !window.location?.origin ||
+      window.location.origin === 'null' ||
+      !url.startsWith(window.location.origin));
   const res = await fetch(url, {
-    credentials: 'same-origin',
+    credentials: isCrossOriginAbsolute ? 'omit' : 'same-origin',
     cache: 'no-store',
     redirect: 'manual',
     ...init,

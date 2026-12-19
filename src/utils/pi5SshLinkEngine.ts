@@ -37,6 +37,8 @@ export interface Pi5OnlinePresence {
   latencyMs: number | null;
   checkedAt: string;
   simulated?: boolean;
+  offline?: boolean;
+  statusNote?: string;
 }
 
 export interface Pi5ProbeCandidate {
@@ -248,3 +250,68 @@ export function buildSimulatedPi5OnlinePresence(
     simulated: true,
   };
 }
+
+export interface Pi5ConnectionStatusSummary {
+  state: 'probing' | 'linked' | 'ready' | 'offline-apk' | 'not-found';
+  headline: string;
+  detail: string;
+  badgeLabel: string;
+}
+
+/**
+ * Produces honest, consistent status messaging for the header pill, mobile drawer,
+ * and Pi 5 SSH Link modal without inventing false connectivity messages.
+ */
+export function buildPi5ConnectionStatusSummary(params: {
+  mode: PhoneLinkMode;
+  presence: Pi5OnlinePresence | null;
+  isProbing: boolean;
+  sshPort: number;
+}): Pi5ConnectionStatusSummary {
+  if (params.isProbing) {
+    return {
+      state: 'probing',
+      headline: `Scanning for Pi 5 + SSH port ${params.sshPort}...`,
+      detail: 'Checking configured local LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget, and .local mDNS hosts.',
+      badgeLabel: 'Scanning...',
+    };
+  }
+  if (params.mode === 'linked-pi5-ssh') {
+    const host = params.presence?.host || 'Pi 5';
+    return {
+      state: 'linked',
+      headline: `Linked · ${host}`,
+      detail: params.presence?.statusNote || `SSH bridge active on TCP port ${params.sshPort}.`,
+      badgeLabel: 'Pi 5 Linked',
+    };
+  }
+  if (params.presence?.online && params.presence?.sshAvailable) {
+    const latency = params.presence.latencyMs ? ` (${params.presence.latencyMs}ms)` : '';
+    const previewSuffix = params.presence.simulated ? ' (Preview)' : '';
+    return {
+      state: 'ready',
+      headline: `Online · SSH Port ${params.sshPort} Ready${latency}`,
+      detail: `${formatTransportLabel(params.presence.transport)} · ${params.presence.host}${previewSuffix}`,
+      badgeLabel: params.presence.simulated ? 'Pi 5 Preview' : 'Pi 5 Ready',
+    };
+  }
+  if (params.presence?.offline) {
+    return {
+      state: 'offline-apk',
+      headline: 'Pi 5 Not Detected (Offline APK Mode)',
+      detail:
+        params.presence.statusNote ||
+        'Standalone APK cannot open raw TCP port 22 probes directly. Connect over Termux or the local PlatyPi host bridge.',
+      badgeLabel: 'Standalone',
+    };
+  }
+  return {
+    state: 'not-found',
+    headline: 'Pi 5 Not Detected (Watching in Background)',
+    detail:
+      params.presence?.statusNote ||
+      'No Pi 5 responded on local hotspot, USB-C gadget, or .local mDNS yet. Staying in standalone phone mode.',
+    badgeLabel: 'Pi 5 Link',
+  };
+}
+

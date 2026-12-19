@@ -106,7 +106,7 @@ export const OfflineIndicator: React.FC = () => {
       className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-[#11161D] border border-[#F59E0B]/60 px-3 py-1.5 text-xs font-medium text-[#FDE68A] shadow-lg"
     >
       <span className="h-2 w-2 rounded-full bg-[#F59E0B] animate-pulse" aria-hidden="true" />
-      Offline Mode — Cached PlatyPi workspace active.
+      Offline Mode — Local workspace &amp; offline downloads active.
     </div>
   );
 };

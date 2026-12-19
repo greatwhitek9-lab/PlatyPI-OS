@@ -119,7 +119,16 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
         if (rep.platform === 'linux' && rep.availableTools.pacman && !rep.availableTools.aptGet) {
           setTargetOs('arch-blackarch');
         } else if (rep.platform === 'linux') {
-          setTargetOs('kali-debian');
+          const isPi =
+            rep.kernelRelease.toLowerCase().includes('rpi') ||
+            rep.kernelRelease.toLowerCase().includes('raspberry') ||
+            rep.note.toLowerCase().includes('raspberry') ||
+            rep.detectedUsbLines.some((l) => /raspberry/i.test(l));
+          if (isPi) {
+            setTargetOs('pi-os');
+          } else {
+            setTargetOs('kali-debian');
+          }
         }
       } else {
         setProbeError(data?.error || 'Could not probe host hardware.');

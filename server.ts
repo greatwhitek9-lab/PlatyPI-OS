@@ -165,6 +165,12 @@ import {
   probeHostHardwareAndDrivers,
   verifyAndInstallDriverOnHost,
 } from './src/utils/driverManagerServer.ts';
+import { HARDWARE_SETUP_PROFILES } from './src/utils/hardwareAutoSetupEngine.ts';
+import {
+  detectAndConfigureHardwareItem,
+  scanAllHostAttachedHardware,
+} from './src/utils/hardwareAutoSetupServer.ts';
+import type { HardwareCategoryId } from './src/utils/hardwareInventoryEngine.ts';
 import {
   ANDROID_APK_README_TXT,
   type AndroidBackendMode,
@@ -9511,6 +9517,106 @@ Rules:
       return res.status(500).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Driver verification/install failed.',
+      });
+    }
+  });
+
+  // PlatyPiOS Hardware Auto-Detect, Mode Switch & Confirmed Driver Setup APIs
+  app.get('/api/hardware/profiles', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.json({
+      ok: true,
+      profiles: Object.values(HARDWARE_SETUP_PROFILES),
+    });
+  });
+
+  app.get('/api/hardware/scan', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const allowedOs = new Set<TargetOsId>(['kali-debian', 'pi-os', 'arch-blackarch', 'windows', 'macos']);
+      const rawOs = typeof req.query?.targetOs === 'string' ? req.query.targetOs.trim() : 'kali-debian';
+      const targetOs: TargetOsId = allowedOs.has(rawOs as TargetOsId)
+        ? (rawOs as TargetOsId)
+        : 'kali-debian';
+
+      const attached = await scanAllHostAttachedHardware({ targetOs });
+      return res.json({
+        ok: true,
+        attached,
+        count: attached.length,
+        scannedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Hardware bus scan failed.',
+        attached: [],
+        count: 0,
+      });
+    }
+  });
+
+  app.post('/api/hardware/auto-setup', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const rawItemId = typeof req.body?.itemId === 'string' ? req.body.itemId.trim().slice(0, 80) : '';
+      if (!rawItemId || !/^[a-zA-Z0-9_-]{2,80}$/.test(rawItemId)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Valid hardware itemId is required.',
+        });
+      }
+
+      const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : undefined;
+      const rawChipset =
+        typeof req.body?.chipset === 'string' ? req.body.chipset.trim().slice(0, 80) : undefined;
+      const allowedCategories = new Set<HardwareCategoryId>(['wifi', 'ble', 'sdr', 'mcu', 'gps']);
+      const rawCategory = typeof req.body?.category === 'string' ? req.body.category.trim() : 'wifi';
+      const category: HardwareCategoryId = allowedCategories.has(rawCategory as HardwareCategoryId)
+        ? (rawCategory as HardwareCategoryId)
+        : 'wifi';
+
+      const allowedModes = new Set([
+        'monitor',
+        'managed',
+        'hci-up',
+        'passive-ble',
+        'iq-rx',
+        'adsb-1090',
+        'serial-bridge',
+        'gnss-nmea',
+        'nfc-poll',
+        'host-ready',
+      ]);
+      const rawMode =
+        typeof req.body?.requestedMode === 'string' ? req.body.requestedMode.trim() : undefined;
+      const requestedMode = rawMode && allowedModes.has(rawMode) ? rawMode : undefined;
+
+      const allowedOs = new Set<TargetOsId>(['kali-debian', 'pi-os', 'arch-blackarch', 'windows', 'macos']);
+      const rawOs = typeof req.body?.targetOs === 'string' ? req.body.targetOs.trim() : 'kali-debian';
+      const targetOs: TargetOsId = allowedOs.has(rawOs as TargetOsId)
+        ? (rawOs as TargetOsId)
+        : 'kali-debian';
+
+      const result = await detectAndConfigureHardwareItem({
+        itemId: rawItemId,
+        name: rawName,
+        chipset: rawChipset,
+        category,
+        requestedMode,
+        targetOs,
+        executeModeSwitch: req.body?.executeModeSwitch !== false,
+        confirmedDriverInstall: req.body?.confirmedDriverInstall === true,
+      });
+
+      return res.json(result);
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Hardware auto-setup check failed.',
       });
     }
   });

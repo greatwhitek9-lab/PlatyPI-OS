@@ -37,19 +37,32 @@ import {
   type ClientCyberRangeRoomView,
   type ClientRangeNode,
   type CyberTeam,
+  executeRangeAction,
   getScenarioById,
   getToolById,
   isPrivateLabIp,
   OS_PLATFORM_CATALOG,
   type PlayerOsPlatform,
+  projectRoomForPlayer,
   RANGE_SCENARIOS,
   type RangeActionType,
   type RangeScenarioId,
   type RoomDirectorySummary,
   SECURITY_TOOL_CATALOG,
+  type ServerCyberRangeRoom,
+  startRangeMatch,
   TEAM_SIZE_OPTIONS,
   type TeamSize,
+  tickRangeMatchSecond,
 } from '../utils/cyberRangeEngine';
+import {
+  AI_DIFFICULTIES,
+  type AiDifficulty,
+  buildScenarioPreviewBundle,
+  createAiArenaSession,
+  runAiBotTick,
+} from '../utils/rangeTopologyReplay';
+import { RangeTopologyReplayPanel } from './RangeTopologyReplayPanel';
 
 interface CyberRangeMultiplayerLabProps {
   operatorCallsign?: string;
@@ -143,6 +156,12 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
   const [wsStatus, setWsStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
+
+  // Offline / Local AI Versus Arena state (zero WebSocket required)
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('analyst');
+  const [isAiMatch, setIsAiMatch] = useState<boolean>(false);
+  const aiRoomRef = useRef<ServerCyberRangeRoom | null>(null);
+  const [previewSelectedNodeId, setPreviewSelectedNodeId] = useState<string | null>(null);
 
   // Selected node & interaction controls
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -394,8 +413,51 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
     };
   }, [disconnectSocket]);
 
+  // Local AI Match 1s simulation tick (timer + autonomous bot moves)
+  useEffect(() => {
+    if (!isAiMatch) return;
+    const id = window.setInterval(() => {
+      const room = aiRoomRef.current;
+      if (!room || room.phase !== 'active') return;
+      tickRangeMatchSecond(room);
+      runAiBotTick(room, aiDifficulty, Date.now());
+      setRoomView(projectRoomForPlayer(room, team, playerId));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isAiMatch, aiDifficulty, team, playerId]);
+
+  const handleLaunchAiMatch = () => {
+    disconnectSocket();
+    setBannerError(null);
+    const room = createAiArenaSession({
+      scenarioId: createScenarioId,
+      teamSize: createTeamSize,
+      durationSec: createDurationSec,
+      humanPlayerId: playerId,
+      humanCallsign: callsign.trim() || 'PlatyOp',
+      humanTeam: team,
+      humanOs: osPlatform,
+      humanToolId: toolId,
+      humanHostname: machineHostname.trim() || 'platypi-local',
+      humanIp: labIp.trim() || '10.42.0.15',
+      difficulty: aiDifficulty,
+      autoStart: true,
+    });
+    aiRoomRef.current = room;
+    setIsAiMatch(true);
+    setActiveRoomCode(room.roomCode);
+    const projected = projectRoomForPlayer(room, team, playerId);
+    setRoomView(projected);
+    setSelectedNodeId(projected.nodes[0]?.id ?? null);
+    setBannerSuccess(
+      `Offline AI match live: ${createTeamSize}v${createTeamSize} vs ${AI_DIFFICULTIES[aiDifficulty].label}.`
+    );
+  };
+
   const handleLeaveRoom = () => {
     disconnectSocket();
+    aiRoomRef.current = null;
+    setIsAiMatch(false);
     setActiveRoomCode(null);
     setRoomView(null);
     setSelectedNodeId(null);
@@ -466,6 +528,26 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
   const handleRangeAction = (action: RangeActionType, vulnId?: string) => {
     if (!selectedNodeId) return;
     if (cooldownLeftMs > 0) return;
+    if (isAiMatch && aiRoomRef.current) {
+      const room = aiRoomRef.current;
+      const res = executeRangeAction(room, {
+        playerId,
+        nodeId: selectedNodeId,
+        action,
+        vulnId,
+        nowMs: Date.now(),
+      });
+      if (!res.ok) {
+        setBannerError(res.error || 'Action could not be completed.');
+        return;
+      }
+      setBannerError(null);
+      if (res.summary) setBannerSuccess(res.summary);
+      setRoomView(projectRoomForPlayer(room, team, playerId));
+      setCooldownUntilMs(Date.now() + ACTION_COOLDOWN_MS);
+      setCooldownLeftMs(ACTION_COOLDOWN_MS);
+      return;
+    }
     const sent = sendWs({
       type: 'match:action',
       nodeId: selectedNodeId,
@@ -500,6 +582,20 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
+    if (isAiMatch && aiRoomRef.current) {
+      const room = aiRoomRef.current;
+      room.chat.push({
+        id: `chat-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        channel: chatChannel === 'all' ? 'all' : team,
+        team,
+        callsign: callsign.trim() || 'PlatyOp',
+        text: chatInput.trim(),
+      });
+      setRoomView(projectRoomForPlayer(room, team, playerId));
+      setChatInput('');
+      return;
+    }
     const sent = sendWs({
       type: 'chat:send',
       channel: chatChannel === 'all' ? 'all' : team,
@@ -571,6 +667,11 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
 
   const ipValidation = useMemo(() => isPrivateLabIp(labIp), [labIp]);
   const enrollIpValidation = useMemo(() => isPrivateLabIp(enrollIp), [enrollIp]);
+
+  const scenarioPreview = useMemo(
+    () => buildScenarioPreviewBundle(createScenarioId, createTeamSize),
+    [createScenarioId, createTeamSize]
+  );
 
   // -------------------------------------------------------------------------
   // RENDER: LOBBY & MATCHMAKING VIEW
@@ -892,17 +993,62 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
                 </label>
               </div>
 
+              {/* Instant Offline AI Versus Arena Launcher (Zero WebSocket / Second Device Needed) */}
+              <div className="rounded-xl border border-teal-500/35 bg-[#081518] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-teal-200 flex items-center gap-1.5">
+                      <Swords className="w-3.5 h-3.5 text-teal-400" aria-hidden="true" />
+                      Solo / Squad vs AI Bots (Offline Ready)
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {AI_DIFFICULTIES[aiDifficulty].description}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['rookie', 'analyst', 'operator'] as AiDifficulty[]).map((diffId) => {
+                    const spec = AI_DIFFICULTIES[diffId];
+                    const active = aiDifficulty === diffId;
+                    return (
+                      <button
+                        key={diffId}
+                        type="button"
+                        data-testid={`ai-diff-${diffId}`}
+                        onClick={() => setAiDifficulty(diffId)}
+                        className={`min-h-[40px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-teal-500/20 border-teal-400 text-teal-100'
+                            : 'bg-[#0B1016] border-[var(--cp-border)] text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {spec.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  data-testid="launch-ai-arena-btn"
+                  onClick={handleLaunchAiMatch}
+                  className="w-full min-h-[44px] rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm py-2.5 px-4 transition-colors flex items-center justify-center gap-2"
+                >
+                  <Swords className="w-4 h-4" aria-hidden="true" />
+                  Play {createTeamSize}v{createTeamSize} vs {AI_DIFFICULTIES[aiDifficulty].label}
+                </button>
+              </div>
+
               <button
                 type="button"
                 data-testid="create-arena-room-btn"
                 onClick={handleCreateRoom}
                 disabled={creatingRoom}
-                className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm py-3 px-4 transition-colors flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm py-3 px-4 transition-colors flex items-center justify-center gap-2"
               >
                 <Play className="w-4 h-4" />
                 {creatingRoom
                   ? 'Provisioning Room...'
-                  : `Launch ${createTeamSize}v${createTeamSize} ${createMode === 'real-machines' ? 'Real-Machine' : 'Sandbox'} Arena`}
+                  : `Host Online ${createTeamSize}v${createTeamSize} ${createMode === 'real-machines' ? 'Real-Machine' : 'Sandbox'} Room`}
               </button>
             </section>
           </div>
@@ -973,6 +1119,19 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
                 </div>
                 <p className="text-[var(--cp-muted)] leading-relaxed">{selectedScenario.realLabBriefing}</p>
               </div>
+
+              {/* Interactive Scenario Topology Preview & Simulated Skirmish Replay */}
+              <RangeTopologyReplayPanel
+                nodes={scenarioPreview.nodes}
+                events={scenarioPreview.events}
+                startedAt={scenarioPreview.startedAt}
+                selectedNodeId={previewSelectedNodeId ?? scenarioPreview.nodes[0]?.id ?? null}
+                onSelectNode={setPreviewSelectedNodeId}
+                title={`Topology Preview · ${selectedScenario.name}`}
+                subtitle={`${createTeamSize}v${createTeamSize} Skirmish Replay`}
+                defaultView="replay"
+                compact
+              />
             </section>
 
             {/* Join by Code & Live Online Rooms Directory */}
@@ -1103,13 +1262,19 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 text-[11px] font-mono uppercase px-2 py-0.5 rounded border ${
-                  wsStatus === 'connected'
+                  isAiMatch
+                    ? 'border-teal-500/45 bg-teal-500/10 text-teal-200'
+                    : wsStatus === 'connected'
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
                     : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
                 }`}
               >
                 <Wifi className="w-3 h-3" />
-                {wsStatus === 'connected' ? 'Live WS Sync' : 'Reconnecting'}
+                {isAiMatch
+                  ? `Local AI · ${AI_DIFFICULTIES[aiDifficulty].label}`
+                  : wsStatus === 'connected'
+                  ? 'Live WS Sync'
+                  : 'Reconnecting'}
               </span>
               <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200">
                 {formatLabel}
@@ -1161,8 +1326,17 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
                 <button
                   type="button"
                   data-testid="start-arena-match-btn"
-                  onClick={() => sendWs({ type: 'match:start' })}
-                  className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-4 py-2.5 flex items-center gap-1.5 transition-colors"
+                  onClick={() => {
+                    if (isAiMatch && aiRoomRef.current) {
+                      const room = aiRoomRef.current;
+                      startRangeMatch(room, playerId);
+                      setRoomView(projectRoomForPlayer(room, team, playerId));
+                      setBannerSuccess('AI match started — bots are active!');
+                    } else {
+                      sendWs({ type: 'match:start' });
+                    }
+                  }}
+                  className="min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-4 py-2.5 flex items-center gap-1.5 transition-colors"
                 >
                   {roomView.phase === 'finished' ? (
                     <>
@@ -1288,128 +1462,16 @@ export const CyberRangeMultiplayerLab: React.FC<CyberRangeMultiplayerLabProps> =
                 </p>
               </div>
             ) : (
-              <div className="relative w-full rounded-xl border border-[var(--cp-border)] bg-[#080C12] overflow-hidden">
-                <svg
-                  viewBox="0 0 100 62"
-                  className="w-full h-[270px] sm:h-[310px] select-none"
-                  role="img"
-                  aria-label="Live multiplayer network topology"
-                >
-                  {/* Subtle tactical grid */}
-                  <defs>
-                    <pattern id="arenaGrid" width="8" height="8" patternUnits="userSpaceOnUse">
-                      <path d="M 8 0 L 0 0 0 8" fill="none" stroke="rgba(148,163,184,0.08)" strokeWidth="0.2" />
-                    </pattern>
-                  </defs>
-                  <rect width="100" height="62" fill="url(#arenaGrid)" />
-
-                  {/* Links */}
-                  {roomView.nodes.map((node) =>
-                    node.linksTo.map((targetId) => {
-                      if (node.id > targetId) return null;
-                      const target = roomView.nodes.find((n) => n.id === targetId);
-                      if (!target) return null;
-                      const y1 = 6 + (node.y / 100) * 50;
-                      const y2 = 6 + (target.y / 100) * 50;
-                      const bothRed = node.owner === 'red' && target.owner === 'red';
-                      return (
-                        <line
-                          key={`${node.id}-${target.id}`}
-                          x1={node.x}
-                          y1={y1}
-                          x2={target.x}
-                          y2={y2}
-                          stroke={bothRed ? 'rgba(244,63,94,0.55)' : 'rgba(56,189,248,0.32)'}
-                          strokeWidth="0.45"
-                          strokeDasharray={bothRed ? '1.5 1' : undefined}
-                        />
-                      );
-                    })
-                  )}
-
-                  {/* Nodes */}
-                  {roomView.nodes.map((node) => {
-                    const cy = 6 + (node.y / 100) * 50;
-                    const isSelected = selectedNode?.id === node.id;
-                    const isRed = node.owner === 'red';
-                    const fill = isRed ? '#3B0F1B' : '#0B2338';
-                    const stroke = isRed ? '#FB7185' : '#38BDF8';
-                    return (
-                      <g
-                        key={node.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedNodeId(node.id)}
-                      >
-                        {isSelected && (
-                          <circle
-                            cx={node.x}
-                            cy={cy}
-                            r="6.8"
-                            fill="none"
-                            stroke="#FBBF24"
-                            strokeWidth="0.5"
-                            strokeDasharray="1.5 1"
-                          />
-                        )}
-                        <circle cx={node.x} cy={cy} r="5.1" fill={fill} stroke={stroke} strokeWidth="0.65" />
-                        <text
-                          x={node.x}
-                          y={cy + 0.8}
-                          textAnchor="middle"
-                          fontSize="2.3"
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                          fill={isRed ? '#FECDD3' : '#E0F2FE'}
-                        >
-                          {isRed ? 'RED' : 'BLUE'}
-                        </text>
-
-                        {/* Unknown flaw count badge for Sandbox mode */}
-                        {!isRealMode && node.unknownVulnCount > 0 && (
-                          <g transform={`translate(${node.x + 4.2}, ${cy - 4.2})`}>
-                            <circle r="1.9" fill="#F59E0B" />
-                            <text
-                              y="0.7"
-                              textAnchor="middle"
-                              fontSize="2.1"
-                              fontWeight="bold"
-                              fill="#0F172A"
-                            >
-                              ?
-                            </text>
-                          </g>
-                        )}
-
-                        {/* IDS alert marker for Blue */}
-                        {node.lastAlertAt && myTeam === 'blue' && (
-                          <circle cx={node.x - 4.4} cy={cy - 4.2} r="1.4" fill="#F43F5E" />
-                        )}
-
-                        <text
-                          x={node.x}
-                          y={cy + 9.4}
-                          textAnchor="middle"
-                          fontSize="2.4"
-                          fontWeight="600"
-                          fill="#F8FAFC"
-                        >
-                          {node.name}
-                        </text>
-                        <text
-                          x={node.x}
-                          y={cy + 12.1}
-                          textAnchor="middle"
-                          fontSize="1.95"
-                          fontFamily="monospace"
-                          fill="#94A3B8"
-                        >
-                          {node.ip}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
+              <RangeTopologyReplayPanel
+                nodes={roomView.nodes}
+                events={roomView.events}
+                startedAt={roomView.startedAt}
+                selectedNodeId={selectedNode?.id ?? null}
+                onSelectNode={(id) => setSelectedNodeId(id)}
+                title={`${activeScenarioInfo.name} · Network Topology`}
+                subtitle={isAiMatch ? `vs ${AI_DIFFICULTIES[aiDifficulty].label}` : formatLabel}
+                defaultView={roomView.phase === 'finished' ? 'replay' : 'live'}
+              />
             )}
           </section>
 

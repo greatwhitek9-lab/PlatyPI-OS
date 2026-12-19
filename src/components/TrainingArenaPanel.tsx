@@ -7,10 +7,16 @@ import {
   Handshake,
   RotateCcw,
   ShieldCheck,
+  Swords,
   Users,
 } from 'lucide-react';
 import { CompanionId } from '../data/seedData';
 import { downloadTextFile } from '../utils/browserDownload';
+import {
+  AI_DIFFICULTIES,
+  type AiDifficulty,
+  pickAiTrainingOption,
+} from '../utils/rangeTopologyReplay';
 import {
   advanceTrainingScenario,
   canStartTrainingSession,
@@ -35,6 +41,8 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
   const [session, setSession] = useState<TrainingSessionState>(() =>
     createInitialTrainingState('cooperative', 2026)
   );
+  const [partnerKind, setPartnerKind] = useState<'human' | 'ai'>('human');
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('analyst');
   const [exportMessage, setExportMessage] = useState('');
 
   const startGate = canStartTrainingSession(session);
@@ -81,8 +89,54 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
     setSession((prev) => startTrainingSession(prev));
   };
 
+  const handleSetPartnerKind = (kind: 'human' | 'ai', difficulty: AiDifficulty = aiDifficulty) => {
+    setPartnerKind(kind);
+    setAiDifficulty(difficulty);
+    if (kind === 'ai') {
+      const botName = `AI-${AI_DIFFICULTIES[difficulty].label.replace(/\s+/g, '')}`;
+      setSession((prev) => {
+        const updated: TrainingSessionState = {
+          ...prev,
+          operatorB: {
+            ...prev.operatorB,
+            callsign: botName,
+            consentChecked: true,
+          },
+        };
+        return confirmOperatorOptIn(updated, 'operator-b');
+      });
+    } else {
+      setSession((prev) => ({
+        ...prev,
+        operatorB: {
+          ...prev.operatorB,
+          callsign: prev.operatorB.callsign.startsWith('AI-') ? 'Operator B' : prev.operatorB.callsign,
+          consentChecked: false,
+          optedIn: false,
+        },
+      }));
+    }
+  };
+
   const handleSelectOption = (operatorId: 'operator-a' | 'operator-b', optionId: string) => {
-    setSession((prev) => submitOperatorAnswer(prev, operatorId, optionId));
+    setSession((prev) => {
+      let next = submitOperatorAnswer(prev, operatorId, optionId);
+      if (
+        partnerKind === 'ai' &&
+        operatorId === 'operator-a' &&
+        !next.answeredByB &&
+        next.status === 'active'
+      ) {
+        const scenario = TRAINING_SCENARIOS[next.currentScenarioIndex];
+        if (scenario) {
+          const aiPick = pickAiTrainingOption(scenario, aiDifficulty);
+          if (aiPick) {
+            next = submitOperatorAnswer(next, 'operator-b', aiPick);
+          }
+        }
+      }
+      return next;
+    });
   };
 
   const handleNextScenario = () => {
@@ -92,7 +146,7 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
         onEarnTrainingXp?.(
           `training:complete:${next.sessionCode}`,
           32,
-          `Completed 2-user defensive wireless training session ${next.sessionCode} (+32 XP).`
+          `Completed defensive wireless training session ${next.sessionCode} (+32 XP).`
         );
       }
       return next;
@@ -106,7 +160,25 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
   };
 
   const handleNewSession = () => {
-    setSession(createInitialTrainingState(session.mode, Math.floor(Date.now() % 100000)));
+    const fresh = createInitialTrainingState(session.mode, Math.floor(Date.now() % 100000));
+    if (partnerKind === 'ai') {
+      const botName = `AI-${AI_DIFFICULTIES[aiDifficulty].label.replace(/\s+/g, '')}`;
+      setSession(
+        confirmOperatorOptIn(
+          {
+            ...fresh,
+            operatorB: {
+              ...fresh.operatorB,
+              callsign: botName,
+              consentChecked: true,
+            },
+          },
+          'operator-b'
+        )
+      );
+    } else {
+      setSession(fresh);
+    }
     setExportMessage('');
   };
 
@@ -194,28 +266,78 @@ export const TrainingArenaPanel: React.FC<TrainingArenaPanelProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-1 bg-[#0B0F14] border border-[#222D3A] p-1 rounded-lg self-start">
-              {(
-                [
-                  ['cooperative', 'Cooperative Blue-Team'],
-                  ['competitive', 'Competitive Duel'],
-                ] as const
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => handleModeChange(m)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-                    session.mode === m
-                      ? 'bg-[#E65C2E] text-white'
-                      : 'text-[#9FB0C3] hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <div className="flex items-center gap-1 bg-[#0B0F14] border border-[#222D3A] p-1 rounded-lg">
+                {(
+                  [
+                    ['human', 'Human Partner'],
+                    ['ai', 'AI Opponent / Bot'],
+                  ] as const
+                ).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    data-testid={`sandbox-partner-${kind}`}
+                    onClick={() => handleSetPartnerKind(kind)}
+                    className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                      partnerKind === kind
+                        ? 'bg-teal-500 text-slate-950'
+                        : 'text-[#9FB0C3] hover:text-white'
+                    }`}
+                  >
+                    {kind === 'ai' && <Swords className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1 bg-[#0B0F14] border border-[#222D3A] p-1 rounded-lg">
+                {(
+                  [
+                    ['cooperative', 'Cooperative Blue-Team'],
+                    ['competitive', 'Competitive Duel'],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleModeChange(m)}
+                    className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold ${
+                      session.mode === m
+                        ? 'bg-[#E65C2E] text-white'
+                        : 'text-[#9FB0C3] hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+
+          {partnerKind === 'ai' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#081518] border border-teal-500/35 px-3.5 py-2.5 text-xs">
+              <span className="text-teal-100 font-medium">
+                AI Partner Active ({AI_DIFFICULTIES[aiDifficulty].label}) — Operator B is opted in and responds automatically after your pick.
+              </span>
+              <div className="flex items-center gap-1">
+                {(['rookie', 'analyst', 'operator'] as AiDifficulty[]).map((diffId) => (
+                  <button
+                    key={diffId}
+                    type="button"
+                    data-testid={`sandbox-ai-diff-${diffId}`}
+                    onClick={() => handleSetPartnerKind('ai', diffId)}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
+                      aiDifficulty === diffId
+                        ? 'bg-teal-500/25 border-teal-400 text-teal-100'
+                        : 'bg-[#0B0F14] border-[#24303D] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {AI_DIFFICULTIES[diffId].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Two Operator Consent Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

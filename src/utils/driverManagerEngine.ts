@@ -7,7 +7,7 @@ export type AdapterCategory =
   | 'gps-nfc'
   | 'capture-layer';
 
-export type TargetOsId = 'kali-debian' | 'arch-blackarch' | 'windows' | 'macos';
+export type TargetOsId = 'kali-debian' | 'pi-os' | 'arch-blackarch' | 'windows' | 'macos';
 
 export interface DriverOsInstallSpec {
   os: TargetOsId;
@@ -102,7 +102,8 @@ export const ADAPTER_CATEGORIES: Array<{ id: AdapterCategory | 'all'; label: str
 ];
 
 export const TARGET_OS_OPTIONS: Array<{ id: TargetOsId; label: string; shortLabel: string }> = [
-  { id: 'kali-debian', label: 'Kali / Parrot / Debian / Pi OS', shortLabel: 'Kali / Debian' },
+  { id: 'kali-debian', label: 'Kali / Parrot / Debian', shortLabel: 'Kali / Debian' },
+  { id: 'pi-os', label: 'Raspberry Pi OS (Pi 4 / Pi 5 / Bookworm)', shortLabel: 'Pi OS' },
   { id: 'arch-blackarch', label: 'Arch / BlackArch Linux', shortLabel: 'Arch Linux' },
   { id: 'windows', label: 'Windows 10 / 11', shortLabel: 'Windows' },
   { id: 'macos', label: 'macOS (Apple Silicon / Intel)', shortLabel: 'macOS' },
@@ -121,7 +122,64 @@ export function isValidSafeHttpsUrl(rawUrl: string): boolean {
   }
 }
 
-export const EXTERNAL_ADAPTER_DRIVERS: ExternalAdapterDriver[] = [
+export function buildPiOsSpec(
+  driverId: string,
+  kaliSpec: DriverOsInstallSpec,
+  overrides?: Partial<DriverOsInstallSpec>
+): DriverOsInstallSpec {
+  const isDkms =
+    kaliSpec.packages.includes('dkms') ||
+    kaliSpec.packages.some((p) => p.includes('dkms'));
+
+  let packages: string[];
+  if (overrides?.packages) {
+    packages = overrides.packages;
+  } else if (isDkms) {
+    const basePkgs = kaliSpec.packages.filter(
+      (p) => !p.includes('88xxau') && !p.includes('kernel-headers')
+    );
+    packages = ['raspberrypi-kernel-headers', 'dkms', 'bc', ...basePkgs.filter((p) => p !== 'dkms' && p !== 'bc')];
+  } else {
+    packages = kaliSpec.packages;
+  }
+
+  const kernelModules = overrides?.kernelModules ?? kaliSpec.kernelModules;
+  const installCommands =
+    overrides?.installCommands ??
+    [
+      'sudo apt-get update',
+      ...(packages.length > 0 ? [`sudo apt-get install -y ${packages.join(' ')}`] : []),
+      ...kernelModules.map((m) => `sudo modprobe ${m}`),
+    ];
+
+  return {
+    os: 'pi-os',
+    osLabel: 'Raspberry Pi OS',
+    packages,
+    kernelModules,
+    blacklistModules: overrides?.blacklistModules ?? kaliSpec.blacklistModules,
+    installCommands,
+    verifyCommand: overrides?.verifyCommand ?? kaliSpec.verifyCommand,
+    officialUrl: overrides?.officialUrl ?? kaliSpec.officialUrl,
+    notes:
+      overrides?.notes ??
+      (isDkms
+        ? 'Raspberry Pi OS (Pi 4 / Pi 5): compiles driver module against raspberrypi-kernel-headers via DKMS.'
+        : `Raspberry Pi OS: module ${kernelModules.join(', ') || 'native'} and standard apt packages.`),
+  };
+}
+
+const RAW_EXTERNAL_ADAPTER_DRIVERS: Array<
+  Omit<ExternalAdapterDriver, 'osSpecs'> & {
+    osSpecs: {
+      'kali-debian': DriverOsInstallSpec;
+      'arch-blackarch': DriverOsInstallSpec;
+      windows: DriverOsInstallSpec;
+      macos: DriverOsInstallSpec;
+      'pi-os'?: DriverOsInstallSpec;
+    };
+  }
+> = [
   {
     id: 'rtl8812au-8821au',
     category: 'wifi',
@@ -627,6 +685,113 @@ export const EXTERNAL_ADAPTER_DRIVERS: ExternalAdapterDriver[] = [
         verifyCommand: 'system_profiler SPBluetoothDataType',
         officialUrl: 'https://www.tp-link.com/us/support/download/ub500/',
         notes: 'Pass external USB Bluetooth dongles to a Linux VM for raw HCI sniffing.',
+      },
+    },
+  },
+  {
+    id: 'heltec-t114-platypus-ble',
+    category: 'bluetooth',
+    categoryLabel: 'Bluetooth / BLE',
+    name: 'Heltec T114 Platypus / Naughty Platypus BLE Dongle',
+    chipset: 'Nordic nRF52840 + SX1262',
+    vendor: 'Heltec Automation / PlatyPi',
+    usbIds: ['239a:8029', '1915:521f', '2fe3:0100', '239a:0029', '303a:1001', '1366:1015'],
+    commonAdapters: [
+      'Heltec Mesh Node T114 v2 (Platypus BLE)',
+      'Heltec T114 v2 (Naughty Platypus)',
+      'Nordic PCA10059 BLE Sniffer',
+    ],
+    keywords: [
+      'heltec',
+      't114',
+      'platypus',
+      'naughty',
+      'nrf52840',
+      'ble',
+      'dongle',
+      'sniffer',
+      'cdc_acm',
+      'bluetooth',
+      'nus',
+      'nordic',
+    ],
+    capabilities: [
+      'Nordic nRF52840 BLE 5.0 Sniffing',
+      'Nordic NUS Telemetry Bridge',
+      'Wireshark Extcap Capture',
+      'USB CDC-ACM Interface',
+      'PlatyPi Audio & Beacon Inspection',
+    ],
+    inKernelSince: 'Linux 2.6 (cdc_acm) / BlueZ 5.50+',
+    requiresFirmware: false,
+    osSpecs: {
+      'kali-debian': {
+        os: 'kali-debian',
+        osLabel: 'Kali / Parrot / Debian',
+        packages: ['bluez', 'bluez-tools', 'udev'],
+        kernelModules: ['cdc_acm'],
+        installCommands: [
+          'sudo apt-get update',
+          'sudo apt-get install -y bluez bluez-tools udev',
+          'sudo modprobe cdc_acm',
+          'sudo usermod -aG dialout "$USER"',
+        ],
+        verifyCommand: 'lsmod | grep cdc_acm && ls -l /dev/ttyACM*',
+        officialUrl: 'https://docs.heltec.org/en/node/nrf/mesh_node_t114/index.html',
+        notes:
+          'Heltec T114 flashed with Platypus or Naughty Platypus acts as an nRF52840 CDC-ACM BLE sniffer and Nordic UART bridge.',
+      },
+      'pi-os': {
+        os: 'pi-os',
+        osLabel: 'Raspberry Pi OS',
+        packages: ['bluez', 'bluez-tools', 'udev'],
+        kernelModules: ['cdc_acm'],
+        installCommands: [
+          'sudo apt-get update',
+          'sudo apt-get install -y bluez bluez-tools udev',
+          'sudo modprobe cdc_acm',
+          'sudo usermod -aG dialout "$USER"',
+        ],
+        verifyCommand: 'lsmod | grep cdc_acm && ls -l /dev/ttyACM*',
+        officialUrl: 'https://docs.heltec.org/en/node/nrf/mesh_node_t114/index.html',
+        notes:
+          'Raspberry Pi OS natively loads cdc_acm for the nRF52840 USB-C interface. Ensure user is in the dialout group.',
+      },
+      'arch-blackarch': {
+        os: 'arch-blackarch',
+        osLabel: 'Arch / BlackArch',
+        packages: ['bluez', 'bluez-utils'],
+        kernelModules: ['cdc_acm'],
+        installCommands: [
+          'sudo pacman -Sy --needed bluez bluez-utils',
+          'sudo modprobe cdc_acm',
+          'sudo usermod -aG uucp "$USER"',
+        ],
+        verifyCommand: 'ls -l /dev/ttyACM*',
+        officialUrl: 'https://docs.heltec.org/en/node/nrf/mesh_node_t114/index.html',
+        notes: 'Plug-and-play via cdc_acm.',
+      },
+      windows: {
+        os: 'windows',
+        osLabel: 'Windows 10 / 11',
+        packages: [],
+        kernelModules: [],
+        installCommands: [
+          'Get-PnpDevice -Class Ports | Where-Object { $_.FriendlyName -match "USB Serial|nRF52|Heltec" }',
+        ],
+        verifyCommand: 'Get-PnpDevice -Class Ports',
+        officialUrl: 'https://docs.heltec.org/en/node/nrf/mesh_node_t114/index.html',
+        notes: 'Windows 10/11 includes native usbser.sys CDC-ACM support.',
+      },
+      macos: {
+        os: 'macos',
+        osLabel: 'macOS',
+        packages: [],
+        kernelModules: [],
+        installCommands: ['ls -l /dev/cu.usbmodem*'],
+        verifyCommand: 'ls -l /dev/cu.usbmodem*',
+        officialUrl: 'https://docs.heltec.org/en/node/nrf/mesh_node_t114/index.html',
+        notes: 'Recognized as native USB modem CDC-ACM port under macOS.',
       },
     },
   },
@@ -1421,6 +1586,21 @@ export const EXTERNAL_ADAPTER_DRIVERS: ExternalAdapterDriver[] = [
     },
   },
 ];
+
+export const EXTERNAL_ADAPTER_DRIVERS: ExternalAdapterDriver[] = RAW_EXTERNAL_ADAPTER_DRIVERS.map(
+  (driver) => {
+    const kali = driver.osSpecs['kali-debian'];
+    const piOsSpec: DriverOsInstallSpec =
+      driver.osSpecs['pi-os'] ?? buildPiOsSpec(driver.id, kali);
+    return {
+      ...driver,
+      osSpecs: {
+        ...driver.osSpecs,
+        'pi-os': piOsSpec,
+      } as Record<TargetOsId, DriverOsInstallSpec>,
+    };
+  }
+);
 
 export function getDriverById(driverId: string): ExternalAdapterDriver | undefined {
   return EXTERNAL_ADAPTER_DRIVERS.find((d) => d.id === driverId);

@@ -55,6 +55,7 @@ export interface PlatyPiToolsAndA11yModalProps {
       | ((prev: AccessibilityPreferences) => AccessibilityPreferences)
   ) => void;
   onAnnounce?: (message: string) => void;
+  onOpenScreenFitModal?: () => void;
 }
 
 const TEXT_SCALE_OPTIONS: Array<{ id: AccessibilityTextScale; label: string }> = [
@@ -76,6 +77,7 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
   a11yPrefs,
   onUpdateA11yPrefs,
   onAnnounce,
+  onOpenScreenFitModal,
 }) => {
   const [modalTab, setModalTab] = useState<ToolsAndA11yModalTab>(initialTab);
   const [query, setQuery] = useState<string>('');
@@ -664,6 +666,30 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                     );
                   })}
                 </div>
+
+                {onOpenScreenFitModal && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#0B0F14] border border-[#24303D]">
+                    <div className="space-y-0.5">
+                      <span className="text-xs font-semibold text-white block">
+                        Android Phone Screen Auto-Resize &amp; Display Scale
+                      </span>
+                      <span className="text-[11px] text-[#94A3B8] block">
+                        Auto-fit to phone width or customize layout zoom factor (65%–140%), camera notch insets, and compact gutters.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="a11y-open-screen-fit-btn"
+                      onClick={() => {
+                        onClose();
+                        onOpenScreenFitModal();
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#111821] hover:bg-[#16231F] border border-[#14B8A6]/60 text-[#5EEAD4] transition-colors shrink-0"
+                    >
+                      Configure Screen Fit
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Toggle Switches */}

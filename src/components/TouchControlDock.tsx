@@ -10,6 +10,7 @@ import {
   Keyboard,
   Maximize2,
   Minimize2,
+  MonitorSmartphone,
   Radar,
   Radio,
   Shield,
@@ -27,6 +28,12 @@ import {
   type ResolvedTouchProfile,
   type TouchDisplaySize,
 } from '../utils/touchControlLogic';
+import {
+  CORE_WORKSPACES,
+  cycleWorkspaceTab,
+  getWorkspaceForTab,
+  type WorkspaceId,
+} from '../utils/workspaceNavigation';
 
 export type TouchDockTab =
   | 'studio'
@@ -61,43 +68,30 @@ interface TouchControlDockProps {
   onToggleContinuousWifi: () => void;
   onSaveToUsb: () => void;
   onDisableTouchMode: () => void;
+  effectiveScale?: number;
+  onOpenScreenFitModal?: () => void;
+  onOpenPhoneDisplayConsole?: () => void;
 }
 
-const PRIMARY_DOCK_TABS: Array<{
-  id: TouchDockTab;
-  label: string;
-  mobileLabel: string;
-  Icon: React.FC<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
-}> = [
-  { id: 'studio', label: 'Cockpit', mobileLabel: 'Cockpit', Icon: Sparkles },
-  { id: 'radar', label: 'Radar', mobileLabel: 'Radar', Icon: Radar },
-  { id: 'captures', label: 'Captures', mobileLabel: 'Pcaps', Icon: Wifi },
-  { id: 'ble-audio', label: 'BLE', mobileLabel: 'BLE', Icon: Radio },
-  { id: 'defense', label: 'Defense', mobileLabel: 'OSINT', Icon: Shield },
-  { id: 'guide', label: 'Guide', mobileLabel: 'Guide', Icon: BookOpen },
-];
+const WORKSPACE_ICONS: Record<
+  WorkspaceId,
+  React.FC<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
+> = {
+  cockpit: Sparkles,
+  recon: Radar,
+  tools: Terminal,
+  defense: Shield,
+  akademia: Bug,
+  device: Usb,
+};
 
-const ORDERED_ALL_TABS: TouchDockTab[] = [
-  'studio',
-  'tools',
-  'radar',
-  'captures',
-  'ble-audio',
-  'defense',
-  'akademia',
-  'bounty',
-  'arena',
-  'terminal',
-  'openwrt',
-  'tor',
-  'drivers',
-  'hardware',
-  'assistant',
-  'api-keys',
-  'flash-drive',
-  'control-center',
-  'guide',
-];
+const PRIMARY_DOCK_TABS = CORE_WORKSPACES.map((ws) => ({
+  workspaceId: ws.id,
+  id: ws.defaultTab as TouchDockTab,
+  label: ws.label,
+  mobileLabel: ws.mobileLabel,
+  Icon: WORKSPACE_ICONS[ws.id],
+}));
 
 const OSK_ALPHA_ROWS = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
@@ -167,6 +161,9 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
   onToggleContinuousWifi,
   onSaveToUsb,
   onDisableTouchMode,
+  effectiveScale,
+  onOpenScreenFitModal,
+  onOpenPhoneDisplayConsole,
 }) => {
   const [padOpen, setPadOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -197,9 +194,9 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
       durationMs: Date.now() - start.t,
     });
     if (dir === 'left') {
-      onSelectTab(cycleOrderedItem(ORDERED_ALL_TABS, activeTab, 'next'));
+      onSelectTab(cycleWorkspaceTab(activeTab, 'next') as TouchDockTab);
     } else if (dir === 'right') {
-      onSelectTab(cycleOrderedItem(ORDERED_ALL_TABS, activeTab, 'prev'));
+      onSelectTab(cycleWorkspaceTab(activeTab, 'prev') as TouchDockTab);
     }
   };
 
@@ -413,6 +410,48 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
               </div>
             </div>
 
+            {/* Android Phone & Screen Auto-Resize / Custom Scale */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#090D12] border border-[#222D3A] rounded-xl px-2.5 py-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-[#9FB0C3]">PHONE / SCREEN FIT:</span>
+                {typeof effectiveScale === 'number' && (
+                  <span className="text-xs font-mono font-bold text-[#5EEAD4] bg-[#0E201E] px-2 py-0.5 rounded border border-[#14B8A6]/40">
+                    {Math.round(effectiveScale * 100)}%
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenPhoneDisplayConsole && (
+                  <button
+                    type="button"
+                    data-testid="touch-open-pi5-phone-screen"
+                    onClick={() => {
+                      setPadOpen(false);
+                      onOpenPhoneDisplayConsole();
+                    }}
+                    className="px-3 py-1.5 min-h-[38px] rounded-lg text-xs font-semibold bg-[#0B2A27] border border-[#14B8A6] text-[#5EEAD4] hover:bg-[#14B8A6]/20 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <MonitorSmartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Pi 5 Screen</span>
+                  </button>
+                )}
+                {onOpenScreenFitModal && (
+                  <button
+                    type="button"
+                    data-testid="touch-open-screen-fit-modal"
+                    onClick={() => {
+                      setPadOpen(false);
+                      onOpenScreenFitModal();
+                    }}
+                    className="px-3 py-1.5 min-h-[38px] rounded-lg text-xs font-semibold bg-[#16231F] border border-[#14B8A6]/60 text-[#5EEAD4] hover:bg-[#14B8A6]/20 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Scale &amp; Fit</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* 7-Gotchi Large Touch Tiles */}
             <div className="space-y-1.5">
               <p className="text-[11px] font-mono text-[#8A9DB2]">ACTIVE GOTCHI (TAP TO SWITCH)</p>
@@ -600,20 +639,20 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
           {/* Prev Tab Touch Stepper (helpful on 7" Pi Touch 2 landscape) */}
           <button
             type="button"
-            aria-label="Previous workspace tab"
-            onClick={() => onSelectTab(cycleOrderedItem(ORDERED_ALL_TABS, activeTab, 'prev'))}
+            aria-label="Previous workspace"
+            onClick={() => onSelectTab(cycleWorkspaceTab(activeTab, 'prev') as TouchDockTab)}
             className="hidden sm:inline-flex items-center justify-center min-w-[44px] min-h-[50px] rounded-xl bg-[#11161D] border border-[#24303D] text-[#9FB0C3] active:bg-[#1E2A38]"
           >
             <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
 
-          {/* 6 Primary Thumb-Sized Navigation Tiles */}
+          {/* 6 Primary Thumb-Sized Core Workspace Tiles */}
           <div className="flex-1 grid grid-cols-6 gap-1">
-            {PRIMARY_DOCK_TABS.map(({ id, label, mobileLabel, Icon }) => {
-              const isActive = activeTab === id;
+            {PRIMARY_DOCK_TABS.map(({ workspaceId, id, label, mobileLabel, Icon }) => {
+              const isActive = getWorkspaceForTab(activeTab).id === workspaceId;
               return (
                 <button
-                  key={id}
+                  key={workspaceId}
                   type="button"
                   data-testid={`touch-dock-${id}`}
                   aria-current={isActive ? 'page' : undefined}
@@ -667,8 +706,8 @@ export const TouchControlDock: React.FC<TouchControlDockProps> = ({
           {/* Next Tab Touch Stepper */}
           <button
             type="button"
-            aria-label="Next workspace tab"
-            onClick={() => onSelectTab(cycleOrderedItem(ORDERED_ALL_TABS, activeTab, 'next'))}
+            aria-label="Next workspace"
+            onClick={() => onSelectTab(cycleWorkspaceTab(activeTab, 'next') as TouchDockTab)}
             className="hidden sm:inline-flex items-center justify-center min-w-[44px] min-h-[50px] rounded-xl bg-[#11161D] border border-[#24303D] text-[#9FB0C3] active:bg-[#1E2A38]"
           >
             <ChevronRight className="w-5 h-5" aria-hidden="true" />

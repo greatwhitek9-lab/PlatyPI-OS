@@ -26,7 +26,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'PlatyPi — Portable Defensive Companion Workspace',
           short_name: 'PlatyPi',
-          description: 'Portable offline-ready defensive security OS with six living cyber companions, real-time RF/Radar telemetry, PCAP/BLE labs, and multi-OS flash drive kits.',
+          description: 'Portable offline-ready defensive security OS with eight living cyber companions, real-time RF/Radar telemetry, PCAP/BLE labs, and multi-OS flash drive kits.',
           theme_color: '#090C10',
           background_color: '#090C10',
           display: 'standalone',
@@ -59,9 +59,37 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,json}'],
           navigateFallbackDenylist: [/^\/api\//, /\/releases\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/src\/assets\/.*\.(?:png|jpg|jpeg|webp|svg)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'platypi-local-assets-cache',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/(?:release\/manifest|tools\/catalog|hardware\/profiles)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'platypi-readonly-meta-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

@@ -220,7 +220,7 @@ export async function verifyAndInstallDriverOnHost(params: {
       );
     }
 
-    if (params.targetOs === 'kali-debian') {
+    if (params.targetOs === 'kali-debian' || params.targetOs === 'pi-os') {
       for (const pkg of safePackages) {
         const dpkgRes = await runSafeCommand('dpkg-query', ['-W', '-f=${Status}', pkg], 2000);
         const installed = dpkgRes.ok && dpkgRes.stdout.includes('install ok installed');
@@ -245,7 +245,7 @@ export async function verifyAndInstallDriverOnHost(params: {
 
   if (
     process.platform === 'linux' &&
-    params.targetOs === 'kali-debian' &&
+    (params.targetOs === 'kali-debian' || params.targetOs === 'pi-os') &&
     (checkedModules.length > 0 || checkedPackages.length > 0) &&
     allModulesReady &&
     allPackagesReady

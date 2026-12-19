@@ -8,6 +8,7 @@ import {
   lookupExternalAdapterDrivers,
   SAFE_MODULE_NAME_REGEX,
   SAFE_PKG_NAME_REGEX,
+  TARGET_OS_OPTIONS,
 } from './driverManagerEngine.ts';
 import { probeHostHardwareAndDrivers, verifyAndInstallDriverOnHost } from './driverManagerServer.ts';
 
@@ -95,4 +96,28 @@ test('buildDriverInstallScript and server verify/probe endpoints work safely', a
   });
   assert.equal(validCheck.ok, true);
   assert.ok(validCheck.scriptFilename.includes('cp210x'));
+});
+
+test('Heltec T114 Platypus/Naughty Platypus BLE dongle driver is registered under Bluetooth category', () => {
+  const t114Ble = EXTERNAL_ADAPTER_DRIVERS.find((d) => d.id === 'heltec-t114-platypus-ble');
+  assert.ok(t114Ble, 'heltec-t114-platypus-ble must be in EXTERNAL_ADAPTER_DRIVERS');
+  assert.equal(t114Ble.category, 'bluetooth');
+  assert.match(t114Ble.chipset, /nRF52840/i);
+  assert.ok(t114Ble.keywords.includes('platypus'));
+  assert.ok(t114Ble.keywords.includes('naughty'));
+  assert.ok(t114Ble.osSpecs['pi-os'], 'Missing pi-os spec for heltec-t114-platypus-ble');
+  assert.ok(t114Ble.osSpecs['kali-debian'], 'Missing kali-debian spec for heltec-t114-platypus-ble');
+});
+
+test('TARGET_OS_OPTIONS includes dedicated Raspberry Pi OS and every driver provides pi-os spec', () => {
+  const piOption = TARGET_OS_OPTIONS.find((o) => o.id === 'pi-os');
+  assert.ok(piOption, 'TARGET_OS_OPTIONS must include pi-os');
+  assert.match(piOption.label, /Raspberry Pi OS/i);
+
+  for (const driver of EXTERNAL_ADAPTER_DRIVERS) {
+    const piSpec = driver.osSpecs['pi-os'];
+    assert.ok(piSpec, `Driver ${driver.id} must define a pi-os spec`);
+    assert.equal(piSpec.os, 'pi-os');
+    assert.ok(isValidSafeHttpsUrl(piSpec.officialUrl), `Official URL for ${driver.id} on pi-os must be valid HTTPS`);
+  }
 });

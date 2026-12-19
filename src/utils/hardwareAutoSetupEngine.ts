@@ -1,0 +1,894 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { HardwareCategoryId, HardwareItemDefinition } from './hardwareInventoryEngine.ts';
+import {
+  buildDriverInstallScript,
+  getDriverById,
+  SAFE_MODULE_NAME_REGEX,
+  SAFE_PKG_NAME_REGEX,
+  type TargetOsId,
+} from './driverManagerEngine.ts';
+
+export type HardwareTaskModeId =
+  | 'monitor'
+  | 'managed'
+  | 'hci-up'
+  | 'passive-ble'
+  | 'iq-rx'
+  | 'adsb-1090'
+  | 'serial-bridge'
+  | 'gnss-nmea'
+  | 'nfc-poll'
+  | 'host-ready';
+
+export type HardwareDetectionState =
+  | 'idle'
+  | 'scanning'
+  | 'detected-ready'
+  | 'needs-driver-confirm'
+  | 'installing-driver'
+  | 'not-detected'
+  | 'needs-privilege'
+  | 'error';
+
+export interface HardwareModeOption {
+  id: HardwareTaskModeId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  cliPreview: string;
+}
+
+export interface HardwareAutoSetupProfile {
+  itemId: string;
+  driverId: string | null;
+  category: HardwareCategoryId;
+  displayName: string;
+  chipset: string;
+  usbIds: string[];
+  pciMatchHints: string[];
+  usbMatchHints: string[];
+  kernelModules: string[];
+  defaultMode: HardwareTaskModeId;
+  availableModes: HardwareModeOption[];
+  taskSummary: string;
+}
+
+export interface HardwareDriverInstallPlan {
+  driverId: string;
+  driverName: string;
+  chipset: string;
+  targetOs: TargetOsId;
+  packages: string[];
+  kernelModules: string[];
+  missingModules: string[];
+  missingPackages: string[];
+  officialUrl: string;
+  installCommandSummary: string;
+  scriptFilename: string;
+  scriptContent: string;
+  notes: string;
+}
+
+export interface HardwareSetupStep {
+  id: 'detect' | 'driver' | 'mode' | 'verify';
+  label: string;
+  status: 'ok' | 'warn' | 'pending' | 'error' | 'skipped';
+  detail: string;
+}
+
+export interface HardwareAutoSetupResult {
+  ok: boolean;
+  itemId: string;
+  displayName: string;
+  chipset: string;
+  category: HardwareCategoryId;
+  state: HardwareDetectionState;
+  detected: boolean;
+  detectedVia: 'usb' | 'pci' | 'iw' | 'hci' | 'serial' | 'webusb' | 'none';
+  matchedDeviceLine: string | null;
+  interfaceName: string | null;
+  currentMode: string | null;
+  targetMode: HardwareTaskModeId;
+  targetModeLabel: string;
+  modeApplied: boolean;
+  needsElevation: boolean;
+  driverStatus: 'installed' | 'missing' | 'unknown' | 'not-required';
+  needsDriverConfirmation: boolean;
+  driverInstallPlan: HardwareDriverInstallPlan | null;
+  hostPlatform: string;
+  hostSupportsDirectUsb: boolean;
+  isElevated: boolean;
+  message: string;
+  steps: HardwareSetupStep[];
+  setupScriptFilename: string;
+  setupScriptContent: string;
+  modeCommandPreview: string;
+  checkedAt: string;
+}
+
+export const SAFE_IFACE_REGEX = /^[a-zA-Z0-9_-]{2,20}$/;
+export const SAFE_HCI_REGEX = /^hci\d{1,2}$/;
+
+export const PLATYPI_HARDWARE_SETUP_STORAGE_KEY = 'platypi_hardware_setup_status_v1';
+export const PLATYPI_HARDWARE_SETUP_CHANGED_EVENT = 'platypi:hardware-setup-status-changed';
+
+const WIFI_MODES: HardwareModeOption[] = [
+  {
+    id: 'monitor',
+    label: 'Monitor Mode (802.11 Passive Capture)',
+    shortLabel: 'Monitor Mode',
+    description: 'Places the adapter into unassociated passive capture mode for wardriving, handshake auditing, and deauth detection.',
+    cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type monitor && sudo ip link set <iface> up',
+  },
+  {
+    id: 'managed',
+    label: 'Managed Mode (Standard Wi-Fi Client)',
+    shortLabel: 'Managed Mode',
+    description: 'Returns the adapter to normal station mode for connecting to authorized lab access points.',
+    cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type managed && sudo ip link set <iface> up',
+  },
+];
+
+const BLE_MODES: HardwareModeOption[] = [
+  {
+    id: 'hci-up',
+    label: 'HCI Active (BlueZ Ready)',
+    shortLabel: 'HCI Active',
+    description: 'Unblocks rfkill and powers up the Bluetooth HCI interface for pairing, GATT audits, and beacon sweeps.',
+    cliPreview: 'sudo rfkill unblock bluetooth && sudo hciconfig <hci> up',
+  },
+  {
+    id: 'passive-ble',
+    label: 'Passive BLE Sniff Mode',
+    shortLabel: 'Passive Sniff',
+    description: 'Prepares dedicated baseband / advertisement capture tooling across BLE channels 37, 38, and 39.',
+    cliPreview: 'ubertooth-btle -f || sudo btmon',
+  },
+];
+
+const SDR_MODES: HardwareModeOption[] = [
+  {
+    id: 'iq-rx',
+    label: 'Wideband IQ Receive (Spectrum / ISM)',
+    shortLabel: 'Wideband IQ',
+    description: 'Verifies USB SDR stream readiness for 433/915 MHz ISM decoding and waterfall analysis.',
+    cliPreview: 'rtl_test -t || hackrf_info',
+  },
+  {
+    id: 'adsb-1090',
+    label: '1090 MHz ADS-B Airspace Rx',
+    shortLabel: 'ADS-B 1090',
+    description: 'Prepares SDR gain/tuning pipeline for live aircraft transponder telemetry in Radar Skymap.',
+    cliPreview: 'dump1090 --interactive || rtl_433 -f 915M',
+  },
+];
+
+const SERIAL_MODES: HardwareModeOption[] = [
+  {
+    id: 'serial-bridge',
+    label: 'Serial Bridge (115200 8N1 Ready)',
+    shortLabel: 'Serial Bridge',
+    description: 'Prepares USB-to-serial / LoRa / ESP32 UART device permissions for telemetry and flashing.',
+    cliPreview: 'ls -l /dev/ttyUSB* /dev/ttyACM* && groups',
+  },
+];
+
+const GPS_MODES: HardwareModeOption[] = [
+  {
+    id: 'gnss-nmea',
+    label: 'GNSS NMEA Fix Stream (gpsd)',
+    shortLabel: 'GNSS Stream',
+    description: 'Prepares USB GNSS receiver serial access for wardriving geotags and Radar Skymap coordinates.',
+    cliPreview: 'ls -l /dev/ttyACM* /dev/ttyUSB* && cgps -s',
+  },
+];
+
+const NFC_MODES: HardwareModeOption[] = [
+  {
+    id: 'nfc-poll',
+    label: 'NFC / RFID Poll Ready (13.56 MHz)',
+    shortLabel: 'NFC Poll',
+    description: 'Checks USB reader interface and libnfc / pcscd readiness for authorized tag audits.',
+    cliPreview: 'nfc-list || pcsc_scan',
+  },
+];
+
+const HOST_MODES: HardwareModeOption[] = [
+  {
+    id: 'host-ready',
+    label: 'PlatyPi OS Host Telemetry Ready',
+    shortLabel: 'Host Ready',
+    description: 'Verifies single-board computer runtime readiness and SSH / USB storage interfaces.',
+    cliPreview: 'uname -a && ip -br addr',
+  },
+];
+
+export const HARDWARE_SETUP_PROFILES: Record<string, HardwareAutoSetupProfile> = {
+  'wifi-rtl8812au': {
+    itemId: 'wifi-rtl8812au',
+    driverId: 'rtl8812au-8821au',
+    category: 'wifi',
+    displayName: 'Alfa AWUS036ACH / Realtek RTL8812AU (AC1200)',
+    chipset: 'RTL8812AU',
+    usbIds: ['0bda:8812', '0bda:881a', '0bda:0811', '2357:0101', '2357:010d'],
+    pciMatchHints: [],
+    usbMatchHints: ['8812', '8821au', 'awus036ach', 'rtl8812au', '0bda:8812', '0bda:881a'],
+    kernelModules: ['88XXau', 'rtl8812au'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Dual-band 802.11ac passive capture, wardriving, and deauth defense',
+  },
+  'wifi-ar9271': {
+    itemId: 'wifi-ar9271',
+    driverId: 'ar9271-ath9k',
+    category: 'wifi',
+    displayName: 'Alfa AWUS036NHA (Atheros AR9271)',
+    chipset: 'Atheros AR9271',
+    usbIds: ['0cf3:9271', '0cf3:7015', '0cf3:b003'],
+    pciMatchHints: [],
+    usbMatchHints: ['ar9271', 'ath9k', '0cf3:9271', 'awus036nha', 'atheros'],
+    kernelModules: ['ath9k_htc'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: '2.4 GHz native kernel monitor mode and packet capture',
+  },
+  'wifi-mt7612u': {
+    itemId: 'wifi-mt7612u',
+    driverId: 'mt7612u',
+    category: 'wifi',
+    displayName: 'Alfa AWUS036ACM / Panda PAU0D (MediaTek MT7612U)',
+    chipset: 'MT7612U',
+    usbIds: ['0e8d:7612', '0e8d:7632', '0846:9053'],
+    pciMatchHints: [],
+    usbMatchHints: ['mt7612', '0e8d:7612', 'awus036acm', 'pau0d', 'mediatek'],
+    kernelModules: ['mt76x2u'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Dual-band AC1200 in-kernel monitor mode and continuous Wi-Fi sweeps',
+  },
+  'wifi-mt7921au': {
+    itemId: 'wifi-mt7921au',
+    driverId: 'mt7921au',
+    category: 'wifi',
+    displayName: 'Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
+    chipset: 'MT7921AU',
+    usbIds: ['0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060'],
+    pciMatchHints: [],
+    usbMatchHints: ['mt7921', 'mt7961', '0e8d:7961', 'awus036axml'],
+    kernelModules: ['mt7921u'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Tri-band 2.4/5/6 GHz Wi-Fi 6E wardriving and passive capture',
+  },
+  'wifi-mt7601u': {
+    itemId: 'wifi-mt7601u',
+    driverId: 'mt7612u',
+    category: 'wifi',
+    displayName: 'Ralink RT5370 / MediaTek MT7601U / Panda PAU05',
+    chipset: 'RT5370 / MT7601U',
+    usbIds: ['148f:5370', '148f:7601'],
+    pciMatchHints: [],
+    usbMatchHints: ['rt5370', 'mt7601', '148f:5370', '148f:7601', 'ralink'],
+    kernelModules: ['rt2800usb', 'mt7601u'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Compact 2.4 GHz passive scan and deauth monitoring',
+  },
+  'wifi-rtl8821cu': {
+    itemId: 'wifi-rtl8821cu',
+    driverId: 'rtl8821cu',
+    category: 'wifi',
+    displayName: 'Realtek RTL8821CU / RTL8814AU (AC650 / AC1900)',
+    chipset: 'RTL8821CU / RTL8814AU',
+    usbIds: ['0bda:c811', '0bda:1a2b', '2357:0120', '0bda:8813', '2357:0106'],
+    pciMatchHints: [],
+    usbMatchHints: ['8821cu', '8814au', '0bda:c811', '0bda:8813'],
+    kernelModules: ['8821cu', 'rtw88_8821cu', '8814au'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Multi-antenna USB Wi-Fi passive capture and driver check',
+  },
+  'wifi-ax210': {
+    itemId: 'wifi-ax210',
+    driverId: null,
+    category: 'wifi',
+    displayName: 'Intel Wi-Fi 6E AX210 / AX200 (M.2 / PCIe)',
+    chipset: 'Intel AX210',
+    usbIds: [],
+    pciMatchHints: ['ax210', 'ax200', 'iwlwifi', '8086:2725', '8086:2723'],
+    usbMatchHints: [],
+    kernelModules: ['iwlwifi', 'iwlmvm'],
+    defaultMode: 'monitor',
+    availableModes: WIFI_MODES,
+    taskSummary: 'Tri-band Wi-Fi 6E monitor mode via native iwlwifi kernel module',
+  },
+  'ble-heltec-t114': {
+    itemId: 'ble-heltec-t114',
+    driverId: 'heltec-t114-platypus-ble',
+    category: 'ble',
+    displayName: 'Heltec T114 (Platypus / Naughty Platypus BLE Dongle)',
+    chipset: 'Nordic nRF52840 + SX1262',
+    usbIds: ['239a:8029', '1915:521f', '2fe3:0100', '239a:0029', '303a:1001', '1366:1015'],
+    pciMatchHints: [],
+    usbMatchHints: ['heltec', 't114', 'platypus', 'naughty', 'nrf52840', 'nrf52', '239a:8029', 'cdc_acm'],
+    kernelModules: ['cdc_acm'],
+    defaultMode: 'passive-ble',
+    availableModes: BLE_MODES,
+    taskSummary: 'Nordic nRF52840 BLE sniffing, NUS telemetry, and 2.4 GHz packet inspection via Platypus / Naughty Platypus firmware',
+  },
+  'ble-nrf52840': {
+    itemId: 'ble-nrf52840',
+    driverId: 'heltec-t114-nrf52',
+    category: 'ble',
+    displayName: 'Nordic nRF52840 USB Dongle (PCA10059)',
+    chipset: 'nRF52840',
+    usbIds: ['1915:521f', '1915:c00a', '2fe3:0100'],
+    pciMatchHints: [],
+    usbMatchHints: ['nrf52840', 'pca10059', '1915:521f', 'nordic'],
+    kernelModules: ['cdc_acm'],
+    defaultMode: 'passive-ble',
+    availableModes: BLE_MODES,
+    taskSummary: 'BLE 5 / 802.15.4 Wireshark packet capture',
+  },
+  'ble-ubertooth': {
+    itemId: 'ble-ubertooth',
+    driverId: 'ubertooth-one',
+    category: 'ble',
+    displayName: 'Great Scott Gadgets Ubertooth One',
+    chipset: 'CC2400',
+    usbIds: ['1d50:6002', '1d50:6003', '1d50:6000', '1d50:6001', 'ffff:0004'],
+    pciMatchHints: [],
+    usbMatchHints: ['ubertooth', '1d50:6002', '1d50:6003'],
+    kernelModules: ['usbcore'],
+    defaultMode: 'passive-ble',
+    availableModes: BLE_MODES,
+    taskSummary: '2.4 GHz Bluetooth baseband and BLE channel 37/38/39 sniffing',
+  },
+  'ble-csr40': {
+    itemId: 'ble-csr40',
+    driverId: 'bt-rtl8761b-csr8510',
+    category: 'ble',
+    displayName: 'CSR 4.0 / 5.0 USB Bluetooth Dongle (CSR8510)',
+    chipset: 'CSR8510',
+    usbIds: ['0a12:0001'],
+    pciMatchHints: [],
+    usbMatchHints: ['csr8510', 'cambridge silicon', '0a12:0001'],
+    kernelModules: ['btusb'],
+    defaultMode: 'hci-up',
+    availableModes: BLE_MODES,
+    taskSummary: 'BlueZ HCI scanning, GATT inspection, and tracker checks',
+  },
+  'ble-sena-ud100': {
+    itemId: 'ble-sena-ud100',
+    driverId: 'bt-rtl8761b-csr8510',
+    category: 'ble',
+    displayName: 'Sena UD100-G03 Class 1 Long-Range Bluetooth USB',
+    chipset: 'CSR8510 + PA',
+    usbIds: ['0a12:0001'],
+    pciMatchHints: [],
+    usbMatchHints: ['sena', 'ud100', 'csr8510', '0a12:0001'],
+    kernelModules: ['btusb'],
+    defaultMode: 'hci-up',
+    availableModes: BLE_MODES,
+    taskSummary: 'Long-range Class 1 BlueZ scanning and beacon logging',
+  },
+  'ble-ub500': {
+    itemId: 'ble-ub500',
+    driverId: 'bt-rtl8761b-csr8510',
+    category: 'ble',
+    displayName: 'TP-Link UB500 / Realtek RTL8761B Bluetooth 5.0/5.3',
+    chipset: 'RTL8761B',
+    usbIds: ['0bda:8771', '0bda:a725', '2357:0604'],
+    pciMatchHints: [],
+    usbMatchHints: ['rtl8761', 'ub500', '2357:0604', '0bda:8771'],
+    kernelModules: ['btusb', 'btrtl'],
+    defaultMode: 'hci-up',
+    availableModes: BLE_MODES,
+    taskSummary: 'Continuous BLE 5.0+ advertisement sweeps via BlueZ',
+  },
+  'ble-bcm20702': {
+    itemId: 'ble-bcm20702',
+    driverId: 'bt-rtl8761b-csr8510',
+    category: 'ble',
+    displayName: 'Broadcom BCM20702 / Plugable USB-BT4LE',
+    chipset: 'BCM20702',
+    usbIds: ['0a5c:21e8', '0b05:190e'],
+    pciMatchHints: [],
+    usbMatchHints: ['bcm20702', 'broadcom bluetooth', '0a5c:21e8'],
+    kernelModules: ['btusb', 'btbcm'],
+    defaultMode: 'hci-up',
+    availableModes: BLE_MODES,
+    taskSummary: 'Broadcom HCI USB dongle for BlueZ audits',
+  },
+  'sdr-rtlsdr': {
+    itemId: 'sdr-rtlsdr',
+    driverId: 'rtlsdr-v3-v4',
+    category: 'sdr',
+    displayName: 'RTL-SDR Blog V3 / V4 (RTL2832U + R820T2)',
+    chipset: 'RTL2832U',
+    usbIds: ['0bda:2838', '0bda:2832'],
+    pciMatchHints: [],
+    usbMatchHints: ['rtl2838', 'rtl2832', 'rtl-sdr', '0bda:2838', '0bda:2832'],
+    kernelModules: [],
+    defaultMode: 'iq-rx',
+    availableModes: SDR_MODES,
+    taskSummary: '500 kHz–1.7 GHz ISM telemetry and ADS-B reception',
+  },
+  'sdr-heltect114': {
+    itemId: 'sdr-heltect114',
+    driverId: 'heltec-t114-nrf52',
+    category: 'sdr',
+    displayName: 'Meshtastic Heltec T114 / T-Echo (nRF52840 + SX1262)',
+    chipset: 'SX1262 / nRF52840',
+    usbIds: ['239a:8029', '1915:521f', '2fe3:0100', '239a:0029'],
+    pciMatchHints: [],
+    usbMatchHints: ['heltec', 't114', 'meshtastic', '239a:8029', 'nrf52'],
+    kernelModules: ['cdc_acm'],
+    defaultMode: 'serial-bridge',
+    availableModes: SERIAL_MODES,
+    taskSummary: 'LoRa mesh serial bridge and UF2 firmware flashing',
+  },
+  'sdr-flipper': {
+    itemId: 'sdr-flipper',
+    driverId: null,
+    category: 'sdr',
+    displayName: 'Flipper Zero (Sub-GHz, NFC, IR, BadUSB)',
+    chipset: 'STM32WB55',
+    usbIds: ['0483:5740'],
+    pciMatchHints: [],
+    usbMatchHints: ['flipper', '0483:5740'],
+    kernelModules: ['cdc_acm'],
+    defaultMode: 'serial-bridge',
+    availableModes: SERIAL_MODES,
+    taskSummary: 'Sub-GHz / NFC multi-tool USB CDC serial control',
+  },
+  'sdr-hackrf': {
+    itemId: 'sdr-hackrf',
+    driverId: 'hackrf-one',
+    category: 'sdr',
+    displayName: 'Great Scott Gadgets HackRF One / PortaPack',
+    chipset: 'MAX2837 / RFFC5072',
+    usbIds: ['1d50:6089', '1d50:cc15', '1d50:604b'],
+    pciMatchHints: [],
+    usbMatchHints: ['hackrf', 'portapack', '1d50:6089', '1d50:cc15'],
+    kernelModules: ['usbcore'],
+    defaultMode: 'iq-rx',
+    availableModes: SDR_MODES,
+    taskSummary: '1 MHz–6 GHz wideband SDR inspection',
+  },
+  'mcu-pi5': {
+    itemId: 'mcu-pi5',
+    driverId: null,
+    category: 'mcu',
+    displayName: 'Raspberry Pi 5 / Pi 4B (PlatyPi OS Host)',
+    chipset: 'BCM2712 / BCM2711',
+    usbIds: [],
+    pciMatchHints: [],
+    usbMatchHints: ['raspberry pi'],
+    kernelModules: [],
+    defaultMode: 'host-ready',
+    availableModes: HOST_MODES,
+    taskSummary: 'Host single-board field computer check',
+  },
+  'mcu-cp2102': {
+    itemId: 'mcu-cp2102',
+    driverId: 'cp210x-serial',
+    category: 'mcu',
+    displayName: 'Silicon Labs CP2102 / CH340 / FT232RL USB-UART Adapter',
+    chipset: 'CP2102 / CH340',
+    usbIds: ['10c4:ea60', '1a86:7523', '0403:6001'],
+    pciMatchHints: [],
+    usbMatchHints: ['cp210', 'ch340', 'ft232', '10c4:ea60', '1a86:7523', '0403:6001'],
+    kernelModules: ['cp210x', 'ch341', 'ftdi_sio'],
+    defaultMode: 'serial-bridge',
+    availableModes: SERIAL_MODES,
+    taskSummary: 'USB-UART serial console and flashing access',
+  },
+  'mcu-esp32': {
+    itemId: 'mcu-esp32',
+    driverId: 'biscuit-wardriver',
+    category: 'mcu',
+    displayName: 'ESP32 / ESP32-S3 DevKit (Biscuit / Marauder)',
+    chipset: 'ESP32-S3 / WROOM',
+    usbIds: ['303a:1001', '303a:0002', '303a:80c2', '10c4:ea60'],
+    pciMatchHints: [],
+    usbMatchHints: ['esp32', 'espressif', '303a:1001', '303a:0002', 'biscuit'],
+    kernelModules: ['cdc_acm', 'cp210x'],
+    defaultMode: 'serial-bridge',
+    availableModes: SERIAL_MODES,
+    taskSummary: 'ESP32 serial wardriving telemetry and firmware bridge',
+  },
+  'gps-neom': {
+    itemId: 'gps-neom',
+    driverId: 'usb-gps-ublox-pl2303',
+    category: 'gps',
+    displayName: 'u-blox NEO-6M / M8N / VK-162 USB GPS Receiver',
+    chipset: 'u-blox NEO / G-Mouse',
+    usbIds: ['1546:01a7', '1546:01a8', '1546:01a9', '067b:2303'],
+    pciMatchHints: [],
+    usbMatchHints: ['u-blox', 'ublox', '1546:', 'pl2303', '067b:2303', 'gnss', 'gps'],
+    kernelModules: ['cdc_acm', 'pl2303'],
+    defaultMode: 'gnss-nmea',
+    availableModes: GPS_MODES,
+    taskSummary: 'GNSS coordinate stream for Radar Skymap wardriving',
+  },
+  'gps-pn532': {
+    itemId: 'gps-pn532',
+    driverId: 'nfc-proxmark3-acr122u',
+    category: 'gps',
+    displayName: 'PN532 / Proxmark3 NFC & RFID Reader',
+    chipset: 'PN532 / AT91SAM7S',
+    usbIds: ['9ac4:4b8f', '2d2d:504d', '072f:2200'],
+    pciMatchHints: [],
+    usbMatchHints: ['proxmark', 'pn532', 'acr122', '9ac4:4b8f', '072f:2200'],
+    kernelModules: ['cdc_acm'],
+    defaultMode: 'nfc-poll',
+    availableModes: NFC_MODES,
+    taskSummary: 'Authorized 13.56 MHz / 125 kHz tag audit readiness',
+  },
+};
+
+export function resolveSetupProfileForItem(
+  itemOrId: string | Pick<HardwareItemDefinition, 'id' | 'name' | 'chipset' | 'category'>
+): HardwareAutoSetupProfile {
+  const id = typeof itemOrId === 'string' ? itemOrId : itemOrId.id;
+  if (HARDWARE_SETUP_PROFILES[id]) {
+    return HARDWARE_SETUP_PROFILES[id];
+  }
+
+  // Fallback for custom user-added hardware items
+  const name = typeof itemOrId === 'string' ? id : itemOrId.name;
+  const chipset = typeof itemOrId === 'string' ? 'Generic' : itemOrId.chipset;
+  const category: HardwareCategoryId =
+    typeof itemOrId === 'string' ? 'wifi' : itemOrId.category;
+  const lower = `${name} ${chipset}`.toLowerCase();
+  const availableModes =
+    category === 'wifi'
+      ? WIFI_MODES
+      : category === 'ble'
+      ? BLE_MODES
+      : category === 'sdr'
+      ? SDR_MODES
+      : category === 'gps'
+      ? lower.includes('nfc') || lower.includes('rfid') || lower.includes('pn532')
+        ? NFC_MODES
+        : GPS_MODES
+      : SERIAL_MODES;
+
+  const matchedDriverId = lower.includes('8812') || lower.includes('8821au')
+    ? 'rtl8812au-8821au'
+    : lower.includes('ar9271')
+    ? 'ar9271-ath9k'
+    : lower.includes('mt7612')
+    ? 'mt7612u'
+    : lower.includes('mt7921')
+    ? 'mt7921au'
+    : lower.includes('rtl8814')
+    ? 'rtl8814au'
+    : lower.includes('rtl8821cu')
+    ? 'rtl8821cu'
+    : lower.includes('ubertooth')
+    ? 'ubertooth-one'
+    : lower.includes('rtl-sdr') || lower.includes('2832')
+    ? 'rtlsdr-v3-v4'
+    : lower.includes('hackrf')
+    ? 'hackrf-one'
+    : null;
+
+  return {
+    itemId: id,
+    driverId: matchedDriverId,
+    category,
+    displayName: name,
+    chipset,
+    usbIds: [],
+    pciMatchHints: [],
+    usbMatchHints: [chipset.toLowerCase(), name.toLowerCase().split(/\s+/)[0] ?? ''].filter(
+      (h) => h.length >= 3
+    ),
+    kernelModules: [],
+    defaultMode: availableModes[0].id,
+    availableModes,
+    taskSummary: `${category.toUpperCase()} field task preparation`,
+  };
+}
+
+export function getModeOption(
+  profile: HardwareAutoSetupProfile,
+  requestedMode?: string | null
+): HardwareModeOption {
+  if (requestedMode) {
+    const found = profile.availableModes.find((m) => m.id === requestedMode);
+    if (found) return found;
+  }
+  return profile.availableModes[0] ?? HOST_MODES[0];
+}
+
+export interface ParsedWifiInterface {
+  name: string;
+  phy: string;
+  type: string;
+}
+
+/**
+ * Parses `iw dev` output into strictly validated wireless interface entries.
+ */
+export function parseIwDevOutput(output: string): ParsedWifiInterface[] {
+  const results: ParsedWifiInterface[] = [];
+  let currentPhy = 'phy0';
+  let currentIface = '';
+  let currentType = 'unknown';
+
+  const flush = () => {
+    if (currentIface && SAFE_IFACE_REGEX.test(currentIface)) {
+      results.push({ name: currentIface, phy: currentPhy, type: currentType });
+    }
+    currentIface = '';
+    currentType = 'unknown';
+  };
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const phyMatch = /^phy#(\d+)$/.exec(line);
+    if (phyMatch) {
+      flush();
+      currentPhy = `phy${phyMatch[1]}`;
+      continue;
+    }
+    const ifaceMatch = /^Interface\s+([a-zA-Z0-9_-]{2,20})$/.exec(line);
+    if (ifaceMatch) {
+      flush();
+      currentIface = ifaceMatch[1];
+      continue;
+    }
+    const typeMatch = /^type\s+([a-zA-Z0-9._-]+)$/.exec(line);
+    if (typeMatch && currentIface) {
+      currentType = typeMatch[1].toLowerCase();
+    }
+  }
+  flush();
+  return results;
+}
+
+export interface ParsedHciInterface {
+  name: string;
+  isUp: boolean;
+}
+
+/**
+ * Parses `hciconfig` output into strictly validated Bluetooth HCI adapters.
+ */
+export function parseHciconfigOutput(output: string): ParsedHciInterface[] {
+  const results: ParsedHciInterface[] = [];
+  let currentName = '';
+  let currentBlock = '';
+
+  const flush = () => {
+    if (currentName && SAFE_HCI_REGEX.test(currentName)) {
+      const isUp = /\bUP\s+RUNNING\b|\bUP\b/.test(currentBlock);
+      results.push({ name: currentName, isUp });
+    }
+    currentName = '';
+    currentBlock = '';
+  };
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    const header = /^(hci\d{1,2}):/.exec(rawLine.trim());
+    if (header) {
+      flush();
+      currentName = header[1];
+      currentBlock = rawLine;
+    } else if (currentName) {
+      currentBlock += ' ' + rawLine;
+    }
+  }
+  flush();
+  return results;
+}
+
+/**
+ * Matches a profile against detected `lsusb` and `lspci` lines.
+ */
+export function matchProfileInBusLines(
+  profile: HardwareAutoSetupProfile,
+  usbLines: string[],
+  pciLines: string[]
+): { detected: boolean; via: 'usb' | 'pci' | 'none'; matchedLine: string | null } {
+  const lowerUsbIds = profile.usbIds.map((id) => id.toLowerCase());
+  const lowerUsbHints = profile.usbMatchHints.map((h) => h.toLowerCase());
+  const lowerPciHints = profile.pciMatchHints.map((h) => h.toLowerCase());
+
+  for (const line of usbLines) {
+    const lower = line.toLowerCase();
+    if (lowerUsbIds.some((vidPid) => lower.includes(vidPid))) {
+      return { detected: true, via: 'usb', matchedLine: line };
+    }
+    if (lowerUsbHints.some((hint) => hint.length >= 3 && lower.includes(hint))) {
+      return { detected: true, via: 'usb', matchedLine: line };
+    }
+  }
+
+  for (const line of pciLines) {
+    const lower = line.toLowerCase();
+    if (lowerPciHints.some((hint) => hint.length >= 3 && lower.includes(hint))) {
+      return { detected: true, via: 'pci', matchedLine: line };
+    }
+  }
+
+  return { detected: false, via: 'none', matchedLine: null };
+}
+
+/**
+ * Builds a clean driver install plan with safe allowlisted packages and script content.
+ */
+export function buildDriverInstallPlanForProfile(
+  profile: HardwareAutoSetupProfile,
+  targetOs: TargetOsId,
+  missingModules: string[],
+  missingPackages: string[]
+): HardwareDriverInstallPlan | null {
+  if (!profile.driverId) return null;
+  const driver = getDriverById(profile.driverId);
+  if (!driver) return null;
+
+  const spec = driver.osSpecs[targetOs];
+  const script = buildDriverInstallScript(driver, targetOs);
+  const safePackages = spec.packages.filter((p) => SAFE_PKG_NAME_REGEX.test(p));
+  const safeModules = spec.kernelModules.filter((m) => SAFE_MODULE_NAME_REGEX.test(m));
+  const installCommandSummary =
+    (targetOs === 'kali-debian' || targetOs === 'pi-os') && safePackages.length > 0
+      ? `sudo apt-get update && sudo apt-get install -y ${safePackages.join(' ')}`
+      : spec.installCommands.join(' && ');
+
+  return {
+    driverId: driver.id,
+    driverName: driver.name,
+    chipset: driver.chipset,
+    targetOs,
+    packages: safePackages,
+    kernelModules: safeModules,
+    missingModules,
+    missingPackages,
+    officialUrl: spec.officialUrl,
+    installCommandSummary,
+    scriptFilename: script.filename,
+    scriptContent: script.content,
+    notes: spec.notes,
+  };
+}
+
+/**
+ * Generates a copy/downloadable bash script that detects the hardware, installs missing drivers
+ * (when applicable), and places the device into the requested operational mode.
+ */
+export function buildHardwareModeSetupScript(params: {
+  profile: HardwareAutoSetupProfile;
+  mode: HardwareModeOption;
+  interfaceName?: string | null;
+  driverPlan?: HardwareDriverInstallPlan | null;
+}): { filename: string; content: string; commandPreview: string } {
+  const safeSlug = params.profile.itemId.replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+  const iface =
+    params.interfaceName &&
+    (SAFE_IFACE_REGEX.test(params.interfaceName) || SAFE_HCI_REGEX.test(params.interfaceName))
+      ? params.interfaceName
+      : params.profile.category === 'ble'
+      ? 'hci0'
+      : 'wlan1';
+
+  const commandPreview = params.mode.cliPreview
+    .replaceAll('<iface>', iface)
+    .replaceAll('<hci>', iface);
+
+  const lines: string[] = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `# PlatyPiOS Auto-Setup Script — ${params.profile.displayName} (${params.profile.chipset})`,
+    `# Target Mode: ${params.mode.label}`,
+    '',
+    `echo "[1/3] Checking connected hardware for ${params.profile.chipset}..."`,
+  ];
+
+  if (params.profile.usbIds.length > 0) {
+    lines.push(`lsusb | grep -iE "${params.profile.usbIds.join('|')}" || echo "  (Not seen via lsusb — verify USB cable/hub)"`);
+  } else {
+    lines.push('lspci -nn | grep -iE "network|wireless" || true');
+  }
+
+  lines.push('');
+  if (params.driverPlan) {
+    lines.push(`echo "[2/3] Ensuring driver (${params.driverPlan.driverName}) is installed..."`);
+    if (params.driverPlan.packages.length > 0 && params.driverPlan.targetOs === 'kali-debian') {
+      lines.push(`if ! dpkg -s ${params.driverPlan.packages[0]} >/dev/null 2>&1; then`);
+      lines.push(`  sudo apt-get update && sudo apt-get install -y ${params.driverPlan.packages.join(' ')}`);
+      lines.push('fi');
+    }
+    for (const mod of params.profile.kernelModules.filter((m) => SAFE_MODULE_NAME_REGEX.test(m))) {
+      lines.push(`sudo modprobe ${mod} || true`);
+    }
+  } else {
+    lines.push('echo "[2/3] Loading native kernel modules..."');
+    for (const mod of params.profile.kernelModules.filter((m) => SAFE_MODULE_NAME_REGEX.test(m))) {
+      lines.push(`sudo modprobe ${mod} || true`);
+    }
+  }
+
+  lines.push('');
+  lines.push(`echo "[3/3] Switching device into ${params.mode.label}..."`);
+  if (params.profile.category === 'wifi') {
+    const modeName = params.mode.id === 'managed' ? 'managed' : 'monitor';
+    lines.push(`IFACE="${iface}"`);
+    lines.push('sudo ip link set "$IFACE" down');
+    lines.push(`sudo iw dev "$IFACE" set type ${modeName}`);
+    lines.push('sudo ip link set "$IFACE" up');
+    lines.push('iw dev "$IFACE" info');
+  } else if (params.profile.category === 'ble') {
+    lines.push('sudo rfkill unblock bluetooth || true');
+    lines.push(`sudo hciconfig ${iface} up || true`);
+    lines.push(params.mode.id === 'passive-ble' ? 'ubertooth-btle -f || sudo btmon' : `hciconfig -a ${iface}`);
+  } else if (params.profile.category === 'sdr') {
+    lines.push(params.mode.id === 'adsb-1090' ? 'dump1090 --interactive || rtl_433 -f 915M' : 'rtl_test -t || hackrf_info');
+  } else if (params.profile.category === 'gps') {
+    lines.push('ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null || echo "No serial GNSS device found"');
+    lines.push('echo "To verify live NMEA fix: cgps -s"');
+  } else if (params.profile.category === 'mcu') {
+    lines.push('ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null || echo "No USB serial device found"');
+  } else {
+    lines.push('uname -a && ip -br addr');
+  }
+
+  lines.push('');
+  lines.push(`echo "Done: ${params.profile.displayName} prepared for ${params.mode.shortLabel}."`);
+
+  return {
+    filename: `platypi-setup-${safeSlug}-${params.mode.id}.sh`,
+    content: lines.join('\n'),
+    commandPreview,
+  };
+}
+
+export function loadHardwareSetupStatuses(): Record<string, HardwareAutoSetupResult> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PLATYPI_HARDWARE_SETUP_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveHardwareSetupStatus(result: HardwareAutoSetupResult): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadHardwareSetupStatuses();
+    const updated = { ...existing, [result.itemId]: result };
+    window.localStorage.setItem(PLATYPI_HARDWARE_SETUP_STORAGE_KEY, JSON.stringify(updated));
+    window.dispatchEvent(
+      new CustomEvent(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, { detail: updated })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function removeHardwareSetupStatus(itemId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadHardwareSetupStatuses();
+    if (!(itemId in existing)) return;
+    const updated = { ...existing };
+    delete updated[itemId];
+    window.localStorage.setItem(PLATYPI_HARDWARE_SETUP_STORAGE_KEY, JSON.stringify(updated));
+    window.dispatchEvent(
+      new CustomEvent(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, { detail: updated })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}

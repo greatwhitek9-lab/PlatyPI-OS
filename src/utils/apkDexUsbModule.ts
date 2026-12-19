@@ -385,7 +385,8 @@ class DalvikAsm {
   }
 
   aputObject(val: number, arr: number, idx: number): void {
-    this.words.push(0x4b | (this.assert8(val) << 8));
+    // 0x4d = aput-object (0x4b is primitive int/float aput, which causes ART VerifyError on object arrays)
+    this.words.push(0x4d | (this.assert8(val) << 8));
     this.words.push(this.assert8(arr) | (this.assert8(idx) << 8));
   }
 

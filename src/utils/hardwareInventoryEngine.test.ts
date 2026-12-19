@@ -127,3 +127,27 @@ test('getAllItemsForCategory appends custom items for matching category', () => 
   const derived = derivePhysicalAdaptersFromInventory(state);
   assert.equal(derived.bleAdapterConnected, true);
 });
+
+test('Heltec T114 Platypus/Naughty Platypus BLE Dongle is in BLE category and triggers sniffing recommendations', () => {
+  const bleCat = HARDWARE_INVENTORY_CATEGORIES.find((c) => c.categoryId === 'ble');
+  assert.ok(bleCat);
+  const t114 = bleCat.items.find((i) => i.id === 'ble-heltec-t114');
+  assert.ok(t114, 'ble-heltec-t114 must be present in Bluetooth & BLE items');
+  assert.match(t114.name, /Platypus/i);
+  assert.match(t114.chipset, /nRF52840/i);
+
+  const state: SavedHardwareInventoryState = {
+    enabledCategories: { ble: true },
+    ownedItemIds: { 'ble-heltec-t114': true },
+    notes: '',
+    updatedAt: new Date().toISOString(),
+  };
+  const suggestions = computeSuggestedActions(state);
+  const bleSug = suggestions.find((s) => s.id === 'sug-ble-sniff');
+  assert.ok(bleSug);
+  assert.match(bleSug.triggeredByHardwareName, /Heltec T114/i);
+
+  const adapters = derivePhysicalAdaptersFromInventory(state);
+  assert.equal(adapters.bleUbertoothConnected, true);
+  assert.equal(adapters.bleAdapterConnected, true);
+});
