@@ -1220,11 +1220,14 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
       if (
         url.indexOf('/api/portable-bundle') === 0 ||
         url.indexOf('/api/rpi-sd-kit') === 0 ||
-        url.indexOf('/api/pi5-os/bootfs-bundle') === 0
+        url.indexOf('/api/pi5-os/bootfs-bundle') === 0 ||
+        url.indexOf('/api/windows-app-kit') === 0
       ) {
-        var zipName = url.indexOf('/api/rpi-sd-kit') === 0
-          ? 'PlatyPi-Pi5-SD-Offline-Kit.zip'
-          : (url.indexOf('/api/pi5-os/bootfs-bundle') === 0 ? 'PlatyPi-Pi5-Bootfs-Offline.zip' : 'PlatyPi-USB-Offline-Pack.zip');
+        var zipName = url.indexOf('/api/windows-app-kit') === 0
+          ? 'PlatyPi-Windows-Native-Offline-Kit.zip'
+          : (url.indexOf('/api/rpi-sd-kit') === 0
+            ? 'PlatyPi-Pi5-SD-Offline-Kit.zip'
+            : (url.indexOf('/api/pi5-os/bootfs-bundle') === 0 ? 'PlatyPi-Pi5-Bootfs-Offline.zip' : 'PlatyPi-USB-Offline-Pack.zip'));
         var connectScript = [
           '#!/usr/bin/env bash',
           'set -euo pipefail',

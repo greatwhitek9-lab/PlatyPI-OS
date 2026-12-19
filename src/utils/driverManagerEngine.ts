@@ -35,6 +35,7 @@ export interface ExternalAdapterDriver {
   capabilities: string[];
   inKernelSince?: string;
   requiresFirmware?: boolean;
+  windowsOnly?: boolean;
   osSpecs: Record<TargetOsId, DriverOsInstallSpec>;
 }
 
@@ -1585,6 +1586,243 @@ const RAW_EXTERNAL_ADAPTER_DRIVERS: Array<
       },
     },
   },
+  {
+    id: 'zadig-winusb-libusb',
+    category: 'sdr-rf',
+    categoryLabel: 'SDR & RF',
+    name: 'Zadig WinUSB / libusbK Driver Binder (Windows)',
+    chipset: 'Generic WinUSB / libusb0 / libusbK',
+    vendor: 'Akeo / Microsoft WinUSB',
+    usbIds: ['0bda:2838', '1d50:6089', '1d50:6002', '1d50:6018'],
+    commonAdapters: ['RTL-SDR Blog V3/V4', 'HackRF One', 'Ubertooth One', 'Airspy / BladeRF / DFU Bootloaders'],
+    keywords: ['zadig', 'winusb', 'libusb', 'libusbk', 'windows', 'sdr', 'rtlsdr', 'hackrf', 'ubertooth', 'dfu'],
+    capabilities: ['Windows-Only Driver Binder', 'Replaces DVB-T Default', 'libusb Direct Access', 'Signed WinUSB'],
+    windowsOnly: true,
+    osSpecs: {
+      'kali-debian': {
+        os: 'kali-debian',
+        osLabel: 'Kali / Parrot / Debian',
+        packages: ['libusb-1.0-0'],
+        kernelModules: [],
+        installCommands: ['sudo apt-get update && sudo apt-get install -y libusb-1.0-0 usbutils'],
+        verifyCommand: 'lsusb',
+        officialUrl: 'https://zadig.akeo.ie/',
+        notes: 'Windows-only utility. On Linux/Pi 5, libusb works directly via udev rules without Zadig.',
+      },
+      'arch-blackarch': {
+        os: 'arch-blackarch',
+        osLabel: 'Arch / BlackArch',
+        packages: ['libusb'],
+        kernelModules: [],
+        installCommands: ['sudo pacman -Sy --needed libusb usbutils'],
+        verifyCommand: 'lsusb',
+        officialUrl: 'https://zadig.akeo.ie/',
+        notes: 'Windows-only utility; Arch uses libusb and udev rules natively.',
+      },
+      windows: {
+        os: 'windows',
+        osLabel: 'Windows 10 / 11',
+        packages: ['Zadig', 'WinUSB'],
+        kernelModules: [],
+        installCommands: [
+          'winget install --id akeo.ie.Zadig -e',
+          'Start-Process "https://zadig.akeo.ie/"',
+        ],
+        verifyCommand: 'Get-PnpDevice | Where-Object { $_.Service -match "WinUSB|libusb" } | Format-Table Status,FriendlyName,Service',
+        officialUrl: 'https://zadig.akeo.ie/',
+        notes: 'Run Zadig as Administrator -> Options -> List All Devices -> pick Bulk-In Interface 0 / HackRF / Ubertooth -> Install WinUSB.',
+      },
+      macos: {
+        os: 'macos',
+        osLabel: 'macOS',
+        packages: ['libusb'],
+        kernelModules: [],
+        installCommands: ['brew install libusb'],
+        verifyCommand: 'system_profiler SPUSBDataType',
+        officialUrl: 'https://zadig.akeo.ie/',
+        notes: 'Windows-only tool; macOS uses Homebrew libusb.',
+      },
+    },
+  },
+  {
+    id: 'usbipd-win-wsl2',
+    category: 'capture-layer',
+    categoryLabel: 'Packet Capture',
+    name: 'usbipd-win USB-to-WSL2 Passthrough Driver (Windows)',
+    chipset: 'USB/IP Kernel Redirector (Windows -> WSL2)',
+    vendor: 'dorssel / Microsoft WSL2',
+    usbIds: [],
+    commonAdapters: ['Any USB Wi-Fi, BLE, SDR, NFC, Serial or JTAG Adapter Attached to Windows'],
+    keywords: ['usbipd', 'usbipd-win', 'wsl', 'wsl2', 'windows', 'passthrough', 'kali', 'usb', 'redirect'],
+    capabilities: ['Windows-Only Driver', 'Raw Monitor Mode in WSL2', 'Attach Wi-Fi / SDR / Ubertooth'],
+    windowsOnly: true,
+    osSpecs: {
+      'kali-debian': {
+        os: 'kali-debian',
+        osLabel: 'Kali / Parrot / Debian',
+        packages: ['usbutils', 'linux-tools-generic'],
+        kernelModules: [],
+        installCommands: ['sudo apt-get update && sudo apt-get install -y usbutils'],
+        verifyCommand: 'lsusb',
+        officialUrl: 'https://github.com/dorssel/usbipd-win',
+        notes: 'Install usbipd-win on the Windows host, then attach devices into WSL2 Kali to see them in lsusb.',
+      },
+      'arch-blackarch': {
+        os: 'arch-blackarch',
+        osLabel: 'Arch / BlackArch',
+        packages: ['usbutils'],
+        kernelModules: [],
+        installCommands: ['sudo pacman -Sy --needed usbutils'],
+        verifyCommand: 'lsusb',
+        officialUrl: 'https://github.com/dorssel/usbipd-win',
+        notes: 'Host component runs on Windows 10/11 only.',
+      },
+      windows: {
+        os: 'windows',
+        osLabel: 'Windows 10 / 11',
+        packages: ['usbipd-win'],
+        kernelModules: [],
+        installCommands: [
+          'winget install --id dorssel.usbipd-win -e',
+          'usbipd list',
+          '# Bind & attach example: usbipd bind --busid <BUSID>; usbipd attach --wsl --busid <BUSID>',
+        ],
+        verifyCommand: 'usbipd list',
+        officialUrl: 'https://github.com/dorssel/usbipd-win',
+        notes: 'Essential on Windows 10/11 for giving WSL2 Kali Linux direct USB access to Alfa Wi-Fi, Ubertooth, and Proxmark3.',
+      },
+      macos: {
+        os: 'macos',
+        osLabel: 'macOS',
+        packages: [],
+        kernelModules: [],
+        installCommands: ['system_profiler SPUSBDataType'],
+        verifyCommand: 'system_profiler SPUSBDataType',
+        officialUrl: 'https://github.com/dorssel/usbipd-win',
+        notes: 'Windows-only WSL2 USB passthrough driver.',
+      },
+    },
+  },
+  {
+    id: 'stlink-cmsis-dap-jtag',
+    category: 'serial-lora',
+    categoryLabel: 'Serial / LoRa / JTAG',
+    name: 'ST-Link V2/V3 & CMSIS-DAP Hardware Debugger',
+    chipset: 'STM32 ST-Link / ARM CMSIS-DAP SWD',
+    vendor: 'STMicroelectronics / ARM',
+    usbIds: ['0483:3748', '0483:374b', '0483:374e', '0483:3754', '0d28:0204'],
+    commonAdapters: ['ST-Link V2 USB Dongle', 'ST-Link V3SET', 'CMSIS-DAP Probe', 'Nucleo On-Board Debugger'],
+    keywords: ['stlink', 'st-link', 'stm32', 'swd', 'jtag', 'cmsis-dap', 'openocd', 'debug', '0483:3748', 'windows'],
+    capabilities: ['SWD / JTAG Flashing', 'OpenOCD Support', 'Firmware Dumping', 'Windows Signed Driver'],
+    osSpecs: {
+      'kali-debian': {
+        os: 'kali-debian',
+        osLabel: 'Kali / Parrot / Debian',
+        packages: ['stlink-tools', 'openocd'],
+        kernelModules: [],
+        installCommands: ['sudo apt-get update && sudo apt-get install -y stlink-tools openocd'],
+        verifyCommand: 'st-info --probe',
+        officialUrl: 'https://www.st.com/en/development-tools/stsw-link009.html',
+        notes: 'Provides st-info, st-flash, and OpenOCD ST-Link udev access on Debian/Kali/Pi OS.',
+      },
+      'arch-blackarch': {
+        os: 'arch-blackarch',
+        osLabel: 'Arch / BlackArch',
+        packages: ['stlink', 'openocd'],
+        kernelModules: [],
+        installCommands: ['sudo pacman -Sy --needed stlink openocd'],
+        verifyCommand: 'st-info --probe',
+        officialUrl: 'https://www.st.com/en/development-tools/stsw-link009.html',
+        notes: 'Includes udev rules for non-root ST-Link debugging.',
+      },
+      windows: {
+        os: 'windows',
+        osLabel: 'Windows 10 / 11',
+        packages: ['STSW-LINK009 Signed WinUSB'],
+        kernelModules: [],
+        installCommands: [
+          'Start-Process "https://www.st.com/en/development-tools/stsw-link009.html"',
+          'pnputil /add-driver ".\\STSW-LINK009\\*.inf" /subdirs /install',
+        ],
+        verifyCommand: 'Get-PnpDevice | Where-Object { $_.InstanceId -match "VID_0483|VID_0D28" }',
+        officialUrl: 'https://www.st.com/en/development-tools/stsw-link009.html',
+        notes: 'Official ST signed Windows 10/11 USB driver (STSW-LINK009) for STM32 CubeProgrammer & OpenOCD.',
+      },
+      macos: {
+        os: 'macos',
+        osLabel: 'macOS',
+        packages: ['stlink', 'openocd'],
+        kernelModules: [],
+        installCommands: ['brew install stlink openocd'],
+        verifyCommand: 'st-info --probe',
+        officialUrl: 'https://www.st.com/en/development-tools/stsw-link009.html',
+        notes: 'Supported natively via Homebrew.',
+      },
+    },
+  },
+  {
+    id: 'intel-ax210-bt-wifi-win',
+    category: 'wifi',
+    categoryLabel: 'USB Wi-Fi',
+    name: 'Intel AX200 / AX210 / BE200 Wi-Fi 6E/7 & Bluetooth',
+    chipset: 'Intel Wi-Fi 6E AX210 / Wi-Fi 7 BE200',
+    vendor: 'Intel Corporation',
+    usbIds: ['8087:0029', '8087:0032', '8087:0036'],
+    pciIds: ['8086:2723', '8086:2725', '8086:272b'],
+    commonAdapters: ['Intel AX200 M.2', 'Intel AX210 Wi-Fi 6E', 'Intel BE200 Wi-Fi 7', 'Mini-PC & Laptop Built-In Cards'],
+    keywords: ['intel', 'ax200', 'ax210', 'be200', 'wifi 6e', 'wifi 7', 'iwlwifi', 'windows', 'bluetooth', '8086:2725'],
+    capabilities: ['2.4 / 5 / 6 GHz', 'Bluetooth 5.3 / 5.4', 'Signed Windows NDIS + BT', 'In-Kernel iwlwifi'],
+    inKernelSince: 'Linux 5.10 (iwlwifi)',
+    requiresFirmware: true,
+    osSpecs: {
+      'kali-debian': {
+        os: 'kali-debian',
+        osLabel: 'Kali / Parrot / Debian',
+        packages: ['firmware-iwlwifi', 'bluez'],
+        kernelModules: ['iwlwifi', 'iwlmvm', 'btusb'],
+        installCommands: [
+          'sudo apt-get update && sudo apt-get install -y firmware-iwlwifi bluez',
+          'sudo modprobe iwlwifi',
+        ],
+        verifyCommand: 'lsmod | grep iwlwifi && iw dev',
+        officialUrl: 'https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html',
+        notes: 'Supported in-kernel with firmware-iwlwifi for AX200/AX210.',
+      },
+      'arch-blackarch': {
+        os: 'arch-blackarch',
+        osLabel: 'Arch / BlackArch',
+        packages: ['linux-firmware'],
+        kernelModules: ['iwlwifi'],
+        installCommands: ['sudo pacman -Sy --needed linux-firmware', 'sudo modprobe iwlwifi'],
+        verifyCommand: 'lsmod | grep iwlwifi',
+        officialUrl: 'https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html',
+        notes: 'Supported out of the box with linux-firmware.',
+      },
+      windows: {
+        os: 'windows',
+        osLabel: 'Windows 10 / 11',
+        packages: ['Intel Wireless Wi-Fi Driver', 'Intel Wireless Bluetooth'],
+        kernelModules: [],
+        installCommands: [
+          'Start-Process "https://www.intel.com/content/www/us/en/download-center/home.html"',
+          'Get-NetAdapter -Physical | Where-Object { $_.InterfaceDescription -match "Intel" }',
+        ],
+        verifyCommand: 'Get-PnpDevice -Class Net | Where-Object { $_.FriendlyName -match "Intel.*(AX200|AX210|BE200|Wi-Fi)" }',
+        officialUrl: 'https://www.intel.com/content/www/us/en/download-center/home.html',
+        notes: 'Official Intel PROSet/Wireless Wi-Fi & Bluetooth driver packs for Windows 10/11 PCs and mini-PCs.',
+      },
+      macos: {
+        os: 'macos',
+        osLabel: 'macOS',
+        packages: [],
+        kernelModules: [],
+        installCommands: ['system_profiler SPAirPortDataType'],
+        verifyCommand: 'system_profiler SPAirPortDataType',
+        officialUrl: 'https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html',
+        notes: 'Apple Silicon Macs use built-in Broadcom Wi-Fi; Intel Wi-Fi cards apply to Windows/Linux PCs.',
+      },
+    },
+  },
 ];
 
 export const EXTERNAL_ADAPTER_DRIVERS: ExternalAdapterDriver[] = RAW_EXTERNAL_ADAPTER_DRIVERS.map(
@@ -1609,6 +1847,7 @@ export function getDriverById(driverId: string): ExternalAdapterDriver | undefin
 export function lookupExternalAdapterDrivers(params: {
   query?: string;
   category?: AdapterCategory | 'all';
+  windowsOnly?: boolean;
 }): ExternalAdapterDriver[] {
   const category = params.category ?? 'all';
   const rawQuery = (params.query ?? '').trim().toLowerCase();
@@ -1617,6 +1856,10 @@ export function lookupExternalAdapterDrivers(params: {
     category === 'all'
       ? EXTERNAL_ADAPTER_DRIVERS
       : EXTERNAL_ADAPTER_DRIVERS.filter((d) => d.category === category);
+
+  if (params.windowsOnly) {
+    pool = pool.filter((d) => Boolean(d.windowsOnly));
+  }
 
   if (!rawQuery) {
     return pool;
@@ -1699,7 +1942,7 @@ export function diagnoseDetectedHardwareLines(params: {
       .replace(/vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/gi, '$1:$2');
 
     for (const driver of EXTERNAL_ADAPTER_DRIVERS) {
-      if (driver.usbIds.length === 0 || seenDriverIds.has(driver.id)) continue;
+      if (driver.windowsOnly || driver.usbIds.length === 0 || seenDriverIds.has(driver.id)) continue;
       const matchedId = driver.usbIds.find((id) => normalizedLine.includes(id.toLowerCase()));
       if (!matchedId) continue;
 

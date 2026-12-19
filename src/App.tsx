@@ -160,6 +160,7 @@ import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
 import { RadarSkymapLab } from './components/RadarSkymapLab';
 import { WardriveKeysLab } from './components/WardriveKeysLab';
 import { FlashDriveBuilderPanel } from './components/FlashDriveBuilderPanel';
+import { WindowsDesktopAppCard } from './components/WindowsDesktopAppCard';
 import { HardwareInventoryLab } from './components/HardwareInventoryLab';
 import { AkademiaLab } from './components/AkademiaLab';
 import {
@@ -3784,17 +3785,23 @@ export default function App() {
             )}
 
             {activeTab === 'flash-drive' && (
-              <FlashDriveBuilderPanel
-                releaseManifest={releaseManifest}
-                captures={captures}
-                getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
-                phoneLinkMode={phoneLinkMode}
-                onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
-                onMarkUsbBackupDone={() => {
-                  setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
-                  setUsbMessage('Flash drive provisioned and workspace snapshot embedded.');
-                }}
-              />
+              <div className="space-y-6">
+                <WindowsDesktopAppCard
+                  defaultOnlineServerOrigin={onlineServerOrigin}
+                  isDeviceOnline={isDeviceOnline}
+                />
+                <FlashDriveBuilderPanel
+                  releaseManifest={releaseManifest}
+                  captures={captures}
+                  getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+                  phoneLinkMode={phoneLinkMode}
+                  onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
+                  onMarkUsbBackupDone={() => {
+                    setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
+                    setUsbMessage('Flash drive provisioned and workspace snapshot embedded.');
+                  }}
+                />
+              </div>
             )}
 
             {activeTab === 'guide' && (

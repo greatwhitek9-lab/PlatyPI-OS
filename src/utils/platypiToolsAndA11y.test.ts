@@ -4,13 +4,16 @@ import {
   buildOfflineToolsCatalogFallback,
   collectUniqueProbeBinaries,
   countEnabledPermissions,
+  countToolsByWindowsSupport,
   createFullToolAccessPolicy,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
+  getToolWindowsSupport,
   isFullToolAccessEnabled,
   normalizePlatyPiToolsCatalogResponse,
   PLATYPI_KEYBOARD_SHORTCUTS,
   PLATYPI_TOOL_CATALOG,
+  WINDOWS_TOOL_SUPPORT_BY_ID,
   type PlatyPiWorkspaceTabId,
 } from './platypiToolsAndA11y';
 import { CROSS_OS_SECURITY_TOOLS } from './kaliTerminalEngine';
@@ -183,6 +186,82 @@ describe('Tool Launcher Filtering & Accessibility Normalization', () => {
     const kaliTools = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'kali');
     assert.ok(kaliTools.some((t) => t.id === 'kali-exploit-venom-console'));
     assert.equal(kaliTools.some((t) => t.id === 'parrot-sandbox-koala-vault'), false);
+  });
+
+  it('classifies every catalog tool honestly for Windows compatibility and filters accurately', () => {
+    for (const tool of PLATYPI_TOOL_CATALOG) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(WINDOWS_TOOL_SUPPORT_BY_ID, tool.id),
+        `Missing explicit Windows compatibility mapping for tool: ${tool.id}`
+      );
+      const support = getToolWindowsSupport(tool);
+      assert.ok(['native', 'windows-only', 'wsl-or-pi5', 'linux-only'].includes(support.tier));
+      assert.ok(support.note.length >= 12, `Expected concise Windows note for ${tool.id}`);
+    }
+
+    const counts = countToolsByWindowsSupport(PLATYPI_TOOL_CATALOG);
+    assert.equal(counts.all, PLATYPI_TOOL_CATALOG.length);
+    assert.equal(counts.worksOnWindows, counts.native + counts.windowsOnly);
+    assert.equal(
+      counts.native + counts.windowsOnly + counts.wslOrPi5 + counts.linuxOnly,
+      PLATYPI_TOOL_CATALOG.length
+    );
+    assert.ok(counts.native >= 20);
+    assert.ok(counts.windowsOnly >= 10, 'Catalog should include dedicated Windows-only tools and hardware drivers');
+    assert.ok(counts.wslOrPi5 >= 10);
+    assert.ok(counts.linuxOnly >= 5);
+
+    // "Works on Windows" ('native') includes both cross-platform native AND Windows-only tools/drivers
+    const worksOnWin = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'all', 'native');
+    assert.equal(worksOnWin.length, counts.worksOnWindows);
+    assert.ok(worksOnWin.some((t) => t.id === 'wireshark-tshark-bridge'));
+    assert.ok(worksOnWin.some((t) => t.id === 'network-scanner-audit'));
+    assert.ok(worksOnWin.some((t) => t.id === 'kali-web-gator-proxy'));
+    assert.ok(worksOnWin.some((t) => t.id === 'win-sysinternals-suite'));
+    assert.ok(worksOnWin.some((t) => t.id === 'win-driver-npcap-capture'));
+    assert.ok(worksOnWin.some((t) => t.id === 'win-driver-zadig-winusb'));
+    // Must NOT falsely include Linux-only tools
+    assert.equal(worksOnWin.some((t) => t.id === 'parrot-sandbox-koala-vault'), false);
+    assert.equal(worksOnWin.some((t) => t.id === 'parrot-airgeddon-prowler'), false);
+    assert.equal(worksOnWin.some((t) => t.id === 'kali-wifi-air-prowler'), false);
+    assert.equal(worksOnWin.some((t) => t.id === 'hardware-driver-manager'), false);
+    assert.equal(worksOnWin.some((t) => t.id === 'pi5-standalone-executable-kit'), false);
+
+    // "Windows Only" filter returns strictly windows-only tools and hardware drivers
+    const winOnly = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'all', 'windows-only');
+    assert.equal(winOnly.length, counts.windowsOnly);
+    assert.ok(winOnly.every((t) => getToolWindowsSupport(t).tier === 'windows-only'));
+    assert.ok(winOnly.some((t) => t.id === 'win-sysinternals-suite'));
+    assert.ok(winOnly.some((t) => t.id === 'win-defender-powershell-hardening'));
+    assert.ok(winOnly.some((t) => t.id === 'win-usbipd-wsl-bridge'));
+    assert.ok(winOnly.some((t) => t.id === 'win-driver-usb-serial-pack'));
+    assert.ok(winOnly.some((t) => t.id === 'win-driver-wifi-ndis-pack'));
+
+    // osRepoFilter === 'windows' matches Windows OS repo cleanly and excludes kali-or-parrot
+    const winRepo = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'windows');
+    assert.equal(winRepo.length, counts.windowsOnly);
+    const kpRepo = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'kali-or-parrot');
+    assert.equal(kpRepo.some((t) => t.id === 'win-sysinternals-suite'), false);
+
+    const wslOrPi5 = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'all', 'wsl-or-pi5');
+    assert.equal(wslOrPi5.length, counts.wslOrPi5);
+    assert.ok(wslOrPi5.some((t) => t.id === 'kali-pass-dingo-lockbreaker'));
+    assert.ok(wslOrPi5.some((t) => t.id === 'tor-privacy-router'));
+
+    const linuxOnly = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'all', 'linux-only');
+    assert.equal(linuxOnly.length, counts.linuxOnly);
+    assert.ok(linuxOnly.some((t) => t.id === 'parrot-sandbox-koala-vault'));
+    assert.ok(linuxOnly.some((t) => t.id === 'parrot-airgeddon-prowler'));
+
+    // Combined filters: Parrot + Works on Windows
+    const parrotWin = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'parrot', 'native');
+    assert.ok(
+      parrotWin.every((t) => {
+        const tier = getToolWindowsSupport(t).tier;
+        return tier === 'native' || tier === 'windows-only';
+      })
+    );
+    assert.equal(parrotWin.some((t) => t.id === 'parrot-sandbox-koala-vault'), false);
   });
 
   it('normalizes legacy and partial accessibility preferences safely', () => {

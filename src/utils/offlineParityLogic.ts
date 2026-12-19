@@ -33,6 +33,7 @@ export const OFFLINE_SHIMMED_ENDPOINTS = [
   '/api/system/health',
   '/api/models/vault',
   '/api/tools/catalog',
+  '/api/windows-app-kit',
 ] as const;
 
 export interface ApkParityMetadata {

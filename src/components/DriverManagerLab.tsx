@@ -89,6 +89,7 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
 }) => {
   const [targetOs, setTargetOs] = useState<TargetOsId>(() => detectBrowserDefaultOs());
   const [category, setCategory] = useState<AdapterCategory | 'all'>('all');
+  const [windowsOnlyFilter, setWindowsOnlyFilter] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedDriverId, setSelectedDriverId] = useState<string>(EXTERNAL_ADAPTER_DRIVERS[0].id);
 
@@ -153,8 +154,18 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
   }, [savedRigDrivers]);
 
   const filteredDrivers = useMemo(
-    () => lookupExternalAdapterDrivers({ query: searchQuery, category }),
-    [searchQuery, category]
+    () =>
+      lookupExternalAdapterDrivers({
+        query: searchQuery,
+        category,
+        windowsOnly: windowsOnlyFilter,
+      }),
+    [searchQuery, category, windowsOnlyFilter]
+  );
+
+  const windowsOnlyDriverCount = useMemo(
+    () => EXTERNAL_ADAPTER_DRIVERS.filter((d) => Boolean(d.windowsOnly)).length,
+    []
   );
 
   const selectedDriver: ExternalAdapterDriver = useMemo(() => {
@@ -466,6 +477,22 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
               {cat.label}
             </button>
           ))}
+          <button
+            type="button"
+            data-testid="driver-filter-windows-only"
+            aria-pressed={windowsOnlyFilter}
+            onClick={() => {
+              setWindowsOnlyFilter((v) => !v);
+              if (!windowsOnlyFilter) setTargetOs('windows');
+            }}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+              windowsOnlyFilter
+                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                : 'border-[#25382F] bg-[#0B1410] text-emerald-300 hover:border-emerald-400/60'
+            }`}
+          >
+            Windows-Only ({windowsOnlyDriverCount})
+          </button>
         </div>
 
         {/* Optional Raw lsusb / Windows Hardware ID Paste Diagnostic Box */}

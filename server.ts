@@ -189,6 +189,14 @@ import {
   normalizeInstallerOs,
 } from './src/utils/singleFileInstallerLogic.ts';
 import {
+  buildWindowsBatchLauncher,
+  buildWindowsElectronWrapperFiles,
+  buildWindowsInstallScript,
+  buildWindowsReadmeMarkdown,
+  buildWindowsUninstallScript,
+  normalizeWindowsAppConfig,
+} from './src/utils/windowsDesktopEngine.ts';
+import {
   buildAndroidApkKitZip,
   buildCustomFlashDriveZipBufferSync,
   buildEditionFolderBundleBuffer,
@@ -5301,6 +5309,71 @@ HOW TO USE:
       const msg = err instanceof Error ? err.message : 'Failed to build single-file OS installer.';
       console.error('Single-file installer error:', msg);
       return res.status(500).json({ error: 'Unable to package single-file installer.' });
+    }
+  });
+
+  // Full Native Windows Desktop App Kit (PlatyPi.exe + Edge/Chrome app-window installer + Electron tray wrapper)
+  app.get('/api/windows-app-kit', (req, res) => {
+    try {
+      const cfg = normalizeWindowsAppConfig({
+        appMode: req.query.appMode === 'browser-tab' ? 'browser-tab' : 'native-window',
+        launchFullscreen: req.query.fullscreen === '1' || req.query.fullscreen === 'true',
+        createDesktopShortcut:
+          req.query.desktopShortcut === undefined
+            ? true
+            : req.query.desktopShortcut === '1' || req.query.desktopShortcut === 'true',
+        createStartMenuShortcut:
+          req.query.startMenuShortcut === undefined
+            ? true
+            : req.query.startMenuShortcut === '1' || req.query.startMenuShortcut === 'true',
+        checkOnlineUpdates:
+          req.query.checkUpdates === undefined
+            ? true
+            : req.query.checkUpdates === '1' || req.query.checkUpdates === 'true',
+        bindLan: req.query.bindLan === '1' || req.query.bindLan === 'true',
+        preferredPort: req.query.port ? Number(req.query.port) : 3000,
+        autoDetectPi5:
+          req.query.autoDetectPi5 === undefined
+            ? true
+            : req.query.autoDetectPi5 === '1' || req.query.autoDetectPi5 === 'true',
+        onlineServerOrigin: typeof req.query.onlineUrl === 'string' ? req.query.onlineUrl : '',
+      });
+
+      let exeBuffer: Buffer | null = null;
+      let cachedExe = getExistingReleaseFilePath('PlatyPi.exe');
+      if (!cachedExe) {
+        getFreshReleaseManifest();
+        cachedExe = getExistingReleaseFilePath('PlatyPi.exe');
+      }
+      if (cachedExe && fs.existsSync(cachedExe)) {
+        exeBuffer = fs.readFileSync(cachedExe);
+      } else {
+        const coreZip = buildZipArchive(buildCorePortableEntries(false));
+        exeBuffer = buildSingleFileOsInstaller('windows', coreZip).buffer;
+      }
+
+      const entries: { path: string; content: string | Buffer }[] = [
+        { path: 'PlatyPi.exe', content: exeBuffer },
+        { path: 'Install-PlatyPi-Windows.ps1', content: buildWindowsInstallScript(cfg) },
+        { path: 'Uninstall-PlatyPi-Windows.ps1', content: buildWindowsUninstallScript() },
+        { path: 'Launch-PlatyPi-Window.bat', content: buildWindowsBatchLauncher() },
+        { path: 'platypi-windows-config.json', content: JSON.stringify(cfg, null, 2) },
+        { path: 'README-WINDOWS.md', content: buildWindowsReadmeMarkdown(cfg) },
+        ...buildWindowsElectronWrapperFiles(cfg),
+      ];
+
+      const kitZip = buildZipArchive(entries);
+      return sendBufferOrChunk(
+        req,
+        res,
+        kitZip,
+        'PlatyPi-Windows-Native-Kit.zip',
+        'application/zip'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Windows Native App Kit.';
+      console.error('Windows app kit error:', msg);
+      return res.status(500).json({ error: 'Unable to package Windows Native App Kit.' });
     }
   });
 

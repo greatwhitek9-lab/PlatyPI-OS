@@ -16,8 +16,10 @@ import {
 import {
   buildOfflineToolsCatalogFallback,
   countEnabledPermissions,
+  countToolsByWindowsSupport,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
+  getToolWindowsSupport,
   isFullToolAccessEnabled,
   normalizePlatyPiToolsCatalogResponse,
   PLATYPI_KEYBOARD_SHORTCUTS,
@@ -26,6 +28,7 @@ import {
   type PlatyPiToolCategory,
   type PlatyPiToolsCatalogResponse,
   type PlatyPiToolSpec,
+  type PlatyPiWindowsFilter,
   type PlatyPiWorkspaceTabId,
 } from '../utils/platypiToolsAndA11y';
 import {
@@ -82,6 +85,7 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
   const [modalTab, setModalTab] = useState<ToolsAndA11yModalTab>(initialTab);
   const [query, setQuery] = useState<string>('');
   const [category, setCategory] = useState<'All' | PlatyPiToolCategory>('All');
+  const [windowsFilter, setWindowsFilter] = useState<PlatyPiWindowsFilter>('all');
   const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
   const [probeData, setProbeData] = useState<PlatyPiToolsCatalogResponse | null>(null);
   const [probing, setProbing] = useState<boolean>(false);
@@ -149,14 +153,16 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
     }
   }, [open, probeData, probing, fetchToolCatalogProbe]);
 
+  const winCounts = useMemo(() => countToolsByWindowsSupport(PLATYPI_TOOL_CATALOG), []);
+
   const filteredTools = useMemo(
-    () => filterPlatyPiTools(PLATYPI_TOOL_CATALOG, query, category),
-    [query, category]
+    () => filterPlatyPiTools(PLATYPI_TOOL_CATALOG, query, category, 'all', windowsFilter),
+    [query, category, windowsFilter]
   );
 
   useEffect(() => {
     setHighlightedIdx(0);
-  }, [query, category]);
+  }, [query, category, windowsFilter]);
 
   useEffect(() => {
     if (!open) return;
@@ -431,6 +437,51 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
 
                 <div
                   role="group"
+                  aria-label="Filter tools by Windows compatibility"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <span className="text-[11px] font-medium text-[#94A3B8] mr-1">Windows:</span>
+                  {(
+                    [
+                      ['all', `All OS (${winCounts.all})`],
+                      ['native', `Works on Windows (${winCounts.worksOnWindows})`],
+                      ['windows-only', `Windows Only (${winCounts.windowsOnly})`],
+                      ['wsl-or-pi5', `WSL2 / Pi 5 (${winCounts.wslOrPi5})`],
+                      ['linux-only', `Linux Only (${winCounts.linuxOnly})`],
+                    ] as const
+                  ).map(([id, label]) => {
+                    const active = windowsFilter === id;
+                    const activeClass =
+                      id === 'windows-only'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400'
+                        : id === 'native'
+                          ? 'bg-sky-500/20 text-sky-200 border border-sky-400'
+                          : id === 'wsl-or-pi5'
+                            ? 'bg-amber-500/15 text-amber-200 border border-amber-400/70'
+                            : id === 'linux-only'
+                              ? 'bg-rose-500/15 text-rose-200 border border-rose-400/70'
+                              : 'bg-[#0F2429] text-[#5EEAD4] border border-[#14B8A6]';
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`modal-windows-filter-${id}`}
+                        aria-pressed={active}
+                        onClick={() => setWindowsFilter(id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? activeClass
+                            : 'bg-[#11161D] text-[#9FB0C3] border border-[#222D3A] hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  role="group"
                   aria-label="Filter tools by category"
                   className="flex flex-wrap gap-1.5"
                 >
@@ -470,10 +521,11 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                       onClick={() => {
                         setQuery('');
                         setCategory('All');
+                        setWindowsFilter('all');
                       }}
                       className="text-xs font-medium text-[#5EEAD4] hover:underline"
                     >
-                      Clear search and category filter
+                      Clear search and filters
                     </button>
                   </div>
                 ) : (
@@ -484,6 +536,7 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                       safeMode
                     );
                     const hostProbe = probeData?.toolStatus?.[tool.id];
+                    const winSupport = getToolWindowsSupport(tool);
                     const isHighlighted = index === highlightedIdx;
                     const isCurrentWorkspace = activeWorkspaceTab === tool.tabId;
 
@@ -500,6 +553,7 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                       <div
                         key={tool.id}
                         data-testid={`tool-item-${tool.id}`}
+                        data-windows-support={winSupport.tier}
                         onMouseEnter={() => setHighlightedIdx(index)}
                         className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
                           isHighlighted ? 'bg-[#17212E]' : 'bg-transparent'
@@ -516,6 +570,22 @@ export const PlatyPiToolsAndA11yModal: React.FC<PlatyPiToolsAndA11yModalProps> =
                               {isCurrentWorkspace ? ' · Current View' : ''}
                             </span>
                           </div>
+                          <p className="text-[11px] font-mono leading-snug">
+                            <span
+                              className={
+                                winSupport.tier === 'windows-only'
+                                  ? 'text-emerald-300'
+                                  : winSupport.tier === 'native'
+                                    ? 'text-sky-300'
+                                    : winSupport.tier === 'wsl-or-pi5'
+                                      ? 'text-amber-300'
+                                      : 'text-rose-300'
+                              }
+                            >
+                              {winSupport.label}
+                            </span>
+                            <span className="text-[#8A9DB2]"> · {winSupport.note}</span>
+                          </p>
                           {tool.kaliEquivalent && (
                             <p className="text-[11px] font-mono text-[#5EEAD4] leading-snug">
                               Kali Suite: {tool.kaliEquivalent}

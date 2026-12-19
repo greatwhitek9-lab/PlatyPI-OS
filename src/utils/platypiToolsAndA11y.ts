@@ -44,14 +44,31 @@ export type PlatyPiToolCategory =
   | 'Pi 5 OS & Hardware'
   | 'AI & Companion';
 
-export type PlatyPiToolOsRepo = 'platypios' | 'kali-parrot' | 'kali' | 'parrot';
+export type PlatyPiToolOsRepo =
+  | 'platypios'
+  | 'kali-parrot'
+  | 'kali'
+  | 'parrot'
+  | 'windows';
 
 export type PlatyPiOsRepoFilter =
   | 'all'
   | 'kali-or-parrot'
   | 'kali'
   | 'parrot'
+  | 'windows'
   | 'platypios';
+
+export type WindowsSupportTier = 'native' | 'windows-only' | 'wsl-or-pi5' | 'linux-only';
+
+export type PlatyPiWindowsFilter = 'all' | WindowsSupportTier;
+
+export interface ToolWindowsSupportInfo {
+  tier: WindowsSupportTier;
+  label: string;
+  shortLabel: string;
+  note: string;
+}
 
 export interface PlatyPiToolSpec {
   id: string;
@@ -61,6 +78,8 @@ export interface PlatyPiToolSpec {
   kaliDomain?: string;
   parrotEquivalent?: string;
   parrotDomain?: string;
+  windowsSupport?: WindowsSupportTier;
+  windowsNote?: string;
   tabId: PlatyPiWorkspaceTabId;
   category: PlatyPiToolCategory;
   summary: string;
@@ -967,6 +986,184 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     cliStarterCommand: 'wifite --help',
     keywords: ['parrot', 'kali', 'airgeddon', 'wifite', 'pixiewps', 'wifi', 'wireless', 'dingo'],
   },
+
+  // --- Dedicated Windows OS-Only Tools & Hardware Drivers ---
+  {
+    id: 'win-sysinternals-suite',
+    name: 'Platypus Sysinternals-Watch',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows-only Microsoft Sysinternals Suite (install via winget or Microsoft Docs).',
+    tabId: 'defense',
+    category: 'Forensics & Reverse',
+    summary:
+      'Microsoft Sysinternals Suite: Process Explorer, Autoruns, Process Monitor (Procmon), TCPView, and Sigcheck for live Windows triage and persistence hunting.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['procexp.exe', 'autoruns.exe', 'procmon.exe', 'sigcheck.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'winget install --id Microsoft.Sysinternals.Suite -e',
+    keywords: ['windows', 'sysinternals', 'procexp', 'autoruns', 'procmon', 'tcpview', 'sigcheck', 'triage', 'microsoft', 'persistence'],
+  },
+  {
+    id: 'win-defender-powershell-hardening',
+    name: 'Gator Defender-Shield (Win11)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Built into Windows 10/11 via PowerShell & Microsoft Defender CLI.',
+    tabId: 'defense',
+    category: 'Defense & Privacy',
+    summary:
+      'Audits Microsoft Defender status, Controlled Folder Access, Windows Firewall rules, BitLocker encryption, and PowerShell Script Block Logging directly on Windows.',
+    requiredPermissions: ['scriptExecution'],
+    probeBinaries: ['powershell.exe', 'mpcmdrun.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'Get-MpComputerStatus | Select-Object AntivirusEnabled,RealTimeProtectionEnabled,IoavProtectionEnabled',
+    keywords: ['windows', 'defender', 'firewall', 'powershell', 'bitlocker', 'hardening', 'mpcmdrun', 'win11', 'win10', 'security'],
+  },
+  {
+    id: 'win-eventlog-hayabusa-kape',
+    name: 'Dingo Event-Hunter (EVTX)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows EVTX forensics (wevtutil built-in; Hayabusa, KAPE & Zimmerman Tools on Windows).',
+    tabId: 'captures',
+    category: 'Forensics & Reverse',
+    summary:
+      'Inspects Windows Event Logs (EVTX), Sysmon telemetry, KAPE artifact collections, and Eric Zimmerman / Hayabusa Sigma threat-hunting timelines.',
+    requiredPermissions: ['filesystemWrites', 'externalToolLaunches'],
+    probeBinaries: ['wevtutil.exe', 'evtxecmd.exe', 'hayabusa.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'wevtutil el | Select-Object -First 20',
+    keywords: ['windows', 'evtx', 'sysmon', 'event log', 'kape', 'hayabusa', 'zimmerman', 'chainsaw', 'dfir', 'forensics', 'sigma'],
+  },
+  {
+    id: 'win-ad-bloodhound-sharphound',
+    name: 'Wombat SharpHound-Audit (AD)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows-native Active Directory assessment using RSAT, PingCastle & SharpHound.',
+    tabId: 'terminal',
+    category: 'Web & Recon',
+    summary:
+      'Authorized Active Directory security posture checks with PingCastle, Windows RSAT tools, dsquery, nltest, and SharpHound graph collectors.',
+    requiredPermissions: ['networkAccess', 'externalToolLaunches'],
+    probeBinaries: ['pingcastle.exe', 'dsquery.exe', 'nltest.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'nltest /dsgetdc:',
+    keywords: ['windows', 'active directory', 'rsat', 'pingcastle', 'sharphound', 'bloodhound', 'nltest', 'dsquery', 'domain', 'kerberos'],
+  },
+  {
+    id: 'win-usbipd-wsl-bridge',
+    name: 'Platypus USB-Bridge (usbipd-win)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows 10/11 service bridging physical USB adapters straight into WSL2 Kali Linux.',
+    tabId: 'drivers',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Attaches USB Wi-Fi adapters (RTL8812AU/MT7612U), Ubertooth One, SDRs, and NFC readers from Windows 10/11 directly into WSL2 Kali/Ubuntu for raw kernel access.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['usbipd.exe', 'wsl.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'usbipd list',
+    keywords: ['windows', 'usbipd', 'usbipd-win', 'wsl', 'wsl2', 'passthrough', 'usb', 'driver', 'bridge', 'kali'],
+  },
+  {
+    id: 'win-native-desktop-launcher',
+    name: 'PlatyPi Native Windows Desktop App',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Dedicated Windows PlatyPi.exe chromeless app window with online sync, shortcuts & tray kit.',
+    tabId: 'flash-drive',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Packages PlatyPi as a native Windows desktop window (PlatyPi.exe + Electron tray/NSIS kit) with online server checks, shortcuts, and USB COM detection.',
+    requiredPermissions: ['filesystemWrites', 'scriptExecution'],
+    probeBinaries: ['msedge.exe', 'powershell.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'Start-Process PlatyPi.exe',
+    keywords: ['windows', 'exe', 'desktop', 'native', 'launcher', 'electron', 'nsis', 'tray', 'shortcut', 'msedge', 'platypi.exe'],
+  },
+  {
+    id: 'win-driver-npcap-capture',
+    name: 'Wombat Npcap Packet-Driver (Win)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Required Windows kernel driver for Wireshark, TShark, Nmap & live packet capture.',
+    tabId: 'drivers',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Signed Nmap Project Npcap Windows kernel capture driver enabling raw Ethernet, loopback, and Wi-Fi frame capture for Wireshark, TShark, and Nmap.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['npcap', 'wpcap.dll'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'winget install --id Insecure.Npcap -e',
+    keywords: ['windows', 'driver', 'npcap', 'winpcap', 'wpcap', 'packet capture', 'wireshark', 'tshark', 'nmap', 'kernel'],
+  },
+  {
+    id: 'win-driver-zadig-winusb',
+    name: 'Koala Zadig WinUSB-Binder (SDR)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows-only WinUSB/libusbK driver installer for RTL-SDR, HackRF & Ubertooth.',
+    tabId: 'drivers',
+    category: 'RF & Wireless',
+    summary:
+      'Replaces generic Windows USB drivers with WinUSB or libusbK so RTL-SDR Blog V3/V4, HackRF One, Ubertooth One, and DFU bootloaders work natively.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['zadig.exe', 'pnputil.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'winget install --id akeo.ie.Zadig -e',
+    keywords: ['windows', 'driver', 'zadig', 'winusb', 'libusb', 'rtlsdr', 'hackrf', 'ubertooth', 'sdr', 'dfu'],
+  },
+  {
+    id: 'win-driver-usb-serial-pack',
+    name: 'Wombat COM-Port Driver Pack (Win)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Windows VCP serial drivers: CP210x, CH340/CH341/CH9102, FTDI CDM & Prolific PL2303.',
+    tabId: 'drivers',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Installs and verifies official signed Windows COM port drivers for Heltec T114, Biscuit/ESP32-S3, LilyGO T-Beam, Cisco console cables, and USB GPS dongles.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['pnputil.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'Get-PnpDevice -Class Ports | Format-Table Status,FriendlyName,InstanceId',
+    keywords: ['windows', 'driver', 'com', 'serial', 'cp210x', 'ch340', 'ch341', 'ch9102', 'ftdi', 'pl2303', 'pnputil', 'heltec', 'esp32'],
+  },
+  {
+    id: 'win-driver-wifi-ndis-pack',
+    name: 'Platypus Alfa/MediaTek Wi-Fi Driver Pack',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Official signed Windows NDIS drivers for Alfa/Panda/MediaTek USB Wi-Fi & Intel AX210.',
+    tabId: 'drivers',
+    category: 'RF & Wireless',
+    summary:
+      'Guided Windows 10/11 NDIS driver setup for Realtek RTL8812AU/BU/14AU, MediaTek MT7612U/MT7921AU, Atheros AR9271, and Intel AX200/AX210/BE200 adapters.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['pnputil.exe', 'netsh.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'netsh wlan show drivers',
+    keywords: ['windows', 'driver', 'wifi', 'ndis', 'alfa', 'rtl8812au', 'rtl8812bu', 'mt7612u', 'mt7921au', 'ar9271', 'ax210', 'netsh'],
+  },
+  {
+    id: 'win-driver-rpimager-win',
+    name: 'PlatyPi Raspberry Pi Imager (Win)',
+    osRepo: 'windows',
+    windowsSupport: 'windows-only',
+    windowsNote: 'Official Windows microSD/NVMe/USB flasher for writing PlatyPi OS images to Pi 5.',
+    tabId: 'flash-drive',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Writes Raspberry Pi 5 OS images (microSD, SSD, NVMe) cleanly from Windows 10/11 with pre-seeded Wi-Fi, SSH, and hostname customization.',
+    requiredPermissions: ['filesystemWrites', 'externalToolLaunches'],
+    probeBinaries: ['rpi-imager.exe'],
+    pi5AptPackages: [],
+    cliStarterCommand: 'winget install --id RaspberryPiFoundation.RaspberryPiImager -e',
+    keywords: ['windows', 'imager', 'raspberry pi', 'microsd', 'nvme', 'flash', 'sd card', 'pi5', 'win32', 'winget'],
+  },
 ];
 
 export const PLATYPI_KEYBOARD_SHORTCUTS: PlatyPiKeyboardShortcut[] = [
@@ -1051,16 +1248,346 @@ export function formatToolOsRepoLabel(repo: PlatyPiToolOsRepo): string {
       return 'Kali Linux';
     case 'parrot':
       return 'Parrot OS';
+    case 'windows':
+      return 'Windows OS';
     default:
       return 'PlatyPiOS Core';
   }
+}
+
+export const WINDOWS_TOOL_SUPPORT_BY_ID: Record<
+  string,
+  { tier: WindowsSupportTier; note: string }
+> = {
+  'gotchi-cockpit': {
+    tier: 'native',
+    note: 'Built-in Windows desktop UI (vcgencmd GPU temp probe is Pi 5 only).',
+  },
+  'rf-radar-skymap': {
+    tier: 'wsl-or-pi5',
+    note: 'Web UI & RTL-SDR/HackRF work on Windows; iw/airmon-ng require WSL2 or Pi 5.',
+  },
+  'discoveries-sniffer-vault': {
+    tier: 'wsl-or-pi5',
+    note: 'Vault UI & TShark (Npcap) work on Windows; hcxdumptool requires Linux or Pi 5.',
+  },
+  'wireshark-tshark-bridge': {
+    tier: 'native',
+    note: 'Official native Wireshark & TShark on Windows (install Npcap for live capture).',
+  },
+  'hashcat-john-exporter': {
+    tier: 'native',
+    note: 'Native Windows Hashcat & John builds supported; .hc22000 exports run built-in.',
+  },
+  'ble-audio-monitor': {
+    tier: 'linux-only',
+    note: 'Depends on Linux BlueZ & ALSA stack (Web Audio FFT works in browser).',
+  },
+  'heltec-t114-uf2-flasher': {
+    tier: 'wsl-or-pi5',
+    note: 'UF2 mass-storage flashing works on Windows; BlueZ btattach needs Linux/Pi 5.',
+  },
+  'ubertooth-one-ble-lab': {
+    tier: 'wsl-or-pi5',
+    note: 'Run Ubertooth libusb capture via WSL2 (usbipd) or a linked Pi 5.',
+  },
+  'biscuit-wardriver-suite': {
+    tier: 'wsl-or-pi5',
+    note: 'COM serial & WiGLE CSV import work on Windows; Kismet/gpsd run in WSL2 or Pi 5.',
+  },
+  'defense-osint-suite': {
+    tier: 'native',
+    note: 'Built-in DNS/RDAP/OSINT checks & OpenSSL work on Windows (ufw is Linux only).',
+  },
+  'tassie-bug-bounty-hub': {
+    tier: 'native',
+    note: 'Full built-in CVSS v3.1 & Scope workbench runs natively in the Windows app.',
+  },
+  'pvp-cyber-arena': {
+    tier: 'native',
+    note: 'Runs natively inside the Windows desktop app.',
+  },
+  'kali-cli-terminal': {
+    tier: 'native',
+    note: 'Works with PowerShell, Git Bash, Python 3, Node.js & Nmap (Kali tools via WSL2).',
+  },
+  'tor-privacy-router': {
+    tier: 'wsl-or-pi5',
+    note: 'Tor SOCKS5 works natively on Windows; AnonSurf transproxy needs Linux/Pi 5.',
+  },
+  'hardware-driver-manager': {
+    tier: 'linux-only',
+    note: 'Uses Linux lsusb/lspci/dmesg/iw probes; use Windows Device Manager locally.',
+  },
+  'script-assistant-studio': {
+    tier: 'native',
+    note: 'PowerShell, Python 3, Node.js & llama.cpp all run natively on Windows.',
+  },
+  'wardrive-api-keys': {
+    tier: 'native',
+    note: 'Built-in local key vault works natively in the Windows desktop app.',
+  },
+  'pi5-os-flasher-studio': {
+    tier: 'wsl-or-pi5',
+    note: 'Image & kit downloads work on Windows; flash microSD with Raspberry Pi Imager or WSL2.',
+  },
+  'pi5-standalone-executable-kit': {
+    tier: 'linux-only',
+    note: 'Targets Linux ARM64 & systemd kiosk runtime on Raspberry Pi 5.',
+  },
+  'system-control-center': {
+    tier: 'native',
+    note: 'Built-in Windows desktop Control Center & online release checker.',
+  },
+  'model-vault-planner': {
+    tier: 'native',
+    note: 'Native Windows llama.cpp & SHA-256 verification supported.',
+  },
+  'permission-safe-mode-center': {
+    tier: 'native',
+    note: 'Built-in permission & Safe Mode policy guard inside the Windows app.',
+  },
+  'subghz-sdr-inspector': {
+    tier: 'native',
+    note: 'Native Windows RTL-SDR, rtl_433 & HackRF builds work (with Zadig WinUSB driver).',
+  },
+  'network-scanner-audit': {
+    tier: 'native',
+    note: 'Official Nmap for Windows (+ Npcap) supported (arp-scan/masscan best in WSL2).',
+  },
+  'user-guide-handbook': {
+    tier: 'native',
+    note: 'Built-in interactive handbook inside the Windows app.',
+  },
+  'akademia-unified-campus': {
+    tier: 'native',
+    note: 'Full Akademia campus, quizzes & 6v6 lab UI run natively on Windows.',
+  },
+  'github-repo-agent-discovery': {
+    tier: 'native',
+    note: 'Native Windows Git, curl & Python 3 + built-in GitHub discovery panel.',
+  },
+  'kali-osint-scent-trail': {
+    tier: 'native',
+    note: 'Native Windows builds for Amass, Maltego & Python theHarvester/SpiderFoot.',
+  },
+  'kali-arp-billabong-sweep': {
+    tier: 'wsl-or-pi5',
+    note: 'Use WSL2 (mirrored networking) or linked Pi 5 for raw ARP sweeps.',
+  },
+  'kali-vuln-echidna-quill': {
+    tier: 'native',
+    note: 'Official native Windows Nuclei binary; Nikto/WPScan via Perl/Ruby or WSL2.',
+  },
+  'kali-vuln-outback-auditor': {
+    tier: 'linux-only',
+    note: 'Lynis audits Linux kernels; OpenVAS GVM requires Linux or Docker.',
+  },
+  'kali-web-gator-proxy': {
+    tier: 'native',
+    note: 'Official native Windows installers for Burp Suite, OWASP ZAP & mitmproxy.',
+  },
+  'kali-web-burrow-fuzzer': {
+    tier: 'native',
+    note: 'Official native Windows executables for Gobuster, Feroxbuster & ffuf.',
+  },
+  'kali-web-query-probe': {
+    tier: 'native',
+    note: 'SQLMap & WafW00f run natively on Windows via Python 3.',
+  },
+  'kali-pass-dingo-lockbreaker': {
+    tier: 'wsl-or-pi5',
+    note: 'Run THC-Hydra, Medusa & Ncrack via WSL2 or linked Pi 5.',
+  },
+  'kali-pass-lexicon-forge': {
+    tier: 'wsl-or-pi5',
+    note: 'SecLists wordlists work natively on Windows; crunch/cewl run best in WSL2 or Pi 5.',
+  },
+  'kali-exploit-venom-console': {
+    tier: 'wsl-or-pi5',
+    note: 'Best run in WSL2 or linked Pi 5 to avoid Windows Defender conflicts.',
+  },
+  'kali-ad-wombat-mapper': {
+    tier: 'wsl-or-pi5',
+    note: 'BloodHound & Impacket work on Windows; Responder/NetExec/Evil-WinRM best in WSL2.',
+  },
+  'kali-pivot-tunnel-burrow': {
+    tier: 'native',
+    note: 'Chisel & Ncat ship native Windows binaries (proxychains4 needs WSL2/Linux).',
+  },
+  'kali-wifi-air-prowler': {
+    tier: 'linux-only',
+    note: 'Requires Linux monitor-mode Wi-Fi kernel drivers (Pi 5 or Linux host).',
+  },
+  'kali-sniff-koala-stealth': {
+    tier: 'wsl-or-pi5',
+    note: 'Run via WSL2 (wired) or linked Pi 5 (Wi-Fi/BLE monitor & macchanger).',
+  },
+  'kali-rev-wombat-decompiler': {
+    tier: 'native',
+    note: 'Official native Windows Ghidra release (+ JDK); GDB via MinGW or WSL2.',
+  },
+  'kali-rev-wombat-firmware': {
+    tier: 'native',
+    note: 'Native Windows Radare2 & Rizin builds available (Binwalk best in WSL2).',
+  },
+  'kali-rev-apk-dissector': {
+    tier: 'native',
+    note: 'Official native Windows builds for APKTool, JADX & Android ADB.',
+  },
+  'kali-hw-silicon-probe': {
+    tier: 'wsl-or-pi5',
+    note: 'OpenOCD runs on Windows; flashrom, minicom & GPIO require Linux or Pi 5.',
+  },
+  'kali-forensics-dingo-relic': {
+    tier: 'native',
+    note: 'Official native Windows Autopsy, Sleuth Kit & Volatility 3 (Python) supported.',
+  },
+  'kali-forensics-echidna-sifter': {
+    tier: 'native',
+    note: 'Official native Windows binaries for ExifTool, YARA, TestDisk & PhotoRec.',
+  },
+  'kali-defense-sentinel-ids': {
+    tier: 'wsl-or-pi5',
+    note: 'Suricata supports Windows + Npcap; Zeek & sensor mode best on Pi 5 or WSL2.',
+  },
+  'kali-report-field-dossier': {
+    tier: 'native',
+    note: 'Official native Windows builds for CherryTree & GoPhish (SET/Faraday via WSL2).',
+  },
+  'parrot-sandbox-koala-vault': {
+    tier: 'linux-only',
+    note: 'Linux-only kernel confinement (Firejail, AppArmor, UFW); use Windows Sandbox on PC.',
+  },
+  'parrot-anon-drop-vault': {
+    tier: 'wsl-or-pi5',
+    note: 'OnionShare runs natively on Windows; MAT2 cleaner best in WSL2 or Linux.',
+  },
+  'parrot-airgeddon-prowler': {
+    tier: 'linux-only',
+    note: 'Requires Linux monitor-mode Wi-Fi drivers & airgeddon bash stack (Pi 5 / Linux).',
+  },
+  'win-sysinternals-suite': {
+    tier: 'windows-only',
+    note: 'Windows-only Microsoft Sysinternals Suite (install via winget or Microsoft Docs).',
+  },
+  'win-defender-powershell-hardening': {
+    tier: 'windows-only',
+    note: 'Built into Windows 10/11 via PowerShell & Microsoft Defender CLI.',
+  },
+  'win-eventlog-hayabusa-kape': {
+    tier: 'windows-only',
+    note: 'Windows EVTX forensics (wevtutil built-in; Hayabusa, KAPE & Zimmerman Tools on Windows).',
+  },
+  'win-ad-bloodhound-sharphound': {
+    tier: 'windows-only',
+    note: 'Windows-native Active Directory assessment using RSAT, PingCastle & SharpHound.',
+  },
+  'win-usbipd-wsl-bridge': {
+    tier: 'windows-only',
+    note: 'Windows 10/11 service bridging physical USB adapters straight into WSL2 Kali Linux.',
+  },
+  'win-native-desktop-launcher': {
+    tier: 'windows-only',
+    note: 'Dedicated Windows PlatyPi.exe chromeless app window with online sync, shortcuts & tray kit.',
+  },
+  'win-driver-npcap-capture': {
+    tier: 'windows-only',
+    note: 'Required Windows kernel driver for Wireshark, TShark, Nmap & live packet capture.',
+  },
+  'win-driver-zadig-winusb': {
+    tier: 'windows-only',
+    note: 'Windows-only WinUSB/libusbK driver installer for RTL-SDR, HackRF & Ubertooth.',
+  },
+  'win-driver-usb-serial-pack': {
+    tier: 'windows-only',
+    note: 'Windows VCP serial drivers: CP210x, CH340/CH341/CH9102, FTDI CDM & Prolific PL2303.',
+  },
+  'win-driver-wifi-ndis-pack': {
+    tier: 'windows-only',
+    note: 'Official signed Windows NDIS drivers for Alfa/Panda/MediaTek USB Wi-Fi & Intel AX210.',
+  },
+  'win-driver-rpimager-win': {
+    tier: 'windows-only',
+    note: 'Official Windows microSD/NVMe/USB flasher for writing PlatyPi OS images to Pi 5.',
+  },
+};
+
+export function getToolWindowsSupport(tool: PlatyPiToolSpec): ToolWindowsSupportInfo {
+  const mapped = WINDOWS_TOOL_SUPPORT_BY_ID[tool.id];
+  const tier: WindowsSupportTier = tool.windowsSupport ?? mapped?.tier ?? 'wsl-or-pi5';
+  const note =
+    tool.windowsNote ??
+    mapped?.note ??
+    'Run via WSL2 or linked Raspberry Pi 5 SSH from Windows.';
+
+  switch (tier) {
+    case 'windows-only':
+      return {
+        tier,
+        label: 'Windows OS Only',
+        shortLabel: 'Win Only',
+        note,
+      };
+    case 'native':
+      return {
+        tier,
+        label: 'Works on Windows',
+        shortLabel: 'Windows',
+        note,
+      };
+    case 'wsl-or-pi5':
+      return {
+        tier,
+        label: 'WSL2 / Pi 5 SSH',
+        shortLabel: 'WSL2 / Pi 5',
+        note,
+      };
+    case 'linux-only':
+      return {
+        tier,
+        label: 'Linux / Pi 5 Only',
+        shortLabel: 'Linux Only',
+        note,
+      };
+  }
+}
+
+export function countToolsByWindowsSupport(tools: PlatyPiToolSpec[]): {
+  all: number;
+  worksOnWindows: number;
+  native: number;
+  windowsOnly: number;
+  wslOrPi5: number;
+  linuxOnly: number;
+} {
+  let native = 0;
+  let windowsOnly = 0;
+  let wslOrPi5 = 0;
+  let linuxOnly = 0;
+  for (const tool of tools) {
+    const tier = getToolWindowsSupport(tool).tier;
+    if (tier === 'windows-only') windowsOnly += 1;
+    else if (tier === 'native') native += 1;
+    else if (tier === 'wsl-or-pi5') wslOrPi5 += 1;
+    else linuxOnly += 1;
+  }
+  return {
+    all: tools.length,
+    worksOnWindows: native + windowsOnly,
+    native,
+    windowsOnly,
+    wslOrPi5,
+    linuxOnly,
+  };
 }
 
 export function filterPlatyPiTools(
   tools: PlatyPiToolSpec[],
   query: string,
   category: 'All' | PlatyPiToolCategory,
-  osRepoFilter: PlatyPiOsRepoFilter = 'all'
+  osRepoFilter: PlatyPiOsRepoFilter = 'all',
+  windowsFilter: PlatyPiWindowsFilter = 'all'
 ): PlatyPiToolSpec[] {
   const normalizedQuery = query.trim().toLowerCase();
   return tools.filter((tool) => {
@@ -1068,7 +1595,7 @@ export function filterPlatyPiTools(
       return false;
     }
     const repo = getToolOsRepo(tool);
-    if (osRepoFilter === 'kali-or-parrot' && repo === 'platypios') {
+    if (osRepoFilter === 'kali-or-parrot' && (repo === 'platypios' || repo === 'windows')) {
       return false;
     }
     if (osRepoFilter === 'kali' && repo !== 'kali' && repo !== 'kali-parrot') {
@@ -1077,7 +1604,18 @@ export function filterPlatyPiTools(
     if (osRepoFilter === 'parrot' && repo !== 'parrot' && repo !== 'kali-parrot') {
       return false;
     }
+    if (osRepoFilter === 'windows' && repo !== 'windows') {
+      return false;
+    }
     if (osRepoFilter === 'platypios' && repo !== 'platypios') {
+      return false;
+    }
+    const winSupport = getToolWindowsSupport(tool);
+    if (windowsFilter === 'native') {
+      if (winSupport.tier !== 'native' && winSupport.tier !== 'windows-only') {
+        return false;
+      }
+    } else if (windowsFilter !== 'all' && winSupport.tier !== windowsFilter) {
       return false;
     }
     if (!normalizedQuery) return true;
@@ -1088,6 +1626,8 @@ export function filterPlatyPiTools(
       tool.parrotEquivalent ?? '',
       tool.parrotDomain ?? '',
       formatToolOsRepoLabel(repo),
+      winSupport.label,
+      winSupport.note,
       tool.summary,
       tool.category,
       tool.tabId,

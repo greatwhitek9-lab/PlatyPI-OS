@@ -121,3 +121,17 @@ test('TARGET_OS_OPTIONS includes dedicated Raspberry Pi OS and every driver prov
     assert.ok(isValidSafeHttpsUrl(piSpec.officialUrl), `Official URL for ${driver.id} on pi-os must be valid HTTPS`);
   }
 });
+
+test('Windows-only and Windows hardware drivers are registered and filterable via windowsOnly', () => {
+  const winOnly = lookupExternalAdapterDrivers({ windowsOnly: true });
+  assert.ok(winOnly.some((d) => d.id === 'zadig-winusb-libusb'));
+  assert.ok(winOnly.some((d) => d.id === 'usbipd-win-wsl2'));
+  assert.ok(winOnly.every((d) => Boolean(d.windowsOnly)));
+
+  const stlink = lookupExternalAdapterDrivers({ query: '0483:3748 ST-Link' });
+  assert.equal(stlink[0]?.id, 'stlink-cmsis-dap-jtag');
+
+  const intel = lookupExternalAdapterDrivers({ query: 'Intel AX210', category: 'wifi' });
+  assert.equal(intel[0]?.id, 'intel-ax210-bt-wifi-win');
+});
+

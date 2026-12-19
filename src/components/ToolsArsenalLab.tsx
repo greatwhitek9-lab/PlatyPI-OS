@@ -18,10 +18,12 @@ import { GithubToolAgentPanel } from './GithubToolAgentPanel';
 import { COMPANION_PROFILES, type CompanionId } from '../data/seedData';
 import {
   buildOfflineToolsCatalogFallback,
+  countToolsByWindowsSupport,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
   formatToolOsRepoLabel,
   getToolOsRepo,
+  getToolWindowsSupport,
   normalizePlatyPiToolsCatalogResponse,
   PLATYPI_TOOL_CATALOG,
   PLATYPI_TOOL_CATEGORIES,
@@ -29,6 +31,7 @@ import {
   type PlatyPiToolCategory,
   type PlatyPiToolsCatalogResponse,
   type PlatyPiToolSpec,
+  type PlatyPiWindowsFilter,
 } from '../utils/platypiToolsAndA11y';
 import type { PermissionPolicy } from '../utils/securityPermissionsLogic';
 import {
@@ -113,6 +116,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
   const [query, setQuery] = useState<string>('');
   const [category, setCategory] = useState<'All' | PlatyPiToolCategory>('All');
   const [osRepoFilter, setOsRepoFilter] = useState<PlatyPiOsRepoFilter>('all');
+  const [windowsFilter, setWindowsFilter] = useState<PlatyPiWindowsFilter>('all');
   const [gotchiFilter, setGotchiFilter] = useState<'all' | CompanionId>('all');
   const [squadFilter, setSquadFilter] = useState<SquadFilterMode>('all');
   const [tierFilter, setTierFilter] = useState<ProficiencyTierFilter>('all');
@@ -174,12 +178,14 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     let solo = 0;
     let kaliCount = 0;
     let parrotCount = 0;
+    let windowsCount = 0;
     for (const tool of PLATYPI_TOOL_CATALOG) {
       if (allProfiles[tool.id]?.bestWithMultiGotchi) multi += 1;
       else solo += 1;
       const repo = getToolOsRepo(tool);
       if (repo === 'kali' || repo === 'kali-parrot') kaliCount += 1;
       if (repo === 'parrot' || repo === 'kali-parrot') parrotCount += 1;
+      if (repo === 'windows') windowsCount += 1;
     }
     return {
       total: PLATYPI_TOOL_CATALOG.length,
@@ -187,11 +193,20 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
       solo,
       kaliCount,
       parrotCount,
+      windowsCount,
     };
   }, [allProfiles]);
 
+  const winCounts = useMemo(() => countToolsByWindowsSupport(PLATYPI_TOOL_CATALOG), []);
+
   const filteredTools = useMemo(() => {
-    const base = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, query, category, osRepoFilter);
+    const base = filterPlatyPiTools(
+      PLATYPI_TOOL_CATALOG,
+      query,
+      category,
+      osRepoFilter,
+      windowsFilter
+    );
     const bySquadAndTier = base.filter((tool) => {
       const prof = allProfiles[tool.id];
       if (!prof) return true;
@@ -218,7 +233,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
       const scoreB = allProfiles[b.id]?.ratingsById[gotchiFilter]?.score ?? 0;
       return scoreB - scoreA;
     });
-  }, [query, category, osRepoFilter, squadFilter, tierFilter, gotchiFilter, allProfiles]);
+  }, [query, category, osRepoFilter, windowsFilter, squadFilter, tierFilter, gotchiFilter, allProfiles]);
 
   const selectedTool: PlatyPiToolSpec = useMemo(() => {
     return (
@@ -281,6 +296,10 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
   );
 
   const selectedHostProbe = probeData?.toolStatus?.[selectedTool.id];
+  const selectedWinSupport = useMemo(
+    () => getToolWindowsSupport(selectedTool),
+    [selectedTool]
+  );
 
   const executeDeployment = useCallback(
     async (
@@ -376,6 +395,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     Boolean(query) ||
     category !== 'All' ||
     osRepoFilter !== 'all' ||
+    windowsFilter !== 'all' ||
     squadFilter !== 'all' ||
     gotchiFilter !== 'all' ||
     tierFilter !== 'all';
@@ -384,6 +404,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     setQuery('');
     setCategory('All');
     setOsRepoFilter('all');
+    setWindowsFilter('all');
     setSquadFilter('all');
     setGotchiFilter('all');
     setTierFilter('all');
@@ -482,12 +503,12 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
           </div>
 
           <div>
-            <div className="text-slate-400">Kali &amp; Parrot Repos</div>
-            <div className="text-base font-mono font-bold text-[#5EEAD4] tabular-nums mt-0.5">
-              {summaryCounts.kaliCount} Kali · {summaryCounts.parrotCount} Parrot
+            <div className="text-slate-400">OS Repos &amp; Drivers</div>
+            <div className="text-sm xl:text-[15px] font-mono font-bold text-[#5EEAD4] tabular-nums mt-0.5 whitespace-nowrap">
+              {summaryCounts.kaliCount} Kali · {summaryCounts.parrotCount} Parrot · {summaryCounts.windowsCount} Win
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              Wrapped under PlatyPiOS titles
+              Linux, Parrot &amp; Windows OS suites/drivers
             </div>
           </div>
 
@@ -585,6 +606,7 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                   ['kali-or-parrot', 'Kali + Parrot'],
                   ['kali', 'Kali Linux'],
                   ['parrot', 'Parrot OS'],
+                  ['windows', 'Windows OS'],
                   ['platypios', 'PlatyPiOS Core'],
                 ] as const
               ).map(([id, label]) => {
@@ -640,6 +662,52 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Windows Compatibility Filter Row */}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter tools by Windows compatibility"
+          >
+            <span className="text-[11px] font-medium text-slate-400 mr-1">Windows:</span>
+            {(
+              [
+                ['all', `All OS (${winCounts.all})`],
+                ['native', `Works on Windows (${winCounts.worksOnWindows})`],
+                ['windows-only', `Windows Only (${winCounts.windowsOnly})`],
+                ['wsl-or-pi5', `WSL2 / Pi 5 (${winCounts.wslOrPi5})`],
+                ['linux-only', `Linux Only (${winCounts.linuxOnly})`],
+              ] as const
+            ).map(([id, label]) => {
+              const active = windowsFilter === id;
+              const activeClass =
+                id === 'windows-only'
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                  : id === 'native'
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                    : id === 'wsl-or-pi5'
+                      ? 'bg-amber-500/15 border-amber-400/70 text-amber-200'
+                      : id === 'linux-only'
+                        ? 'bg-rose-500/15 border-rose-400/70 text-rose-200'
+                        : 'bg-[#0F2429] border-[#14B8A6] text-[#5EEAD4]';
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`tools-windows-filter-${id}`}
+                  aria-pressed={active}
+                  onClick={() => setWindowsFilter(id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
+                    active
+                      ? activeClass
+                      : 'bg-[#0B0F14] border-[#222D3A] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Gotchi Focus Row */}
@@ -765,17 +833,21 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                 const hostProbe = probeData?.toolStatus?.[tool.id];
                 const repo = getToolOsRepo(tool);
                 const repoLabel = formatToolOsRepoLabel(repo);
+                const winSupport = getToolWindowsSupport(tool);
                 const hostText =
                   hostProbe?.hostStatus === 'host-ready'
                     ? `Host Ready (${hostProbe.installedBinaries.slice(0, 2).join(', ')})`
                     : hostProbe?.hostStatus === 'web-ready'
                       ? 'Built-In Web Tool'
-                      : 'Web Ready · Pi 5 Apt';
+                      : winSupport.tier === 'windows-only'
+                        ? 'Windows Native Installer'
+                        : 'Web Ready · Pi 5 Apt';
 
                 return (
                   <article
                     key={tool.id}
                     data-testid={`tools-card-${tool.id}`}
+                    data-windows-support={winSupport.tier}
                     className={`rounded-xl border p-4 transition-colors space-y-3 ${
                       isSelected
                         ? 'bg-[#121D26] border-[#14B8A6] ring-1 ring-[#14B8A6]/35'
@@ -793,6 +865,22 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                             · {repoLabel} · {tool.category} · {hostText}
                           </span>
                         </div>
+                        <p className="text-[11px] font-mono leading-snug">
+                          <span
+                            className={
+                              winSupport.tier === 'windows-only'
+                                ? 'text-emerald-300'
+                                : winSupport.tier === 'native'
+                                  ? 'text-sky-300'
+                                  : winSupport.tier === 'wsl-or-pi5'
+                                    ? 'text-amber-300'
+                                    : 'text-rose-300'
+                            }
+                          >
+                            {winSupport.label}
+                          </span>
+                          <span className="text-slate-400"> · {winSupport.note}</span>
+                        </p>
                         {tool.kaliEquivalent && (
                           <p className="text-[11px] font-mono text-[#5EEAD4]">
                             Kali: {tool.kaliEquivalent}
@@ -970,6 +1058,22 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                 </p>
               )}
               <p className="text-xs text-slate-300 leading-relaxed">{selectedTool.summary}</p>
+              <p className="text-[11px] font-mono leading-relaxed pt-0.5">
+                <span
+                  className={
+                    selectedWinSupport.tier === 'windows-only'
+                      ? 'text-emerald-300'
+                      : selectedWinSupport.tier === 'native'
+                        ? 'text-sky-300'
+                        : selectedWinSupport.tier === 'wsl-or-pi5'
+                          ? 'text-amber-300'
+                          : 'text-rose-300'
+                  }
+                >
+                  {selectedWinSupport.label}
+                </span>
+                <span className="text-slate-400"> — {selectedWinSupport.note}</span>
+              </p>
             </div>
 
             {/* Permission / Host Status Line */}
@@ -986,7 +1090,9 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                   ? `Host Ready (${selectedHostProbe.installedBinaries.join(', ')})`
                   : selectedHostProbe?.hostStatus === 'web-ready'
                     ? 'Built-In Web Tool Ready'
-                    : 'Web Bridge Ready · Pi 5 Apt'}
+                    : selectedWinSupport.tier === 'windows-only'
+                      ? 'Windows Native Installer / Driver'
+                      : 'Web Bridge Ready · Pi 5 Apt'}
               </span>
 
               {selectedPermState.ready ? (
