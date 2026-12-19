@@ -724,4 +724,3 @@ export function buildWindowsShowIpUrlsCommand(port = 3000): string {
 export function buildWindowsEnableOpenSshCommand(): string {
   return `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; Set-Service -Name sshd -StartupType Automatic`;
 }
-
