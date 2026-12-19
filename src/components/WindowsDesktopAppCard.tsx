@@ -25,6 +25,7 @@ import {
   WINDOWS_APP_CAPABILITIES,
   type WindowsAppConfig,
 } from '../utils/windowsDesktopEngine';
+import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownload';
 
 export interface WindowsDesktopAppCardProps {
   defaultOnlineServerOrigin?: string;
@@ -57,6 +58,12 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
   const [detectingUrls, setDetectingUrls] = useState(false);
   const [hostLinkInfo, setHostLinkInfo] = useState<HostLinkInfoResponse | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
+  const [downloadingTarget, setDownloadingTarget] = useState<'exe' | 'zip' | null>(null);
+  const [downloadPercent, setDownloadPercent] = useState<number>(0);
+  const [downloadStatus, setDownloadStatus] = useState<{
+    kind: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const updateConfig = (patch: Partial<WindowsAppConfig>) => {
     setConfig((prev) => {
@@ -110,6 +117,47 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     }
   };
 
+  const handleVerifiedDownload = async (target: 'exe' | 'zip') => {
+    if (downloadingTarget !== null) return;
+    const endpoint = target === 'exe' ? '/api/installer/windows' : kitDownloadUrl;
+    const filename = target === 'exe' ? 'PlatyPi.exe' : 'PlatyPi-Windows-Native-Kit.zip';
+
+    setDownloadingTarget(target);
+    setDownloadPercent(0);
+    setDownloadStatus({
+      kind: 'info',
+      message: `Preparing verified chunked download for ${filename}...`,
+    });
+
+    const result = await downloadFromEndpoint(endpoint, filename, {
+      onProgress: ({ loadedBytes, totalBytes, percent }) => {
+        setDownloadPercent(percent);
+        setDownloadStatus({
+          kind: 'info',
+          message: `Downloading ${filename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+        });
+      },
+    });
+
+    setDownloadingTarget(null);
+    if (result.ok) {
+      const sizeLabel = formatDownloadSize(result.bytes);
+      setDownloadPercent(100);
+      setDownloadStatus({
+        kind: 'success',
+        message: result.needsManualSave
+          ? `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Tap Save in the Downloads dock below to write it to your device.`
+          : `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. If the preview blocked auto-save, tap Save in the Downloads dock below.`,
+      });
+    } else {
+      setDownloadPercent(0);
+      setDownloadStatus({
+        kind: 'error',
+        message: result.error,
+      });
+    }
+  };
+
   return (
     <section
       data-testid="windows-desktop-app-card"
@@ -142,24 +190,63 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href="/api/installer/windows"
-            download="PlatyPi.exe"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold whitespace-nowrap transition-colors"
+          <button
+            type="button"
+            data-testid="windows-download-exe-btn"
+            disabled={downloadingTarget !== null}
+            onClick={() => void handleVerifiedDownload('exe')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Download PlatyPi.exe</span>
-          </a>
-          <a
-            href={kitDownloadUrl}
-            download="PlatyPi-Windows-Native-Kit.zip"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] text-xs font-semibold whitespace-nowrap transition-colors"
+            {downloadingTarget === 'exe' ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {downloadingTarget === 'exe'
+                ? `Downloading (${downloadPercent}%)`
+                : 'Download PlatyPi.exe'}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="windows-download-zip-btn"
+            disabled={downloadingTarget !== null}
+            onClick={() => void handleVerifiedDownload('zip')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Download Full Kit (.zip)</span>
-          </a>
+            {downloadingTarget === 'zip' ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {downloadingTarget === 'zip'
+                ? `Downloading (${downloadPercent}%)`
+                : 'Download Full Kit (.zip)'}
+            </span>
+          </button>
         </div>
       </div>
+
+      {downloadStatus && (
+        <div
+          data-testid="windows-download-status"
+          role="status"
+          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
+            downloadStatus.kind === 'error'
+              ? 'border-red-500/40 bg-red-950/30 text-red-200'
+              : downloadStatus.kind === 'success'
+              ? 'border-[#14B8A6]/50 bg-[#0B2A27] text-[#5EEAD4]'
+              : 'border-[#24303D] bg-[#0B0F14] text-slate-200'
+          }`}
+        >
+          <span>{downloadStatus.message}</span>
+          {downloadingTarget !== null && (
+            <span className="font-mono text-[11px] shrink-0">{downloadPercent}%</span>
+          )}
+        </div>
+      )}
 
       {/* Capability Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
