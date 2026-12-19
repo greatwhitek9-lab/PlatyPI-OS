@@ -34,6 +34,7 @@ export const OFFLINE_SHIMMED_ENDPOINTS = [
   '/api/models/vault',
   '/api/tools/catalog',
   '/api/windows-app-kit',
+  '/api/host-link/info',
 ] as const;
 
 export interface ApkParityMetadata {
@@ -48,7 +49,7 @@ export interface ApkParityMetadata {
   offlineReady: boolean;
 }
 
-export type OfflineOsGuideTarget = 'android-apk' | 'pi-os' | 'linux-kali';
+export type OfflineOsGuideTarget = 'android-apk' | 'pi-os' | 'windows-pc' | 'linux-kali';
 
 export interface OfflineOsSetupGuide {
   target: OfflineOsGuideTarget;
@@ -98,6 +99,19 @@ export function buildOfflineOsSetupGuide(target: OfflineOsGuideTarget): OfflineO
           'Verify OpenSSH and the local web bridge are running: sudo systemctl status ssh platypi.',
           'From your phone or laptop on the same network, scan platypi.local or connect via ssh platypi@10.42.0.1.',
           'Attach Wi-Fi/BLE/SDR USB adapters to the Pi 5 blue USB 3.0 ports, then inspect lsusb and dmesg.',
+        ],
+      };
+    case 'windows-pc':
+      return {
+        target,
+        title: 'Windows PC (PlatyPi OS On the Go)',
+        summary:
+          'Link your Android phone to your Windows PC running PlatyPi.exe over Mobile Hotspot (192.168.137.1), Home/Office Wi-Fi, or Tailscale private VPN anywhere over 4G/5G.',
+        steps: [
+          'In PlatyPi on Windows (Device & OS → Windows App), turn ON "LAN Access" so PlatyPi binds port 3000 and allows phone connections.',
+          'Allow TCP port 3000 on Private Wi-Fi in Windows Defender Firewall (copy the one-line PowerShell rule from the Link menu).',
+          'For on-the-go access away from home Wi-Fi, install Tailscale on both Windows and Android and use your PC 100.x.x.x address — no router port forwarding needed.',
+          'Optional: enable Windows OpenSSH Server to run encrypted SSH tunnels and PowerShell commands from Termux on Android.',
         ],
       };
     case 'linux-kali':

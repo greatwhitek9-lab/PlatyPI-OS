@@ -5516,19 +5516,77 @@ HOW TO USE:
       socket.once('error', () => done(false));
     });
 
+  app.get('/api/host-link/info', (req, res) => {
+    const portNum = Number(process.env.PORT) || 3000;
+    const interfaces = os.networkInterfaces();
+    const candidates: Array<{
+      interfaceName: string;
+      address: string;
+      kind: 'hotspot' | 'tailscale' | 'lan';
+      label: string;
+      url: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const [name, addrs] of Object.entries(interfaces)) {
+      if (!addrs) continue;
+      for (const info of addrs) {
+        if (info.internal || info.family !== 'IPv4') continue;
+        if (seen.has(info.address)) continue;
+        seen.add(info.address);
+        const octets = info.address.split('.').map((v) => Number(v));
+        let kind: 'hotspot' | 'tailscale' | 'lan' | null = null;
+        let label = 'Local Wi-Fi / LAN';
+        if (info.address === '192.168.137.1' || info.address === '10.42.0.1') {
+          kind = 'hotspot';
+          label = info.address === '192.168.137.1' ? 'Windows Mobile Hotspot' : 'Pi 5 Wi-Fi Hotspot';
+        } else if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) {
+          kind = 'tailscale';
+          label = 'Tailscale / Mesh VPN';
+        } else if (
+          octets[0] === 10 ||
+          (octets[0] === 192 && octets[1] === 168) ||
+          (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+        ) {
+          kind = 'lan';
+          label = 'Local Wi-Fi / LAN';
+        }
+        if (!kind) continue;
+        candidates.push({
+          interfaceName: name,
+          address: info.address,
+          kind,
+          label,
+          url: `http://${info.address}:${portNum}/?touch=1&kiosk=1`,
+        });
+      }
+    }
+    res.json({
+      ok: true,
+      platform: process.platform,
+      hostname: os.hostname(),
+      port: portNum,
+      hostHeader: String(req.headers.host || ''),
+      pairingUrls: candidates,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
   app.post('/api/pi5-os/ssh-probe', async (req, res) => {
     try {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-      const rawHost = typeof body.host === 'string' ? body.host.trim().toLowerCase() : '10.42.0.1';
+      const targetKind = body.targetKind === 'windows' ? 'windows' : 'pi5';
+      const defaultHost = targetKind === 'windows' ? '192.168.137.1' : '10.42.0.1';
+      const rawHost = typeof body.host === 'string' ? body.host.trim().toLowerCase() : defaultHost;
       if (!isAllowedPi5LinkHost(rawHost)) {
         return res.status(400).json({
           error:
-            'Only private LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget (10.55.0.1), or .local mDNS hosts are permitted.',
+            'Only private LAN, Hotspot (10.42.0.1 / 192.168.137.1), USB-C Gadget (10.55.0.1), Tailscale VPN (100.64.0.0/10 or .ts.net), or .local mDNS hosts are permitted.',
         });
       }
       const sshPort = clampPort(body.sshPort, 22);
       const httpPort = clampPort(body.httpPort, 3000);
-      const sshUser = sanitizeSshUsername(typeof body.sshUser === 'string' ? body.sshUser : 'platypi');
+      const defaultUser = targetKind === 'windows' ? 'Administrator' : 'platypi';
+      const sshUser = sanitizeSshUsername(typeof body.sshUser === 'string' ? body.sshUser : defaultUser);
 
       const [sshResult, httpResult] = await Promise.all([
         probeTcpPort(rawHost, sshPort, 800),
@@ -5536,10 +5594,11 @@ HOW TO USE:
       ]);
 
       const online = sshResult.open || httpResult.open;
-      const latencyMs = sshResult.latencyMs ?? httpResult.latencyMs ?? null;
-      const transport = inferPi5Transport(rawHost);
+      const latencyMs = httpResult.latencyMs ?? sshResult.latencyMs ?? null;
+      const transport = inferPi5Transport(rawHost, targetKind);
 
       return res.json({
+        targetKind,
         online,
         sshAvailable: sshResult.open,
         httpReady: httpResult.open,
@@ -5554,7 +5613,7 @@ HOW TO USE:
         checkedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Pi 5 SSH probe failed.';
+      const msg = err instanceof Error ? err.message : 'Host link probe failed.';
       return res.status(500).json({ error: msg });
     }
   });

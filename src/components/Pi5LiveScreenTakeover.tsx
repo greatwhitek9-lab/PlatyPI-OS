@@ -13,6 +13,7 @@ export interface Pi5LiveScreenTakeoverProps {
   open: boolean;
   url: string;
   hostLabel: string;
+  deviceLabel?: string;
   wakeLockActive: boolean;
   onToggleWakeLock: () => void;
   onOpenConsole: () => void;
@@ -20,14 +21,15 @@ export interface Pi5LiveScreenTakeoverProps {
 }
 
 /**
- * Full-screen embedded live Pi 5 touchscreen takeover with a single compact
- * floating toggle button so the phone feels like a dedicated Pi 5 HDMI/DSI display
+ * Full-screen embedded live host touchscreen takeover with a single compact
+ * floating toggle button so the phone feels like a dedicated Pi 5 or Windows PC display
  * while preserving instant escape back to the standalone phone cockpit.
  */
 export const Pi5LiveScreenTakeover: React.FC<Pi5LiveScreenTakeoverProps> = ({
   open,
   url,
   hostLabel,
+  deviceLabel = 'Raspberry Pi 5',
   wakeLockActive,
   onToggleWakeLock,
   onOpenConsole,
@@ -61,15 +63,15 @@ export const Pi5LiveScreenTakeover: React.FC<Pi5LiveScreenTakeoverProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Live Raspberry Pi 5 screen (${hostLabel})`}
+      aria-label={`Live ${deviceLabel} screen (${hostLabel})`}
       data-testid="pi5-live-screen-takeover"
       className="fixed inset-0 z-[70] bg-[#05080D] flex flex-col overflow-hidden"
     >
-      {/* Embedded Live Pi 5 Dashboard */}
+      {/* Embedded Live Host Dashboard */}
       <iframe
         key={iframeSrc}
         src={iframeSrc}
-        title={`PlatyPi OS Live Screen — ${hostLabel}`}
+        title={`PlatyPi OS Live Screen — ${deviceLabel} (${hostLabel})`}
         onLoad={() => {
           setFrameLoaded(true);
           setShowLoadHint(false);
@@ -79,14 +81,14 @@ export const Pi5LiveScreenTakeover: React.FC<Pi5LiveScreenTakeoverProps> = ({
         className="w-full h-full border-0 bg-[#05080D]"
       />
 
-      {/* Honest fallback hint if browser blocks HTTP iframe or Pi 5 is slow to reply */}
+      {/* Honest fallback hint if browser blocks HTTP iframe or host is slow to reply */}
       {!frameLoaded && showLoadHint && (
         <div
           data-testid="pi5-takeover-load-hint"
           className="fixed inset-x-4 bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-[72] p-4 rounded-2xl bg-[#0F141B]/95 border border-[#24303D] shadow-2xl backdrop-blur-md space-y-2.5"
         >
           <div className="text-xs font-bold text-[#F8FAFC]">
-            Waiting for live Pi 5 display at {hostLabel}
+            Waiting for live {deviceLabel} display at {hostLabel}
           </div>
           <p className="text-[11px] text-slate-300 leading-relaxed">
             If your browser blocks embedded HTTP pages inside HTTPS, open the live dashboard in a full tab or use your Termux SSH tunnel.

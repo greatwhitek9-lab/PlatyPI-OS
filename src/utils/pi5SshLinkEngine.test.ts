@@ -7,7 +7,12 @@ import {
   buildPi5WebUrl,
   buildSimulatedPi5OnlinePresence,
   DEFAULT_PI5_SSH_LINK_CONFIG,
+  DEFAULT_WINDOWS_LINK_HOST,
+  formatHostTargetLabel,
+  formatTransportLabel,
+  inferPi5Transport,
   isAllowedPi5LinkHost,
+  isTailscaleCgnatIpv4,
   normalizePi5SshLinkConfig,
   shouldShowPi5LinkPopup,
 } from './pi5SshLinkEngine.ts';
@@ -16,11 +21,25 @@ test('isAllowedPi5LinkHost permits private LAN, Pi 5 hotspot, USB-C gadget, and 
   assert.equal(isAllowedPi5LinkHost('10.42.0.1'), true);
   assert.equal(isAllowedPi5LinkHost('10.55.0.1'), true);
   assert.equal(isAllowedPi5LinkHost('192.168.1.42'), true);
+  assert.equal(isAllowedPi5LinkHost('192.168.137.1'), true);
   assert.equal(isAllowedPi5LinkHost('172.16.5.20'), true);
   assert.equal(isAllowedPi5LinkHost('platypi.local'), true);
+  assert.equal(isAllowedPi5LinkHost('desktop.local'), true);
   assert.equal(isAllowedPi5LinkHost('127.0.0.1'), true);
 
-  // Public IPs / arbitrary internet domains must be rejected to prevent SSRF
+  // Tailscale RFC 6598 CGNAT (100.64.0.0/10) and MagicDNS (*.ts.net)
+  assert.equal(isTailscaleCgnatIpv4('100.64.0.1'), true);
+  assert.equal(isTailscaleCgnatIpv4('100.127.255.254'), true);
+  assert.equal(isTailscaleCgnatIpv4('100.63.255.255'), false);
+  assert.equal(isTailscaleCgnatIpv4('100.128.0.1'), false);
+  assert.equal(isAllowedPi5LinkHost('100.64.0.1'), true);
+  assert.equal(isAllowedPi5LinkHost('100.127.255.1'), true);
+  assert.equal(isAllowedPi5LinkHost('my-pc.tailnet-abc.ts.net'), true);
+
+  // Public IPs / arbitrary internet domains / lookalikes must be rejected to prevent SSRF
+  assert.equal(isAllowedPi5LinkHost('100.63.0.1'), false);
+  assert.equal(isAllowedPi5LinkHost('100.128.0.1'), false);
+  assert.equal(isAllowedPi5LinkHost('evil.ts.net.attacker.com'), false);
   assert.equal(isAllowedPi5LinkHost('8.8.8.8'), false);
   assert.equal(isAllowedPi5LinkHost('example.com'), false);
   assert.equal(isAllowedPi5LinkHost('http://10.42.0.1'), false);
@@ -59,7 +78,7 @@ test('shouldShowPi5LinkPopup triggers only when standalone, Pi 5 online + SSH av
     false
   );
 
-  // SSH not ready -> do not pop
+  // SSH not ready -> do not pop for Pi 5
   assert.equal(
     shouldShowPi5LinkPopup({
       mode: 'standalone-wifi',
@@ -68,6 +87,26 @@ test('shouldShowPi5LinkPopup triggers only when standalone, Pi 5 online + SSH av
       autoWatchPi5: true,
     }),
     false
+  );
+
+  // Windows PC triggers on HTTP dashboard ready even when OpenSSH is disabled
+  const winHttpOnly = {
+    ...onlineSsh,
+    targetKind: 'windows' as const,
+    host: DEFAULT_WINDOWS_LINK_HOST,
+    transport: 'win-hotspot' as const,
+    sshAvailable: false,
+    httpReady: true,
+  };
+  assert.equal(
+    shouldShowPi5LinkPopup({
+      mode: 'standalone-wifi',
+      presence: winHttpOnly,
+      dismissedForHost: null,
+      autoWatchPi5: true,
+      targetKind: 'windows',
+    }),
+    true
   );
 
   // Dismissed for this host -> stay quiet
@@ -110,6 +149,25 @@ test('normalizePi5SshLinkConfig and buildOrderedProbeCandidates preserve custom 
   assert.ok(candidates.some((c) => c.host === '10.42.0.1'));
   assert.ok(candidates.some((c) => c.host === '10.55.0.1'));
   assert.ok(candidates.some((c) => c.host === 'platypi.local'));
+
+  // Windows PC defaults & Tailscale inference
+  const winCfg = normalizePi5SshLinkConfig({
+    targetKind: 'windows',
+    host: 'my-pc.tailnet.ts.net',
+  });
+  assert.equal(winCfg.targetKind, 'windows');
+  assert.equal(winCfg.sshUser, 'Administrator');
+  assert.equal(winCfg.preferredTransport, 'win-tailscale');
+  assert.equal(inferPi5Transport('192.168.137.1', 'windows'), 'win-hotspot');
+  assert.equal(inferPi5Transport('desktop.local', 'windows'), 'win-lan-mdns');
+  assert.equal(formatHostTargetLabel('windows'), 'Windows PC');
+  assert.match(formatTransportLabel('win-tailscale'), /Tailscale/i);
+
+  const winCandidates = buildOrderedProbeCandidates(winCfg);
+  assert.equal(winCandidates[0].host, 'my-pc.tailnet.ts.net');
+  assert.ok(winCandidates.some((c) => c.host === '192.168.137.1'));
+  assert.ok(winCandidates.some((c) => c.host === '100.64.0.1'));
+  assert.ok(winCandidates.some((c) => c.host === 'desktop.local'));
 });
 
 test('buildPi5ConnectionStatusSummary reports honest offline-apk and not-found messages', () => {
@@ -152,4 +210,40 @@ test('buildPi5ConnectionStatusSummary reports honest offline-apk and not-found m
   });
   assert.equal(notFound.state, 'not-found');
   assert.match(notFound.headline, /Not Detected/i);
+
+  const winReadyHttpOnly = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    targetKind: 'windows',
+    presence: {
+      targetKind: 'windows',
+      online: true,
+      sshAvailable: false,
+      httpReady: true,
+      host: '192.168.137.1',
+      sshPort: 22,
+      httpPort: 3000,
+      sshUser: 'Administrator',
+      transport: 'win-hotspot',
+      sshCommand: 'ssh Administrator@192.168.137.1',
+      webUrl: 'http://192.168.137.1:3000',
+      latencyMs: 12,
+      checkedAt: new Date().toISOString(),
+    },
+    isProbing: false,
+    sshPort: 22,
+  });
+  assert.equal(winReadyHttpOnly.state, 'ready');
+  assert.equal(winReadyHttpOnly.badgeLabel, 'PC Ready');
+  assert.match(winReadyHttpOnly.headline, /PlatyPi Web Ready/i);
+
+  const winNotFound = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    targetKind: 'windows',
+    presence: null,
+    isProbing: false,
+    sshPort: 22,
+  });
+  assert.equal(winNotFound.state, 'not-found');
+  assert.equal(winNotFound.badgeLabel, 'PC Link');
+  assert.match(winNotFound.headline, /Windows PC Not Detected/i);
 });

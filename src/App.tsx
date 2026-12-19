@@ -498,6 +498,7 @@ export default function App() {
   const [pi5LiveTakeover, setPi5LiveTakeover] = useState<{
     url: string;
     hostLabel: string;
+    deviceLabel?: string;
   } | null>(null);
   const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
@@ -1215,6 +1216,7 @@ export default function App() {
     async (opts?: { forcePopup?: boolean; manualScan?: boolean }) => {
       setIsProbingPi5Ssh(true);
       try {
+        const targetKind = pi5SshConfig.targetKind === 'windows' ? 'windows' : 'pi5';
         const candidates = buildOrderedProbeCandidates(pi5SshConfig);
         const hostsToCheck = opts?.manualScan ? candidates : candidates.slice(0, 2);
         let bestFound: Pi5OnlinePresence | null = null;
@@ -1225,6 +1227,7 @@ export default function App() {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
+                targetKind,
                 host: candidate.host,
                 sshPort: pi5SshConfig.sshPort,
                 httpPort: pi5SshConfig.httpPort,
@@ -1237,7 +1240,11 @@ export default function App() {
               setPi5OnlinePresence(data);
               return;
             }
-            if (data.online && data.sshAvailable) {
+            const ready =
+              targetKind === 'windows'
+                ? data.online && (data.httpReady || data.sshAvailable)
+                : data.online && data.sshAvailable;
+            if (ready) {
               bestFound = data;
               break;
             }
@@ -1258,6 +1265,7 @@ export default function App() {
               presence: bestFound,
               dismissedForHost: pi5PopupDismissedHost,
               autoWatchPi5: pi5SshConfig.autoWatchPi5,
+              targetKind,
             })
           ) {
             setPi5SshPopupOpen(true);
@@ -1298,7 +1306,7 @@ export default function App() {
   const adaptivePollPlan = resolveAdaptivePi5PollPlan({
     autoWatchPi5: pi5SshConfig.autoWatchPi5,
     mode: phoneLinkMode,
-    transport: inferPi5Transport(pi5SshConfig.host),
+    transport: inferPi5Transport(pi5SshConfig.host, pi5SshConfig.targetKind === 'windows' ? 'windows' : 'pi5'),
     isPageVisible,
     isDeviceOnline,
     isOfflineApkRuntime,
@@ -1333,16 +1341,18 @@ export default function App() {
 
   const handleLinkToPi5Os = useCallback(
     (openKaliCli = false) => {
+      const isWin = pi5SshConfig.targetKind === 'windows';
+      const targetName = isWin ? 'Windows PC' : 'Raspberry Pi 5';
       const targetHost = pi5OnlinePresence?.host || pi5SshConfig.host;
       const sshCmd = buildPi5SshCommand(targetHost, pi5SshConfig.sshUser, pi5SshConfig.sshPort);
       setPhoneLinkMode('linked-pi5-ssh');
       setPi5SshPopupOpen(false);
-      setRecentLog(`Linked to PlatyPi OS on Raspberry Pi 5 (${sshCmd}).`);
-      announceToScreenReader(`Linked to PlatyPi OS on Raspberry Pi 5 via ${sshCmd}.`);
+      setRecentLog(`Linked to PlatyPi OS on ${targetName} (${targetHost}:${pi5SshConfig.httpPort}).`);
+      announceToScreenReader(`Linked to PlatyPi OS on ${targetName} at ${targetHost}.`);
       if (openKaliCli) {
         setPendingKaliCommand({
           command: sshCmd,
-          label: `Pi 5 SSH (${targetHost})`,
+          label: `${isWin ? 'Windows PC' : 'Pi 5'} SSH (${targetHost})`,
           nonce: Date.now(),
         });
         setActiveTab('terminal');
@@ -1361,11 +1371,12 @@ export default function App() {
   }, [pi5OnlinePresence, pi5SshConfig.host, announceToScreenReader]);
 
   const handleUnlinkPi5Os = useCallback(() => {
+    const isWin = pi5SshConfig.targetKind === 'windows';
     setPhoneLinkMode('standalone-wifi');
     setPi5SshPopupOpen(false);
-    setRecentLog('Unlinked from Raspberry Pi 5 — returned to 100% standalone phone Wi-Fi mode.');
-    announceToScreenReader('Unlinked from Raspberry Pi 5. Returned to standalone phone mode.');
-  }, [announceToScreenReader]);
+    setRecentLog(`Unlinked from ${isWin ? 'Windows PC' : 'Raspberry Pi 5'} — returned to 100% standalone phone Wi-Fi mode.`);
+    announceToScreenReader(`Unlinked from ${isWin ? 'Windows PC' : 'Raspberry Pi 5'}. Returned to standalone phone mode.`);
+  }, [pi5SshConfig.targetKind, announceToScreenReader]);
 
   const handleUpdateA11yPrefs = useCallback(
     (
@@ -2926,25 +2937,31 @@ export default function App() {
               onClick={() => handleOpenPi5SshLinkPopup(false)}
               aria-label={
                 phoneLinkMode === 'linked-pi5-ssh'
-                  ? 'Pi 5 SSH link active — manage connection'
-                  : 'Open Raspberry Pi 5 SSH Link'
+                  ? `${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Pi 5'} link active — manage connection`
+                  : 'Open Pi 5 or Windows PC Host Link'
               }
               title={
                 phoneLinkMode === 'linked-pi5-ssh'
-                  ? `Linked to Pi 5 (${pi5OnlinePresence?.host || pi5SshConfig.host})`
-                  : 'Raspberry Pi 5 SSH Link & Offline Setup Guide'
+                  ? `Linked to ${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Pi 5'} (${pi5OnlinePresence?.host || pi5SshConfig.host})`
+                  : 'Link Android to Raspberry Pi 5 or Windows PC'
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                 phoneLinkMode === 'linked-pi5-ssh'
                   ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
-                  : pi5OnlinePresence?.online && pi5OnlinePresence?.sshAvailable
+                  : pi5OnlinePresence?.online && (pi5OnlinePresence?.httpReady || pi5OnlinePresence?.sshAvailable)
                     ? 'bg-[#0B2A27] border-[#14B8A6]/60 text-[#5EEAD4]'
                     : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
               }`}
             >
               <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">
-                {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Pi 5'}
+                {phoneLinkMode === 'linked-pi5-ssh'
+                  ? pi5SshConfig.targetKind === 'windows'
+                    ? 'PC Linked'
+                    : 'Pi 5 Linked'
+                  : pi5SshConfig.targetKind === 'windows'
+                    ? 'Win PC'
+                    : 'Pi 5'}
               </span>
             </button>
             <button
@@ -3339,11 +3356,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Persistent Live Strip when Linked to Raspberry Pi 5 PlatyPi OS via SSH */}
+        {/* Persistent Live Strip when Linked to Raspberry Pi 5 or Windows PC PlatyPi OS */}
         {phoneLinkMode === 'linked-pi5-ssh' && (
           <div
             role="region"
-            aria-label="Linked to Raspberry Pi 5 PlatyPi OS over SSH"
+            aria-label={`Linked to ${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Raspberry Pi 5'} PlatyPi OS`}
             data-testid="pi5-linked-ssh-banner"
             className="bg-[#0B1E1D] border-b border-[#14B8A6]/45"
           >
@@ -3352,17 +3369,35 @@ export default function App() {
             >
               <div className="flex flex-wrap items-center gap-3 text-[#CCFBF1]">
                 <span className="font-mono font-semibold text-[#5EEAD4]">
-                  LINKED TO PLATYPI OS (PI 5 SSH)
+                  {pi5SshConfig.targetKind === 'windows'
+                    ? 'LINKED TO PLATYPI OS (WINDOWS PC)'
+                    : 'LINKED TO PLATYPI OS (PI 5 SSH)'}
                 </span>
                 <span className="font-mono text-[#9FB0C3]">
-                  {buildPi5SshCommand(
-                    pi5OnlinePresence?.host || pi5SshConfig.host,
-                    pi5SshConfig.sshUser,
-                    pi5SshConfig.sshPort
-                  )}
+                  {pi5SshConfig.targetKind === 'windows'
+                    ? `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`
+                    : buildPi5SshCommand(
+                        pi5OnlinePresence?.host || pi5SshConfig.host,
+                        pi5SshConfig.sshUser,
+                        pi5SshConfig.sshPort
+                      )}
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPi5LiveTakeover({
+                      url: `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}/?touch=1&kiosk=1`,
+                      hostLabel: `${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`,
+                      deviceLabel:
+                        pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Raspberry Pi 5',
+                    })
+                  }
+                  className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#14B8A6] text-[#042F2E] hover:bg-[#0D9488]"
+                >
+                  Open Live Screen
+                </button>
                 <button
                   type="button"
                   onClick={() => handleLinkToPi5Os(true)}
@@ -4048,14 +4083,15 @@ export default function App() {
           handleOpenPi5SshLinkPopup(false);
         }}
         onToggleWakeLock={() => void handleToggleWakeLock()}
-        onLaunchLiveTakeover={(url, hostLabel) =>
-          setPi5LiveTakeover({ url, hostLabel })
+        onLaunchLiveTakeover={(url, hostLabel, deviceLabel) =>
+          setPi5LiveTakeover({ url, hostLabel, deviceLabel })
         }
       />
       <Pi5LiveScreenTakeover
         open={Boolean(pi5LiveTakeover)}
         url={pi5LiveTakeover?.url || ''}
         hostLabel={pi5LiveTakeover?.hostLabel || ''}
+        deviceLabel={pi5LiveTakeover?.deviceLabel}
         wakeLockActive={wakeLockActive}
         onToggleWakeLock={() => void handleToggleWakeLock()}
         onOpenConsole={() => setPi5PhoneDisplayOpen(true)}

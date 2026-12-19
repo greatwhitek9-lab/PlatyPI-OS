@@ -12,9 +12,19 @@
 
 export type PhoneLinkMode = 'standalone-wifi' | 'linked-pi5-ssh';
 
-export type Pi5TransportKind = 'pi5-hotspot' | 'pi5-usbgadget' | 'pi5-lan-mdns' | 'custom';
+export type HostLinkTargetKind = 'pi5' | 'windows';
+
+export type Pi5TransportKind =
+  | 'pi5-hotspot'
+  | 'pi5-usbgadget'
+  | 'pi5-lan-mdns'
+  | 'win-hotspot'
+  | 'win-lan-mdns'
+  | 'win-tailscale'
+  | 'custom';
 
 export interface Pi5SshLinkConfig {
+  targetKind?: HostLinkTargetKind;
   host: string;
   sshPort: number;
   httpPort: number;
@@ -24,6 +34,7 @@ export interface Pi5SshLinkConfig {
 }
 
 export interface Pi5OnlinePresence {
+  targetKind?: HostLinkTargetKind;
   online: boolean;
   sshAvailable: boolean;
   httpReady: boolean;
@@ -50,6 +61,7 @@ export interface Pi5ProbeCandidate {
 export const PLATYPI_PI5_LINK_STORAGE_KEY = 'platypi_android_pi5_ssh_link_v1';
 
 export const DEFAULT_PI5_SSH_LINK_CONFIG: Pi5SshLinkConfig = {
+  targetKind: 'pi5',
   host: '10.42.0.1',
   sshPort: 22,
   httpPort: 3000,
@@ -58,15 +70,36 @@ export const DEFAULT_PI5_SSH_LINK_CONFIG: Pi5SshLinkConfig = {
   preferredTransport: 'pi5-hotspot',
 };
 
+export const DEFAULT_WINDOWS_LINK_HOST = '192.168.137.1';
+
 export const DEFAULT_PI5_PROBE_CANDIDATES: Pi5ProbeCandidate[] = [
   { host: '10.42.0.1', transport: 'pi5-hotspot', label: 'Pi 5 Wi-Fi Hotspot (PlatyPi-5G)' },
   { host: '10.55.0.1', transport: 'pi5-usbgadget', label: 'Pi 5 USB-C Ethernet Gadget' },
   { host: 'platypi.local', transport: 'pi5-lan-mdns', label: 'Pi 5 Local LAN (mDNS)' },
 ];
 
+export const DEFAULT_WINDOWS_PROBE_CANDIDATES: Pi5ProbeCandidate[] = [
+  { host: '192.168.137.1', transport: 'win-hotspot', label: 'Windows Mobile Hotspot' },
+  { host: '100.64.0.1', transport: 'win-tailscale', label: 'Tailscale / Mesh VPN (On the Go)' },
+  { host: 'desktop.local', transport: 'win-lan-mdns', label: 'Windows PC LAN (mDNS)' },
+];
+
 /**
- * Strict host allowlist for Pi 5 SSH/HTTP reachability checks:
- * permits only RFC1918 private LAN IPs, link-local, loopback, and `.local` mDNS hostnames
+ * Checks whether an IPv4 string falls inside RFC 6598 CGNAT (100.64.0.0/10),
+ * which is the standard private address space used by Tailscale and mesh VPNs.
+ */
+export function isTailscaleCgnatIpv4(rawHost: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(rawHost.trim());
+  if (!match) return false;
+  const octets = match.slice(1).map((v) => Number(v));
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
+/**
+ * Strict host allowlist for Pi 5 & Windows PC reachability checks:
+ * permits only RFC1918 private LAN IPs, RFC 6598 Tailscale/VPN CGNAT IPs (100.64.0.0/10),
+ * link-local, loopback, `.local` mDNS hostnames, and `.ts.net` Tailscale MagicDNS hostnames
  * to prevent arbitrary public SSRF from the probe endpoint.
  */
 export function isAllowedPi5LinkHost(rawHost: string): boolean {
@@ -76,21 +109,27 @@ export function isAllowedPi5LinkHost(rawHost: string): boolean {
 
   if (host === 'localhost' || host === '127.0.0.1') return true;
 
-  // mDNS .local hostnames (e.g. platypi.local, pi5-field.local)
+  // mDNS .local hostnames (e.g. platypi.local, desktop.local)
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/.test(host)) {
     return true;
   }
 
-  // IPv4 RFC1918 private + link-local ranges
+  // Tailscale MagicDNS hostnames (e.g. my-pc.tailnet-abc.ts.net)
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/.test(host)) {
+    return true;
+  }
+
+  // IPv4 RFC1918 private + link-local + RFC 6598 Tailscale/CGNAT ranges
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4Match) {
     const octets = ipv4Match.slice(1).map((v) => Number(v));
     if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
     const [a, b] = octets;
     if (a === 10) return true; // 10.0.0.0/8 (includes 10.42.0.1 & 10.55.0.1)
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (includes Windows Hotspot 192.168.137.1)
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
     if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 Tailscale / WireGuard CGNAT
     return false;
   }
 
@@ -110,10 +149,20 @@ export function clampPort(rawPort: unknown, fallback: number): number {
   return rounded;
 }
 
-export function inferPi5Transport(host: string): Pi5TransportKind {
+export function inferPi5Transport(
+  host: string,
+  targetKind: HostLinkTargetKind = 'pi5'
+): Pi5TransportKind {
   const normalized = host.trim().toLowerCase();
+  if (targetKind === 'windows') {
+    if (normalized === '192.168.137.1') return 'win-hotspot';
+    if (isTailscaleCgnatIpv4(normalized) || normalized.endsWith('.ts.net')) return 'win-tailscale';
+    if (normalized.endsWith('.local')) return 'win-lan-mdns';
+    return 'custom';
+  }
   if (normalized === '10.42.0.1') return 'pi5-hotspot';
   if (normalized === '10.55.0.1') return 'pi5-usbgadget';
+  if (isTailscaleCgnatIpv4(normalized) || normalized.endsWith('.ts.net')) return 'win-tailscale';
   if (normalized.endsWith('.local')) return 'pi5-lan-mdns';
   return 'custom';
 }
@@ -126,9 +175,19 @@ export function formatTransportLabel(transport: Pi5TransportKind): string {
       return 'Pi 5 USB-C Gadget';
     case 'pi5-lan-mdns':
       return 'Local Wi-Fi / LAN (mDNS)';
+    case 'win-hotspot':
+      return 'Windows Mobile Hotspot';
+    case 'win-lan-mdns':
+      return 'Windows PC Wi-Fi / LAN (mDNS)';
+    case 'win-tailscale':
+      return 'Tailscale / Mesh VPN (On the Go)';
     default:
-      return 'Custom Local LAN';
+      return 'Custom Private / LAN Host';
   }
+}
+
+export function formatHostTargetLabel(targetKind: HostLinkTargetKind = 'pi5'): string {
+  return targetKind === 'windows' ? 'Windows PC' : 'Raspberry Pi 5';
 }
 
 export function buildPi5SshCommand(host: string, sshUser = 'platypi', sshPort = 22): string {
@@ -147,13 +206,16 @@ export function buildPi5WebUrl(host: string, httpPort = 3000): string {
 }
 
 export function buildOrderedProbeCandidates(config: Pi5SshLinkConfig): Pi5ProbeCandidate[] {
+  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  const defaults =
+    targetKind === 'windows' ? DEFAULT_WINDOWS_PROBE_CANDIDATES : DEFAULT_PI5_PROBE_CANDIDATES;
   const seen = new Set<string>();
   const list: Pi5ProbeCandidate[] = [];
 
   if (isAllowedPi5LinkHost(config.host)) {
     const h = config.host.trim().toLowerCase();
     seen.add(h);
-    const transport = inferPi5Transport(h);
+    const transport = inferPi5Transport(h, targetKind);
     list.push({
       host: h,
       transport,
@@ -161,7 +223,7 @@ export function buildOrderedProbeCandidates(config: Pi5SshLinkConfig): Pi5ProbeC
     });
   }
 
-  for (const candidate of DEFAULT_PI5_PROBE_CANDIDATES) {
+  for (const candidate of defaults) {
     if (!seen.has(candidate.host)) {
       seen.add(candidate.host);
       list.push(candidate);
@@ -176,21 +238,26 @@ export function normalizePi5SshLinkConfig(raw: unknown): Pi5SshLinkConfig {
     return { ...DEFAULT_PI5_SSH_LINK_CONFIG };
   }
   const obj = raw as Record<string, unknown>;
+  const targetKind: HostLinkTargetKind = obj.targetKind === 'windows' ? 'windows' : 'pi5';
+  const fallbackHost =
+    targetKind === 'windows' ? DEFAULT_WINDOWS_LINK_HOST : DEFAULT_PI5_SSH_LINK_CONFIG.host;
   const rawHost = typeof obj.host === 'string' ? obj.host.trim().toLowerCase() : '';
-  const host = isAllowedPi5LinkHost(rawHost) ? rawHost : DEFAULT_PI5_SSH_LINK_CONFIG.host;
+  const host = isAllowedPi5LinkHost(rawHost) ? rawHost : fallbackHost;
   const sshPort = clampPort(obj.sshPort, DEFAULT_PI5_SSH_LINK_CONFIG.sshPort);
   const httpPort = clampPort(obj.httpPort, DEFAULT_PI5_SSH_LINK_CONFIG.httpPort);
+  const defaultUser = targetKind === 'windows' ? 'Administrator' : DEFAULT_PI5_SSH_LINK_CONFIG.sshUser;
   const sshUser =
     typeof obj.sshUser === 'string'
       ? sanitizeSshUsername(obj.sshUser)
-      : DEFAULT_PI5_SSH_LINK_CONFIG.sshUser;
+      : defaultUser;
   const autoWatchPi5 =
     typeof obj.autoWatchPi5 === 'boolean'
       ? obj.autoWatchPi5
       : DEFAULT_PI5_SSH_LINK_CONFIG.autoWatchPi5;
-  const preferredTransport = inferPi5Transport(host);
+  const preferredTransport = inferPi5Transport(host, targetKind);
 
   return {
+    targetKind,
     host,
     sshPort,
     httpPort,
@@ -202,39 +269,46 @@ export function normalizePi5SshLinkConfig(raw: unknown): Pi5SshLinkConfig {
 
 /**
  * Determines whether the non-blocking "Link to PlatyPi OS" pop-up should automatically open.
- * Only triggers when:
- *  - The phone/app is currently in standalone Wi-Fi mode (not already linked)
- *  - Auto-watch is enabled
- *  - Pi 5 is detected online AND its SSH link (port 22) is confirmed available
- *  - The operator has not already dismissed the popup for this host in the current session
+ *  - For Pi 5: requires online + SSH port 22 confirmed available.
+ *  - For Windows PC: triggers when online + EITHER HTTP dashboard (:3000) OR OpenSSH (:22) is ready.
  */
 export function shouldShowPi5LinkPopup(params: {
   mode: PhoneLinkMode;
   presence: Pi5OnlinePresence | null;
   dismissedForHost: string | null;
   autoWatchPi5: boolean;
+  targetKind?: HostLinkTargetKind;
 }): boolean {
   if (params.mode !== 'standalone-wifi') return false;
   if (!params.autoWatchPi5) return false;
   if (!params.presence) return false;
-  if (!params.presence.online || !params.presence.sshAvailable) return false;
+  if (!params.presence.online) return false;
+  const target = params.targetKind ?? params.presence.targetKind ?? 'pi5';
+  const serviceReady =
+    target === 'windows'
+      ? params.presence.httpReady || params.presence.sshAvailable
+      : params.presence.sshAvailable;
+  if (!serviceReady) return false;
   if (params.dismissedForHost && params.dismissedForHost === params.presence.host) return false;
   return true;
 }
 
 /**
- * Builds a realistic online + SSH-ready presence snapshot for live preview/testing
- * before a physical Pi 5 is powered on in range.
+ * Builds a realistic online presence snapshot for live preview/testing
+ * before a physical Pi 5 or Windows PC is powered on in range.
  */
 export function buildSimulatedPi5OnlinePresence(
   config: Pi5SshLinkConfig = DEFAULT_PI5_SSH_LINK_CONFIG
 ): Pi5OnlinePresence {
-  const host = isAllowedPi5LinkHost(config.host) ? config.host.trim().toLowerCase() : '10.42.0.1';
+  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  const fallbackHost = targetKind === 'windows' ? DEFAULT_WINDOWS_LINK_HOST : '10.42.0.1';
+  const host = isAllowedPi5LinkHost(config.host) ? config.host.trim().toLowerCase() : fallbackHost;
   const sshUser = sanitizeSshUsername(config.sshUser);
   const sshPort = clampPort(config.sshPort, 22);
   const httpPort = clampPort(config.httpPort, 3000);
-  const transport = inferPi5Transport(host);
+  const transport = inferPi5Transport(host, targetKind);
   return {
+    targetKind,
     online: true,
     sshAvailable: true,
     httpReady: true,
@@ -245,7 +319,7 @@ export function buildSimulatedPi5OnlinePresence(
     transport,
     sshCommand: buildPi5SshCommand(host, sshUser, sshPort),
     webUrl: buildPi5WebUrl(host, httpPort),
-    latencyMs: 14,
+    latencyMs: targetKind === 'windows' ? 18 : 14,
     checkedAt: new Date().toISOString(),
     simulated: true,
   };
@@ -260,58 +334,88 @@ export interface Pi5ConnectionStatusSummary {
 
 /**
  * Produces honest, consistent status messaging for the header pill, mobile drawer,
- * and Pi 5 SSH Link modal without inventing false connectivity messages.
+ * and Host Link modal without inventing false connectivity messages.
  */
 export function buildPi5ConnectionStatusSummary(params: {
   mode: PhoneLinkMode;
   presence: Pi5OnlinePresence | null;
   isProbing: boolean;
   sshPort: number;
+  targetKind?: HostLinkTargetKind;
 }): Pi5ConnectionStatusSummary {
+  const target: HostLinkTargetKind = params.targetKind ?? params.presence?.targetKind ?? 'pi5';
+  const isWin = target === 'windows';
+  const deviceLabel = isWin ? 'Windows PC' : 'Pi 5';
+
   if (params.isProbing) {
     return {
       state: 'probing',
-      headline: `Scanning for Pi 5 + SSH port ${params.sshPort}...`,
-      detail: 'Checking configured local LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget, and .local mDNS hosts.',
+      headline: isWin
+        ? 'Scanning for Windows PC PlatyPi OS...'
+        : `Scanning for Pi 5 + SSH port ${params.sshPort}...`,
+      detail: isWin
+        ? 'Checking configured host, Windows Hotspot (192.168.137.1), Tailscale VPN, and .local mDNS hosts.'
+        : 'Checking configured local LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget, and .local mDNS hosts.',
       badgeLabel: 'Scanning...',
     };
   }
   if (params.mode === 'linked-pi5-ssh') {
-    const host = params.presence?.host || 'Pi 5';
+    const host = params.presence?.host || deviceLabel;
     return {
       state: 'linked',
       headline: `Linked · ${host}`,
-      detail: params.presence?.statusNote || `SSH bridge active on TCP port ${params.sshPort}.`,
-      badgeLabel: 'Pi 5 Linked',
+      detail:
+        params.presence?.statusNote ||
+        (isWin
+          ? `Bridged to Windows PlatyPi OS (${host}).`
+          : `SSH bridge active on TCP port ${params.sshPort}.`),
+      badgeLabel: isWin ? 'PC Linked' : 'Pi 5 Linked',
     };
   }
-  if (params.presence?.online && params.presence?.sshAvailable) {
+  if (
+    params.presence?.online &&
+    (isWin ? params.presence.httpReady || params.presence.sshAvailable : params.presence.sshAvailable)
+  ) {
     const latency = params.presence.latencyMs ? ` (${params.presence.latencyMs}ms)` : '';
     const previewSuffix = params.presence.simulated ? ' (Preview)' : '';
+    const readyPart = isWin
+      ? params.presence.httpReady
+        ? params.presence.sshAvailable
+          ? `PlatyPi Web + SSH Ready${latency}`
+          : `PlatyPi Web Ready${latency}`
+        : `OpenSSH Port ${params.sshPort} Ready${latency}`
+      : `SSH Port ${params.sshPort} Ready${latency}`;
     return {
       state: 'ready',
-      headline: `Online · SSH Port ${params.sshPort} Ready${latency}`,
+      headline: `Online · ${readyPart}`,
       detail: `${formatTransportLabel(params.presence.transport)} · ${params.presence.host}${previewSuffix}`,
-      badgeLabel: params.presence.simulated ? 'Pi 5 Preview' : 'Pi 5 Ready',
+      badgeLabel: params.presence.simulated
+        ? `${isWin ? 'PC' : 'Pi 5'} Preview`
+        : `${isWin ? 'PC' : 'Pi 5'} Ready`,
     };
   }
   if (params.presence?.offline) {
     return {
       state: 'offline-apk',
-      headline: 'Pi 5 Not Detected (Offline APK Mode)',
+      headline: `${deviceLabel} Not Detected (Offline APK Mode)`,
       detail:
         params.presence.statusNote ||
-        'Standalone APK cannot open raw TCP port 22 probes directly. Connect over Termux or the local PlatyPi host bridge.',
+        (isWin
+          ? 'Standalone APK cannot run raw LAN probes directly. Set your Windows PC URL (LAN/Hotspot/Tailscale) below or use Termux tunnel.'
+          : 'Standalone APK cannot open raw TCP port 22 probes directly. Connect over Termux or the local PlatyPi host bridge.'),
       badgeLabel: 'Standalone',
     };
   }
   return {
     state: 'not-found',
-    headline: 'Pi 5 Not Detected (Watching in Background)',
+    headline: `${deviceLabel} Not Detected (Watching in Background)`,
     detail:
       params.presence?.statusNote ||
-      'No Pi 5 responded on local hotspot, USB-C gadget, or .local mDNS yet. Staying in standalone phone mode.',
-    badgeLabel: 'Pi 5 Link',
+      (isWin
+        ? 'No Windows PC responded on Hotspot (192.168.137.1), Tailscale VPN, or .local mDNS yet. Staying in standalone phone mode.'
+        : 'No Pi 5 responded on local hotspot, USB-C gadget, or .local mDNS yet. Staying in standalone phone mode.'),
+    badgeLabel: isWin ? 'PC Link' : 'Pi 5 Link',
   };
 }
+
 

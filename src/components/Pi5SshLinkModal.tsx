@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  Laptop,
   Link2,
   Loader2,
   MonitorSmartphone,
@@ -17,11 +18,18 @@ import {
   buildPi5ConnectionStatusSummary,
   buildPi5SshCommand,
   DEFAULT_PI5_PROBE_CANDIDATES,
+  DEFAULT_WINDOWS_LINK_HOST,
+  DEFAULT_WINDOWS_PROBE_CANDIDATES,
   isAllowedPi5LinkHost,
+  type HostLinkTargetKind,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
   type Pi5SshLinkConfig,
 } from '../utils/pi5SshLinkEngine';
+import {
+  buildWindowsPhonePairingFirewallCommand,
+  buildWindowsShowIpUrlsCommand,
+} from '../utils/windowsDesktopEngine';
 import {
   buildOfflineOsSetupGuide,
   type OfflineOsGuideTarget,
@@ -68,6 +76,8 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
 }) => {
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [copiedTunnel, setCopiedTunnel] = useState(false);
+  const [copiedFw, setCopiedFw] = useState(false);
+  const [copiedIpCmd, setCopiedIpCmd] = useState(false);
   const [guideTarget, setGuideTarget] = useState<OfflineOsGuideTarget>('pi-os');
   const [showOsGuide, setShowOsGuide] = useState(false);
   const [serverDraft, setServerDraft] = useState(onlineServerOrigin);
@@ -75,23 +85,63 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
 
   if (!open) return null;
 
+  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  const isWin = targetKind === 'windows';
+  const deviceLabel = isWin ? 'Windows PC' : 'Raspberry Pi 5';
+  const deviceShort = isWin ? 'Windows PC' : 'Pi 5';
   const activeHost = presence?.host || config.host;
   const activeSshUser = presence?.sshUser || config.sshUser;
   const activeSshPort = presence?.sshPort || config.sshPort;
+  const activeHttpPort = presence?.httpPort || config.httpPort;
   const sshCommand = buildPi5SshCommand(activeHost, activeSshUser, activeSshPort);
   const sshTunnelCommand = sshCommand.replace(
     /^ssh\s+/,
-    'ssh -N -L 3000:127.0.0.1:3000 '
+    `ssh -N -L ${activeHttpPort}:127.0.0.1:${activeHttpPort} `
   );
+  const winFirewallCmd = buildWindowsPhonePairingFirewallCommand(activeHttpPort);
+  const winShowIpCmd = buildWindowsShowIpUrlsCommand(activeHttpPort);
+  const probeCandidates = isWin ? DEFAULT_WINDOWS_PROBE_CANDIDATES : DEFAULT_PI5_PROBE_CANDIDATES;
   const hostValid = isAllowedPi5LinkHost(config.host);
-  const isPi5Ready = Boolean(presence?.online && presence?.sshAvailable);
+  const isPi5Ready = Boolean(
+    presence?.online && (isWin ? presence?.httpReady || presence?.sshAvailable : presence?.sshAvailable)
+  );
   const statusSummary = buildPi5ConnectionStatusSummary({
     mode,
     presence,
     isProbing,
     sshPort: activeSshPort,
+    targetKind,
   });
   const osGuide = buildOfflineOsSetupGuide(guideTarget);
+
+  const handleSwitchTarget = (nextTarget: HostLinkTargetKind) => {
+    if (nextTarget === targetKind) return;
+    if (nextTarget === 'windows') {
+      onUpdateConfig({
+        targetKind: 'windows',
+        host: DEFAULT_WINDOWS_LINK_HOST,
+        sshUser: config.sshUser === 'platypi' ? 'Administrator' : config.sshUser,
+      });
+      setGuideTarget('windows-pc');
+    } else {
+      onUpdateConfig({
+        targetKind: 'pi5',
+        host: '10.42.0.1',
+        sshUser: config.sshUser === 'Administrator' ? 'platypi' : config.sshUser,
+      });
+      setGuideTarget('pi-os');
+    }
+  };
+
+  const handleCopyText = async (text: string, setter: (v: boolean) => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setter(true);
+      window.setTimeout(() => setter(false), 1800);
+    } catch {
+      setter(false);
+    }
+  };
 
   const handleCopySsh = async () => {
     try {
@@ -121,18 +171,22 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
       data-testid="pi5-ssh-link-popup"
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-xl bg-[#0F141B] border border-[#24303D] rounded-xl overflow-hidden shadow-2xl">
+      <div className="w-full max-w-xl max-h-[92dvh] flex flex-col bg-[#0F141B] border border-[#24303D] rounded-xl overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-4 bg-[#11161D] border-b border-[#24303D] flex items-start justify-between gap-3">
-          <div className="space-y-1">
+        <div className="px-5 py-4 bg-[#11161D] border-b border-[#24303D] flex items-start justify-between gap-3 shrink-0">
+          <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 text-xs font-mono">
-              <Server className="w-4 h-4 text-[#14B8A6]" aria-hidden="true" />
-              <span className="text-[#5EEAD4] font-semibold uppercase tracking-wider">
+              {isWin ? (
+                <Laptop className="w-4 h-4 text-[#14B8A6] shrink-0" aria-hidden="true" />
+              ) : (
+                <Server className="w-4 h-4 text-[#14B8A6] shrink-0" aria-hidden="true" />
+              )}
+              <span className="text-[#5EEAD4] font-semibold uppercase tracking-wider truncate">
                 {mode === 'linked-pi5-ssh'
-                  ? 'Linked to PlatyPi OS (Raspberry Pi 5)'
+                  ? `Linked to PlatyPi OS (${deviceLabel})`
                   : isPi5Ready
-                    ? 'Raspberry Pi 5 Online · SSH Link Available'
-                    : 'Android Standalone (Phone Wi-Fi) · Pi 5 SSH Link'}
+                    ? `${deviceLabel} Online · Ready to Link`
+                    : `Android Standalone · Link ${deviceShort}`}
               </span>
             </div>
             <h2
@@ -140,24 +194,57 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               className="text-base sm:text-lg font-display font-bold text-[#F8FAFC]"
             >
               {mode === 'linked-pi5-ssh'
-                ? 'PlatyPi OS SSH Bridge Active'
+                ? `${deviceShort} PlatyPi Bridge Active`
                 : isPi5Ready
-                  ? 'Link Android PlatyPi to Raspberry Pi 5 OS?'
-                  : 'Standalone Phone Mode & Optional Pi 5 SSH Link'}
+                  ? `Link Android PlatyPi to ${deviceLabel}?`
+                  : 'Link Android to Pi 5 or Windows PC'}
             </h2>
+            {/* Target Host Switcher */}
+            <div
+              role="group"
+              aria-label="Choose PlatyPi host to link"
+              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0B0F14] border border-[#24303D] pt-0.5"
+            >
+              <button
+                type="button"
+                data-testid="host-link-target-pi5"
+                onClick={() => handleSwitchTarget('pi5')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  !isWin
+                    ? 'bg-[#14B8A6] text-[#042F2E]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Server className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Raspberry Pi 5</span>
+              </button>
+              <button
+                type="button"
+                data-testid="host-link-target-windows"
+                onClick={() => handleSwitchTarget('windows')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  isWin
+                    ? 'bg-[#14B8A6] text-[#042F2E]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Laptop className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Windows PC (On the Go)</span>
+              </button>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Pi 5 SSH link dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1A232E] transition-colors"
+            aria-label="Close host link dialog"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1A232E] transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto overscroll-contain">
           {/* Live Status Readout */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3.5 rounded-lg bg-[#0B0F14] border border-[#1E293B] space-y-1">
@@ -167,13 +254,13 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               </div>
               <div className="text-xs font-semibold text-[#F8FAFC]">
                 {mode === 'linked-pi5-ssh'
-                  ? 'Linked to Pi 5 PlatyPi OS'
+                  ? `Linked to ${deviceLabel}`
                   : '100% Standalone (Phone Wi-Fi Ready)'}
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {mode === 'linked-pi5-ssh'
-                  ? 'Phone cockpit is bridged to your Pi 5 over SSH & local network.'
-                  : 'Runs independently offline or on your phone Wi-Fi—no Pi 5 required.'}
+                  ? `Phone cockpit is bridged to your ${deviceShort} over ${isWin ? 'Wi-Fi / Hotspot / Tailscale' : 'SSH & local network'}.`
+                  : `Runs independently offline or on your phone Wi-Fi—no ${deviceShort} required.`}
               </p>
               {onOpenPhoneDisplayConsole && (
                 <button
@@ -186,7 +273,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#14B8A6]/60 bg-[#0B2A27] hover:bg-[#0E3632] text-[11px] font-semibold text-[#5EEAD4] transition-colors"
                 >
                   <MonitorSmartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Use Phone as Pi 5 Screen</span>
+                  <span>Use Phone as {deviceShort} Screen</span>
                 </button>
               )}
             </div>
@@ -194,7 +281,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
             <div className="p-3.5 rounded-lg bg-[#0B0F14] border border-[#1E293B] space-y-1">
               <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase text-slate-400">
                 <Wifi className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
-                <span>Pi 5 SSH Discovery</span>
+                <span>{deviceShort} Discovery</span>
               </div>
               <div
                 data-testid="pi5-ssh-popup-status"
@@ -262,17 +349,62 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
             </div>
           </div>
 
-          {/* Target Pi 5 Host & SSH Settings */}
+          {/* Windows PC Firewall & IP Helpers when linking Windows */}
+          {isWin && (
+            <div
+              data-testid="windows-link-helper-box"
+              className="p-3.5 rounded-lg bg-[#08151A] border border-[#14B8A6]/40 space-y-2"
+            >
+              <div className="text-[11px] font-mono uppercase tracking-wider text-[#5EEAD4]">
+                Windows PC Setup (Run in Admin PowerShell)
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300">Allow Android Link (TCP :{activeHttpPort})</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(winFirewallCmd, setCopiedFw)}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white"
+                  >
+                    {copiedFw ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedFw ? 'Copied' : 'Copy Rule'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-slate-200 bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
+                  {winFirewallCmd}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300">Show Your PC Pairing URLs (LAN / Hotspot / Tailscale)</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(winShowIpCmd, setCopiedIpCmd)}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38BDF8] hover:text-white"
+                  >
+                    {copiedIpCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedIpCmd ? 'Copied' : 'Copy Cmd'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-[#38BDF8] bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
+                  {winShowIpCmd}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Target Host & SSH Settings */}
           <div className="space-y-2.5 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-200">
-                Pi 5 Target Address &amp; SSH Credentials
+                {deviceShort} Target Address &amp; Credentials
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                {DEFAULT_PI5_PROBE_CANDIDATES.map((preset) => (
+                {probeCandidates.map((preset) => (
                   <button
                     key={preset.host}
                     type="button"
+                    data-testid={`host-preset-${preset.host}`}
                     onClick={() => onUpdateConfig({ host: preset.host })}
                     className={`px-2 py-1 rounded text-[11px] font-mono border transition-colors ${
                       config.host === preset.host
@@ -287,19 +419,19 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <div className="sm:col-span-6">
+              <div className="sm:col-span-5">
                 <label
                   htmlFor="pi5-ssh-host-input"
                   className="block text-[11px] font-mono text-slate-400 mb-1 whitespace-nowrap"
                 >
-                  Pi 5 Host / IP (.local or LAN)
+                  {isWin ? 'PC Host / IP / Tailscale' : 'Pi 5 Host / IP (.local or LAN)'}
                 </label>
                 <input
                   id="pi5-ssh-host-input"
                   type="text"
                   value={config.host}
                   onChange={(e) => onUpdateConfig({ host: e.target.value })}
-                  placeholder="10.42.0.1"
+                  placeholder={isWin ? '192.168.137.1 or 100.x.y.z' : '10.42.0.1'}
                   className={`w-full px-3 py-1.5 rounded-lg bg-[#0B0F14] border text-xs font-mono text-[#F8FAFC] focus:outline-none ${
                     hostValid
                       ? 'border-[#24303D] focus:border-[#14B8A6]'
@@ -307,20 +439,39 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   }`}
                 />
               </div>
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-3">
                 <label
                   htmlFor="pi5-ssh-user-input"
                   className="block text-[11px] font-mono text-slate-400 mb-1"
                 >
-                  SSH User
+                  {isWin ? 'Win User' : 'SSH User'}
                 </label>
                 <input
                   id="pi5-ssh-user-input"
                   type="text"
                   value={config.sshUser}
                   onChange={(e) => onUpdateConfig({ sshUser: e.target.value })}
-                  placeholder="platypi"
+                  placeholder={isWin ? 'Administrator' : 'platypi'}
                   className="w-full px-3 py-1.5 rounded-lg bg-[#0B0F14] border border-[#24303D] focus:border-[#14B8A6] text-xs font-mono text-[#F8FAFC] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="pi5-http-port-input"
+                  className="block text-[11px] font-mono text-slate-400 mb-1"
+                >
+                  Web Port
+                </label>
+                <input
+                  id="pi5-http-port-input"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={config.httpPort}
+                  onChange={(e) =>
+                    onUpdateConfig({ httpPort: Number(e.target.value) || 3000 })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0F14] border border-[#24303D] focus:border-[#14B8A6] text-xs font-mono text-[#F8FAFC] focus:outline-none tabular-nums"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -328,7 +479,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   htmlFor="pi5-ssh-port-input"
                   className="block text-[11px] font-mono text-slate-400 mb-1"
                 >
-                  Port
+                  SSH Port
                 </label>
                 <input
                   id="pi5-ssh-port-input"
@@ -346,7 +497,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
 
             {!hostValid && (
               <p className="text-[11px] text-rose-400 font-mono">
-                Enter a local Pi 5 address (10.42.0.1, 10.55.0.1, 192.168.x.x, or platypi.local).
+                Enter a private LAN IP, Hotspot (10.42.0.1 / 192.168.137.1), Tailscale VPN (100.64.x.x or *.ts.net), or .local hostname.
               </p>
             )}
 
@@ -358,7 +509,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   onChange={(e) => onUpdateConfig({ autoWatchPi5: e.target.checked })}
                   className="rounded border-[#334155] bg-[#0B0F14] accent-[#14B8A6]"
                 />
-                <span>Auto pop-up when Pi 5 comes online with SSH available</span>
+                <span>Auto pop-up when {deviceShort} comes online</span>
               </label>
 
               <div className="flex items-center gap-2">
@@ -374,7 +525,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5 text-[#5EEAD4]" />
                   )}
-                  <span>Scan Pi 5</span>
+                  <span>Scan {deviceShort}</span>
                 </button>
                 {!isPi5Ready && mode === 'standalone-wifi' && (
                   <button
@@ -445,7 +596,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               onClick={() => setShowOsGuide((v) => !v)}
               className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#11161D] transition-colors"
             >
-              <span>OS Setup Guide (Pi 5 · Android APK · Linux/Kali)</span>
+              <span>OS Setup Guide (Pi 5 · Windows PC · Android APK · Linux/Kali)</span>
               <span className="font-mono text-[11px] text-[#5EEAD4]">
                 {showOsGuide ? 'Hide' : 'Show Steps'}
               </span>
@@ -456,6 +607,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   {(
                     [
                       { id: 'pi-os', label: 'Pi 5 (PlatyPi OS)' },
+                      { id: 'windows-pc', label: 'Windows PC (On the Go)' },
                       { id: 'android-apk', label: 'Android APK' },
                       { id: 'linux-kali', label: 'Linux / Kali / Termux' },
                     ] as const
@@ -486,14 +638,14 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 bg-[#11161D] border-t border-[#24303D] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-5 py-3 bg-[#11161D] border-t border-[#24303D] flex flex-wrap items-center justify-between gap-2 shrink-0">
           {mode === 'linked-pi5-ssh' ? (
             <>
               <button
                 type="button"
                 data-testid="pi5-ssh-popup-unlink-btn"
                 onClick={onUnlinkPi5}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#334155] bg-[#0B0F14] hover:border-amber-400/60 text-xs font-semibold text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#334155] bg-[#0B0F14] hover:border-amber-400/60 text-xs font-semibold text-slate-200 whitespace-nowrap"
               >
                 <Unlink className="w-3.5 h-3.5 text-amber-400" />
                 <span>Unlink (Return to Phone Standalone)</span>
@@ -501,7 +653,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               <button
                 type="button"
                 onClick={() => onLinkToPi5(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold whitespace-nowrap"
               >
                 <Terminal className="w-3.5 h-3.5" />
                 <span>Open SSH in Kali CLI</span>
@@ -513,9 +665,9 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                 type="button"
                 data-testid="pi5-ssh-popup-standalone-btn"
                 onClick={onStayStandalone}
-                className="px-3.5 py-2 rounded-lg border border-[#334155] bg-[#0B0F14] hover:border-[#475569] text-xs font-semibold text-slate-200"
+                className="px-3 py-2 rounded-lg border border-[#334155] bg-[#0B0F14] hover:border-[#475569] text-xs font-semibold text-slate-200 whitespace-nowrap"
               >
-                Stay Standalone (Phone Wi-Fi)
+                Stay Standalone
               </button>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -523,20 +675,20 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   data-testid="pi5-ssh-popup-link-cli-btn"
                   disabled={!hostValid}
                   onClick={() => onLinkToPi5(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] text-xs font-semibold disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
                 >
                   <Terminal className="w-3.5 h-3.5" />
-                  <span>Link + Open SSH</span>
+                  <span>Link + SSH</span>
                 </button>
                 <button
                   type="button"
                   data-testid="pi5-ssh-popup-link-btn"
                   disabled={!hostValid}
                   onClick={() => onLinkToPi5(false)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold disabled:opacity-50 whitespace-nowrap"
                 >
                   <Link2 className="w-3.5 h-3.5" />
-                  <span>Link to PlatyPi OS</span>
+                  <span>Link to {deviceShort}</span>
                 </button>
               </div>
             </>

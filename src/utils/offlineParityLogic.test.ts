@@ -9,6 +9,7 @@ import {
 
 test('OFFLINE_SHIMMED_ENDPOINTS covers Pi 5 link, driver, and hardware scan routes', () => {
   assert.ok(OFFLINE_SHIMMED_ENDPOINTS.includes('/api/pi5-os/ssh-probe'));
+  assert.ok(OFFLINE_SHIMMED_ENDPOINTS.includes('/api/host-link/info'));
   assert.ok(OFFLINE_SHIMMED_ENDPOINTS.includes('/api/pi5-os/health'));
   assert.ok(OFFLINE_SHIMMED_ENDPOINTS.includes('/api/pi5-os/repos-status'));
   assert.ok(OFFLINE_SHIMMED_ENDPOINTS.includes('/api/drivers/probe'));
@@ -63,8 +64,8 @@ test('buildOfflinePi5ProbePayload strictly reports offline and not detected (no 
   assert.match(payload.statusNote, /not detected/i);
 });
 
-test('buildOfflineOsSetupGuide returns clear steps for Android APK, Pi OS, and Linux/Kali', () => {
-  for (const target of ['android-apk', 'pi-os', 'linux-kali'] as const) {
+test('buildOfflineOsSetupGuide returns clear steps for Android APK, Pi OS, Linux/Kali, and Windows PC', () => {
+  for (const target of ['android-apk', 'pi-os', 'linux-kali', 'windows-pc'] as const) {
     const guide = buildOfflineOsSetupGuide(target);
     assert.equal(guide.target, target);
     assert.ok(guide.title.length > 0);

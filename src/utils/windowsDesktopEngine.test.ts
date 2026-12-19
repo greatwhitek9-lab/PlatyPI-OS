@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildWindowsBatchLauncher,
   buildWindowsElectronWrapperFiles,
+  buildWindowsEnableOpenSshCommand,
   buildWindowsInstallScript,
   buildWindowsKitDownloadPath,
   buildWindowsNativeLauncherScript,
+  buildWindowsPhonePairingFirewallCommand,
   buildWindowsPowerShellOneLiner,
   buildWindowsReadmeMarkdown,
+  buildWindowsShowIpUrlsCommand,
   buildWindowsUninstallScript,
   DEFAULT_WINDOWS_APP_CONFIG,
   normalizeWindowsAppConfig,
@@ -61,6 +64,8 @@ describe('windowsDesktopEngine', () => {
     assert.match(ps, /distReady/);
     assert.match(ps, /TcpListener/);
     assert.match(ps, /https:\/\/online\.platypi\.test/);
+    assert.match(ps, /\[Android Link\] http:\/\//);
+    assert.match(ps, /100\\\.\(6\[4-9\]/);
     assert.ok(!ps.includes('\n\n') && ps.includes('\r\n'));
   });
 
@@ -127,5 +132,23 @@ describe('windowsDesktopEngine', () => {
     assert.match(cmdOnline, /https:\/\/online\.platypi\.test\/api\/installer\/windows/);
 
     assert.ok(WINDOWS_APP_CAPABILITIES.length >= 5);
+  });
+
+  it('builds sanitized PowerShell helpers for Android-to-Windows pairing on the go', () => {
+    const fw = buildWindowsPhonePairingFirewallCommand(3456);
+    assert.match(fw, /New-NetFirewallRule/);
+    assert.match(fw, /LocalPort 3456/);
+    assert.match(fw, /Profile Private/);
+
+    const fwFallback = buildWindowsPhonePairingFirewallCommand(22);
+    assert.match(fwFallback, /LocalPort 3000/);
+
+    const showIps = buildWindowsShowIpUrlsCommand(3456);
+    assert.match(showIps, /Get-NetIPAddress -AddressFamily IPv4/);
+    assert.match(showIps, /:3456\/\?touch=1&kiosk=1/);
+
+    const sshCmd = buildWindowsEnableOpenSshCommand();
+    assert.match(sshCmd, /OpenSSH\.Server/);
+    assert.match(sshCmd, /Start-Service sshd/);
   });
 });

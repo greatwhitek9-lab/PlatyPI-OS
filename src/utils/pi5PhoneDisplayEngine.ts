@@ -15,10 +15,16 @@ import {
   clampPort,
   isAllowedPi5LinkHost,
   sanitizeSshUsername,
+  type HostLinkTargetKind,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
   type Pi5TransportKind,
 } from './pi5SshLinkEngine';
+import {
+  buildWindowsEnableOpenSshCommand,
+  buildWindowsPhonePairingFirewallCommand,
+  buildWindowsShowIpUrlsCommand,
+} from './windowsDesktopEngine';
 
 export type PhoneDisplayProfileId =
   | 'handheld-portrait'
@@ -112,6 +118,59 @@ export const HEADLESS_TRANSPORT_PRESETS: HeadlessTransportPreset[] = [
   },
 ];
 
+export const WINDOWS_TRANSPORT_PRESETS: HeadlessTransportPreset[] = [
+  {
+    id: 'win-hotspot',
+    host: '192.168.137.1',
+    label: 'Windows Mobile Hotspot (No Router)',
+    shortLabel: 'PC Hotspot',
+    summary:
+      'Turn on Windows Settings → Network → Mobile hotspot and join it from your Android phone while traveling.',
+    steps: [
+      'Open PlatyPi.exe on Windows with "LAN Access" enabled in Device & OS → Windows App.',
+      'Enable Windows Mobile Hotspot (default gateway IP is 192.168.137.1) and connect your Android phone.',
+      'Tap Scan Windows PC below to connect directly to http://192.168.137.1:3000.',
+    ],
+    needsWifiRouter: false,
+  },
+  {
+    id: 'win-tailscale',
+    host: '100.64.0.1',
+    label: 'Tailscale / Mesh VPN (Anywhere 4G/5G)',
+    shortLabel: 'Tailscale VPN',
+    summary:
+      'Use your Windows PC PlatyPi workspace from anywhere on cell data or hotel Wi-Fi over an encrypted private mesh VPN — zero port forwarding.',
+    steps: [
+      'Install Tailscale on both your Windows PC and Android phone and sign into the same account.',
+      'Enter your PC’s real 100.x.y.z IP (or pc-name.tailnet.ts.net) in the host box.',
+      'Tap Scan Windows PC or save your PC URL to use PlatyPi seamlessly on the go.',
+    ],
+    needsWifiRouter: false,
+  },
+  {
+    id: 'win-lan-mdns',
+    host: 'desktop.local',
+    label: 'Home / Office Wi-Fi (mDNS)',
+    shortLabel: 'Wi-Fi LAN',
+    summary:
+      'Both your Android phone and Windows PC share the same trusted home, lab, or travel router Wi-Fi.',
+    steps: [
+      'Ensure PlatyPi.exe has "LAN Access" enabled and TCP 3000 allowed on Private Wi-Fi.',
+      'Connect your Android phone to the same Wi-Fi network as your Windows PC.',
+      'Tap Scan Windows PC using your PC hostname.local or LAN IPv4 (192.168.x.x).',
+    ],
+    needsWifiRouter: true,
+  },
+];
+
+export const HEADLESS_WINDOWS_CHECKLIST: string[] = [
+  'Launch PlatyPi.exe on Windows with "LAN Access" enabled (Device & OS → Windows App).',
+  'Allow inbound TCP port 3000 on Private networks using the one-line Windows Firewall PowerShell rule.',
+  'For traveling away from home Wi-Fi, install Tailscale on both Windows and Android and connect via your PC 100.x.y.z IP.',
+  'Turn ON "Keep Screen Awake" and "Fullscreen" on your phone when using the live Windows PC workspace.',
+  'Optional: enable Windows OpenSSH Server to tunnel securely or run PowerShell commands from Termux on Android.',
+];
+
 export const PHONE_DISPLAY_PROFILES: PhoneDisplayProfile[] = [
   {
     id: 'handheld-portrait',
@@ -179,11 +238,15 @@ export function buildPi5TouchKioskUrl(
  * unverified host as a connected live Pi 5 display.
  */
 export function resolveLivePi5ScreenAvailability(params: {
+  targetKind?: HostLinkTargetKind;
   mode: PhoneLinkMode;
   presence: Pi5OnlinePresence | null;
   host: string;
   httpPort: number;
 }): LivePi5ScreenAvailability {
+  const target: HostLinkTargetKind = params.targetKind ?? params.presence?.targetKind ?? 'pi5';
+  const isWin = target === 'windows';
+  const deviceLabel = isWin ? 'Windows PC' : 'Pi 5';
   const activeHost = params.presence?.host || params.host;
   const activePort = params.presence?.httpPort || params.httpPort;
   const liveScreenUrl = buildPi5TouchKioskUrl(activeHost, activePort, {
@@ -196,8 +259,9 @@ export function resolveLivePi5ScreenAvailability(params: {
       canOpenLiveScreen: false,
       isSimulatedPreview: false,
       statusLabel: 'Offline APK — Local Cockpit Active',
-      reason:
-        'No live Pi 5 host bridge was detected. Use the built-in phone cockpit offline, or connect via USB-C/Wi-Fi + Termux SSH tunnel.',
+      reason: isWin
+        ? 'No live Windows PC bridge was detected from offline APK. Join PC Wi-Fi/Hotspot/Tailscale and open the PC URL directly, or use Termux SSH tunnel.'
+        : 'No live Pi 5 host bridge was detected. Use the built-in phone cockpit offline, or connect via USB-C/Wi-Fi + Termux SSH tunnel.',
       liveScreenUrl,
     };
   }
@@ -207,8 +271,9 @@ export function resolveLivePi5ScreenAvailability(params: {
       canOpenLiveScreen: false,
       isSimulatedPreview: true,
       statusLabel: 'Preview Mode Only (Not Physically Detected)',
-      reason:
-        'Simulated presence is active for testing layout. Physically power and link your Pi 5 before opening the live dashboard URL.',
+      reason: isWin
+        ? 'Simulated presence is active for testing layout. Start PlatyPi.exe on Windows with LAN Access enabled before opening the live screen URL.'
+        : 'Simulated presence is active for testing layout. Physically power and link your Pi 5 before opening the live dashboard URL.',
       liveScreenUrl,
     };
   }
@@ -217,8 +282,10 @@ export function resolveLivePi5ScreenAvailability(params: {
     return {
       canOpenLiveScreen: true,
       isSimulatedPreview: false,
-      statusLabel: `Pi 5 Touch Screen Ready (${activeHost}:${clampPort(activePort, 3000)})`,
-      reason: 'Pi 5 responded on the local network. Open the live touch dashboard directly on your phone.',
+      statusLabel: `${deviceLabel} Touch Screen Ready (${activeHost}:${clampPort(activePort, 3000)})`,
+      reason: isWin
+        ? 'Your Windows PC running PlatyPi OS responded on the network. Open the live Windows workspace right on your phone.'
+        : 'Pi 5 responded on the local network. Open the live touch dashboard directly on your phone.',
       liveScreenUrl,
     };
   }
@@ -227,8 +294,8 @@ export function resolveLivePi5ScreenAvailability(params: {
     return {
       canOpenLiveScreen: false,
       isSimulatedPreview: false,
-      statusLabel: 'Pi 5 SSH Ready (Dashboard Not Responding Yet)',
-      reason: `SSH is reachable at ${activeHost}, but HTTP port ${clampPort(activePort, 3000)} did not respond yet. Start the PlatyPi service or use the SSH tunnel command.`,
+      statusLabel: `${deviceLabel} SSH Ready (Dashboard Not Responding Yet)`,
+      reason: `SSH is reachable at ${activeHost}, but HTTP port ${clampPort(activePort, 3000)} did not respond yet. Start ${isWin ? 'PlatyPi.exe with LAN Access' : 'the PlatyPi service'} or use the SSH tunnel command.`,
       liveScreenUrl,
     };
   }
@@ -236,11 +303,81 @@ export function resolveLivePi5ScreenAvailability(params: {
   return {
     canOpenLiveScreen: false,
     isSimulatedPreview: false,
-    statusLabel: 'Pi 5 Not Detected',
-    reason:
-      'No Pi 5 responded yet on USB-C (10.55.0.1), Hotspot (10.42.0.1), or LAN (.local). You can keep using this phone standalone until your Pi 5 is plugged in.',
+    statusLabel: `${deviceLabel} Not Detected`,
+    reason: isWin
+      ? 'No Windows PC responded yet on Mobile Hotspot (192.168.137.1), Tailscale VPN, or LAN (.local). Keep using this phone standalone until your PC is reachable.'
+      : 'No Pi 5 responded yet on USB-C (10.55.0.1), Hotspot (10.42.0.1), or LAN (.local). You can keep using this phone standalone until your Pi 5 is plugged in.',
     liveScreenUrl,
   };
+}
+
+/**
+ * Generates copyable, safe operator commands for linking an Android phone to a
+ * Windows PC running PlatyPi OS on the go (LAN, Mobile Hotspot, or Tailscale VPN).
+ */
+export function buildWindowsOnTheGoCommands(params: {
+  host: string;
+  sshUser: string;
+  sshPort: number;
+  httpPort: number;
+}): HeadlessOperatorCommand[] {
+  const safeHost = isAllowedPi5LinkHost(params.host)
+    ? params.host.trim().toLowerCase()
+    : '192.168.137.1';
+  const safeUser = sanitizeSshUsername(params.sshUser || 'Administrator');
+  const safeSshPort = clampPort(params.sshPort, 22);
+  const safeHttpPort = clampPort(params.httpPort, 3000);
+  const sshCmd = buildPi5SshCommand(safeHost, safeUser, safeSshPort);
+  const sshTunnelCmd = sshCmd.replace(
+    /^ssh\s+/,
+    `ssh -N -L ${safeHttpPort}:127.0.0.1:${safeHttpPort} `
+  );
+
+  return [
+    {
+      id: 'win-firewall',
+      title: 'Windows Firewall: Allow Android Link',
+      purpose: `Run in Admin PowerShell on your PC to allow phone connections on Private Wi-Fi (TCP ${safeHttpPort}).`,
+      command: buildWindowsPhonePairingFirewallCommand(safeHttpPort),
+      category: 'connect',
+    },
+    {
+      id: 'win-show-ips',
+      title: 'Show Windows PC Pairing URLs',
+      purpose: 'Print your PC’s real Wi-Fi LAN, Mobile Hotspot, and Tailscale VPN links for Android.',
+      command: buildWindowsShowIpUrlsCommand(safeHttpPort),
+      category: 'status',
+    },
+    {
+      id: 'win-tailscale-status',
+      title: 'Tailscale VPN IP (On the Go Anywhere)',
+      purpose: 'Get your PC’s encrypted 100.x.y.z IP so your phone works over 4G/5G anywhere.',
+      command: 'tailscale ip -4',
+      category: 'connect',
+    },
+    {
+      id: 'win-enable-ssh',
+      title: 'Enable Windows OpenSSH Server (Optional)',
+      purpose: 'Run in Admin PowerShell if you want encrypted SSH tunnels and remote CLI from Termux.',
+      command: buildWindowsEnableOpenSshCommand(),
+      category: 'connect',
+      caution: 'Requires Administrator PowerShell on Windows 10/11.',
+    },
+    {
+      id: 'win-termux-tunnel',
+      title: 'Android Termux: Encrypted Tunnel to PC',
+      purpose: `Forward your Windows PC PlatyPi UI to http://127.0.0.1:${safeHttpPort}/?touch=1&kiosk=1`,
+      command: sshTunnelCmd,
+      category: 'connect',
+    },
+    {
+      id: 'win-ssh-shell',
+      title: 'Android Termux: Remote PC Shell',
+      purpose: 'Open an SSH session to your Windows PC over Wi-Fi, Hotspot, or Tailscale.',
+      command: sshCmd,
+      category: 'hardware',
+    },
+  ];
 }
 
 /**

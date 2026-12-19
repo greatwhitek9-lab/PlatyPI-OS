@@ -4,12 +4,15 @@ import {
   buildHeadlessPi5Commands,
   buildPi5TouchKioskUrl,
   buildTermuxHeadlessSetupScript,
+  buildWindowsOnTheGoCommands,
   HEADLESS_LAB_SHORTCUTS,
   HEADLESS_PI5_CHECKLIST,
   HEADLESS_TRANSPORT_PRESETS,
+  HEADLESS_WINDOWS_CHECKLIST,
   PHONE_DISPLAY_PROFILES,
   resolveAdaptivePi5PollPlan,
   resolveLivePi5ScreenAvailability,
+  WINDOWS_TRANSPORT_PRESETS,
 } from './pi5PhoneDisplayEngine.ts';
 import type { Pi5OnlinePresence } from './pi5SshLinkEngine.ts';
 
@@ -209,5 +212,54 @@ describe('pi5PhoneDisplayEngine', () => {
     assert.equal(PHONE_DISPLAY_PROFILES.length, 3);
     assert.equal(HEADLESS_LAB_SHORTCUTS.length, 6);
     assert.ok(HEADLESS_PI5_CHECKLIST.length >= 4);
+  });
+
+  it('supports Windows PC on-the-go presets, checklist, commands, and honest availability', () => {
+    assert.equal(WINDOWS_TRANSPORT_PRESETS.length, 3);
+    assert.ok(WINDOWS_TRANSPORT_PRESETS.some((t) => t.host === '192.168.137.1'));
+    assert.ok(WINDOWS_TRANSPORT_PRESETS.some((t) => t.host === '100.64.0.1'));
+    assert.ok(WINDOWS_TRANSPORT_PRESETS.some((t) => t.host === 'desktop.local'));
+    assert.ok(HEADLESS_WINDOWS_CHECKLIST.length >= 4);
+
+    const winCmds = buildWindowsOnTheGoCommands({
+      host: 'my-pc.tailnet.ts.net',
+      sshUser: 'Admin;whoami',
+      sshPort: 2222,
+      httpPort: 3200,
+    });
+    assert.ok(winCmds.length >= 5);
+    assert.match(winCmds.find((c) => c.id === 'win-firewall')!.command, /LocalPort 3200/);
+    assert.match(winCmds.find((c) => c.id === 'win-tailscale-status')!.command, /tailscale ip -4/);
+    assert.equal(
+      winCmds.find((c) => c.id === 'win-ssh-shell')!.command,
+      'ssh -p 2222 Adminwhoami@my-pc.tailnet.ts.net'
+    );
+
+    const winMissing = resolveLivePi5ScreenAvailability({
+      targetKind: 'windows',
+      mode: 'standalone-wifi',
+      presence: null,
+      host: '192.168.137.1',
+      httpPort: 3000,
+    });
+    assert.equal(winMissing.canOpenLiveScreen, false);
+    assert.equal(winMissing.statusLabel, 'Windows PC Not Detected');
+
+    const winLive = resolveLivePi5ScreenAvailability({
+      targetKind: 'windows',
+      mode: 'standalone-wifi',
+      presence: makePresence({
+        targetKind: 'windows',
+        online: true,
+        httpReady: true,
+        sshAvailable: false,
+        host: '100.64.0.1',
+      }),
+      host: '192.168.137.1',
+      httpPort: 3000,
+    });
+    assert.equal(winLive.canOpenLiveScreen, true);
+    assert.equal(winLive.liveScreenUrl, 'http://100.64.0.1:3000/?touch=1&kiosk=1');
+    assert.match(winLive.statusLabel, /Windows PC Touch Screen Ready/i);
   });
 });

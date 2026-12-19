@@ -1050,18 +1050,36 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
           history: []
         });
       }
+      if (url.indexOf('/api/host-link/info') === 0) {
+        return jsonResp({
+          ok: true,
+          offline: true,
+          platform: 'android',
+          hostname: 'android-offline',
+          port: 3000,
+          hostHeader: '',
+          pairingUrls: [],
+          checkedAt: new Date().toISOString()
+        });
+      }
       if (url.indexOf('/api/pi5-os/ssh-probe') === 0) {
         var reqBody = {};
         try {
           if (init && typeof init.body === 'string') reqBody = JSON.parse(init.body || '{}');
         } catch (e) {}
-        var pHost = (typeof reqBody.host === 'string' && reqBody.host.trim()) ? reqBody.host.trim().toLowerCase() : '10.42.0.1';
-        var pUser = (typeof reqBody.sshUser === 'string' && reqBody.sshUser.trim()) ? reqBody.sshUser.trim().replace(/[^a-zA-Z0-9._-]/g, '') : 'platypi';
+        var pTarget = reqBody.targetKind === 'windows' ? 'windows' : 'pi5';
+        var pDefaultHost = pTarget === 'windows' ? '192.168.137.1' : '10.42.0.1';
+        var pHost = (typeof reqBody.host === 'string' && reqBody.host.trim()) ? reqBody.host.trim().toLowerCase() : pDefaultHost;
+        var pDefaultUser = pTarget === 'windows' ? 'Administrator' : 'platypi';
+        var pUser = (typeof reqBody.sshUser === 'string' && reqBody.sshUser.trim()) ? reqBody.sshUser.trim().replace(/[^a-zA-Z0-9._-]/g, '') : pDefaultUser;
         var pSshPort = Number(reqBody.sshPort) || 22;
         var pHttpPort = Number(reqBody.httpPort) || 3000;
-        var pTransport = pHost === '10.42.0.1' ? 'pi5-hotspot' : (pHost === '10.55.0.1' ? 'pi5-usbgadget' : (pHost.slice(-6) === '.local' ? 'pi5-lan-mdns' : 'custom'));
+        var pTransport = pTarget === 'windows'
+          ? (pHost === '192.168.137.1' ? 'win-hotspot' : (pHost.slice(-7) === '.ts.net' ? 'win-tailscale' : (pHost.slice(-6) === '.local' ? 'win-lan-mdns' : 'custom')))
+          : (pHost === '10.42.0.1' ? 'pi5-hotspot' : (pHost === '10.55.0.1' ? 'pi5-usbgadget' : (pHost.slice(-6) === '.local' ? 'pi5-lan-mdns' : 'custom')));
         var pSshCmd = pSshPort === 22 ? ('ssh ' + pUser + '@' + pHost) : ('ssh -p ' + pSshPort + ' ' + pUser + '@' + pHost);
         return jsonResp({
+          targetKind: pTarget,
           online: false,
           sshAvailable: false,
           httpReady: false,
@@ -1075,7 +1093,9 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
           webUrl: 'http://' + pHost + ':' + pHttpPort,
           latencyMs: null,
           checkedAt: new Date().toISOString(),
-          statusNote: 'Device not detected from offline Android APK: direct TCP SSH probing requires the local PlatyPi bridge or Termux tunnel on the same Wi-Fi/USB-C network.'
+          statusNote: pTarget === 'windows'
+            ? 'Windows PC not detected from offline Android APK: join PC Hotspot/Wi-Fi/Tailscale, or open the PC URL directly.'
+            : 'Device not detected from offline Android APK: direct TCP SSH probing requires the local PlatyPi bridge or Termux tunnel on the same Wi-Fi/USB-C network.'
         });
       }
       if (url.indexOf('/api/pi5-os/health') === 0 || url.indexOf('/api/pi5-os/repos-status') === 0) {

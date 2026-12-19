@@ -7,12 +7,14 @@ import {
   Cpu,
   ExternalLink,
   HardDrive,
+  Laptop,
   Loader2,
   Maximize2,
   Minimize2,
   MonitorSmartphone,
   Radar,
   RefreshCw,
+  Server,
   Shield,
   SlidersHorizontal,
   Sun,
@@ -23,6 +25,8 @@ import {
 } from 'lucide-react';
 import {
   buildPi5ConnectionStatusSummary,
+  DEFAULT_WINDOWS_LINK_HOST,
+  type HostLinkTargetKind,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
   type Pi5SshLinkConfig,
@@ -30,11 +34,14 @@ import {
 import {
   buildHeadlessPi5Commands,
   buildTermuxHeadlessSetupScript,
+  buildWindowsOnTheGoCommands,
   HEADLESS_LAB_SHORTCUTS,
   HEADLESS_PI5_CHECKLIST,
   HEADLESS_TRANSPORT_PRESETS,
+  HEADLESS_WINDOWS_CHECKLIST,
   PHONE_DISPLAY_PROFILES,
   resolveLivePi5ScreenAvailability,
+  WINDOWS_TRANSPORT_PRESETS,
   type AdaptivePi5PollPlan,
   type HeadlessLabShortcut,
   type PhoneDisplayProfileId,
@@ -61,7 +68,7 @@ export interface Pi5PhoneDisplayConsoleProps {
   onOpenScreenFitModal: () => void;
   onOpenSshLinkModal: () => void;
   onToggleWakeLock: () => void;
-  onLaunchLiveTakeover?: (url: string, hostLabel: string) => void;
+  onLaunchLiveTakeover?: (url: string, hostLabel: string, deviceLabel?: string) => void;
 }
 
 const LAB_ICON_MAP: Record<HeadlessLabShortcut['id'], React.FC<{ className?: string }>> = {
@@ -76,10 +83,16 @@ const LAB_ICON_MAP: Record<HeadlessLabShortcut['id'], React.FC<{ className?: str
 /**
  * Clean inline SVG schematic for zero-HDMI first boot and USB-C / Hotspot / LAN wiring.
  */
-const HeadlessWiringDiagram: React.FC<{ activeHost: string }> = ({ activeHost }) => {
-  const isUsbC = activeHost === '10.55.0.1';
-  const isHotspot = activeHost === '10.42.0.1';
-  const isLan = !isUsbC && !isHotspot;
+const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLinkTargetKind }> = ({
+  activeHost,
+  targetKind,
+}) => {
+  const isWin = targetKind === 'windows';
+  const isFirst = isWin ? activeHost === '192.168.137.1' : activeHost === '10.55.0.1';
+  const isSecond = isWin
+    ? activeHost.startsWith('100.') || activeHost.endsWith('.ts.net')
+    : activeHost === '10.42.0.1';
+  const isThird = !isFirst && !isSecond;
 
   return (
     <div
@@ -87,89 +100,92 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string }> = ({ activeHost })
       className="rounded-lg bg-[#070A0F] border border-[#1E293B] p-2.5 overflow-hidden"
     >
       <svg
-        viewBox="0 0 460 116"
+        viewBox="0 0 492 116"
         role="img"
-        aria-label="Visual wiring diagram showing power to Raspberry Pi 5 and phone link over USB-C Direct, Wi-Fi Hotspot, or LAN"
+        aria-label={
+          isWin
+            ? 'Connection diagram showing Windows PC running PlatyPi OS linked to Android phone via Mobile Hotspot, Tailscale VPN, or LAN Wi-Fi'
+            : 'Visual wiring diagram showing power to Raspberry Pi 5 and phone link over USB-C Direct, Wi-Fi Hotspot, or LAN'
+        }
         className="w-full h-auto block"
       >
-        {/* Power Supply */}
+        {/* Left Node: Power (Pi 5) or Internet/VPN (Windows) */}
         <rect x="8" y="34" width="84" height="48" rx="8" fill="#11161D" stroke="#334155" strokeWidth="1.5" />
         <text x="50" y="54" textAnchor="middle" fill="#F8FAFC" fontSize="10" fontWeight="700" fontFamily="monospace">
-          USB-C PD
+          {isWin ? '4G / 5G' : 'USB-C PD'}
         </text>
-        <text x="50" y="69" textAnchor="middle" fill="#F59E0B" fontSize="9" fontFamily="monospace">
-          5V / 5A
+        <text x="50" y="69" textAnchor="middle" fill={isWin ? '#38BDF8' : '#F59E0B'} fontSize="9" fontFamily="monospace">
+          {isWin ? 'On the Go' : '5V / 5A'}
         </text>
 
-        {/* Power Arrow */}
-        <line x1="92" y1="58" x2="128" y2="58" stroke="#F59E0B" strokeWidth="2" strokeDasharray="4 3" />
-        <polygon points="128,54 136,58 128,62" fill="#F59E0B" />
+        <line x1="92" y1="58" x2="128" y2="58" stroke={isWin ? '#38BDF8' : '#F59E0B'} strokeWidth="2" strokeDasharray="4 3" />
+        <polygon points="128,54 136,58 128,62" fill={isWin ? '#38BDF8' : '#F59E0B'} />
 
-        {/* Raspberry Pi 5 (No HDMI) */}
+        {/* Center Host Box */}
         <rect x="136" y="18" width="128" height="80" rx="10" fill="#0D191B" stroke="#14B8A6" strokeWidth="1.8" />
         <text x="200" y="42" textAnchor="middle" fill="#5EEAD4" fontSize="11" fontWeight="700" fontFamily="monospace">
-          Raspberry Pi 5
+          {isWin ? 'Windows PC' : 'Raspberry Pi 5'}
         </text>
         <text x="200" y="57" textAnchor="middle" fill="#CBD5E1" fontSize="9" fontFamily="monospace">
-          PlatyPi OS · SSH :22
+          {isWin ? 'PlatyPi.exe · :3000' : 'PlatyPi OS · SSH :22'}
         </text>
         <text x="200" y="72" textAnchor="middle" fill="#94A3B8" fontSize="8.5" fontFamily="monospace">
-          No HDMI Needed
+          {isWin ? 'LAN Access ON' : 'No HDMI Needed'}
         </text>
         <rect x="164" y="80" width="72" height="12" rx="4" fill="#11161D" stroke="#24303D" />
         <text x="200" y="89" textAnchor="middle" fill="#38BDF8" fontSize="7.5" fontFamily="monospace">
-          microSD / NVMe
+          {isWin ? 'Win 10 / 11 x64' : 'microSD / NVMe'}
         </text>
 
-        {/* 3 Link Paths */}
+        {/* 3 Link Paths with generous spacing */}
         <line
           x1="264"
           y1="34"
-          x2="348"
+          x2="380"
           y2="34"
-          stroke={isUsbC ? '#14B8A6' : '#334155'}
-          strokeWidth={isUsbC ? 2.8 : 1.3}
+          stroke={isFirst ? '#14B8A6' : '#334155'}
+          strokeWidth={isFirst ? 2.8 : 1.3}
         />
-        <text x="306" y="28" textAnchor="middle" fill={isUsbC ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isUsbC ? '700' : '400'} fontFamily="monospace">
-          USB-C 10.55.0.1
+        <text x="322" y="27" textAnchor="middle" fill={isFirst ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isFirst ? '700' : '400'} fontFamily="monospace">
+          {isWin ? 'Hotspot .137.1' : 'USB-C 10.55.0.1'}
         </text>
 
         <line
           x1="264"
           y1="58"
-          x2="348"
+          x2="380"
           y2="58"
-          stroke={isHotspot ? '#14B8A6' : '#334155'}
-          strokeWidth={isHotspot ? 2.8 : 1.3}
+          stroke={isSecond ? '#14B8A6' : '#334155'}
+          strokeWidth={isSecond ? 2.8 : 1.3}
           strokeDasharray="4 3"
         />
-        <text x="306" y="52" textAnchor="middle" fill={isHotspot ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isHotspot ? '700' : '400'} fontFamily="monospace">
-          Wi-Fi 10.42.0.1
+        <text x="322" y="51" textAnchor="middle" fill={isSecond ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isSecond ? '700' : '400'} fontFamily="monospace">
+          {isWin ? 'Tailscale 100.x' : 'Wi-Fi 10.42.0.1'}
         </text>
 
         <line
           x1="264"
           y1="82"
-          x2="348"
+          x2="380"
           y2="82"
-          stroke={isLan ? '#14B8A6' : '#334155'}
-          strokeWidth={isLan ? 2.8 : 1.3}
+          stroke={isThird ? '#14B8A6' : '#334155'}
+          strokeWidth={isThird ? 2.8 : 1.3}
           strokeDasharray="2 3"
         />
-        <text x="306" y="96" textAnchor="middle" fill={isLan ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isLan ? '700' : '400'} fontFamily="monospace">
-          LAN platypi.local
+        <text x="322" y="96" textAnchor="middle" fill={isThird ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isThird ? '700' : '400'} fontFamily="monospace">
+          {isWin ? 'LAN desktop.local' : 'LAN platypi.local'}
         </text>
 
         {/* Android Phone Touchscreen */}
-        <rect x="348" y="20" width="102" height="76" rx="12" fill="#11161D" stroke="#5EEAD4" strokeWidth="1.6" />
-        <rect x="357" y="30" width="84" height="52" rx="4" fill="#0B2A27" stroke="#14B8A6" strokeWidth="0.9" />
-        <text x="399" y="52" textAnchor="middle" fill="#5EEAD4" fontSize="9.5" fontWeight="700" fontFamily="monospace">
+        <rect x="380" y="20" width="102" height="76" rx="12" fill="#11161D" stroke="#5EEAD4" strokeWidth="1.6" />
+        <rect x="389" y="30" width="84" height="52" rx="4" fill="#0B2A27" stroke="#14B8A6" strokeWidth="0.9" />
+        <text x="431" y="52" textAnchor="middle" fill="#5EEAD4" fontSize="9.5" fontWeight="700" fontFamily="monospace">
           Android Phone
         </text>
-        <text x="399" y="66" textAnchor="middle" fill="#CBD5E1" fontSize="8" fontFamily="monospace">
-          Touch Display
+        <text x="431" y="66" textAnchor="middle" fill="#CBD5E1" fontSize="8" fontFamily="monospace">
+          {isWin ? 'On-the-Go UI' : 'Touch Display'}
         </text>
-        <circle cx="399" cy="89" r="2.2" fill="#64748B" />
+        <circle cx="431" cy="89" r="2.2" fill="#64748B" />
       </svg>
     </div>
   );
@@ -217,6 +233,10 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
 
   if (!open) return null;
 
+  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  const isWin = targetKind === 'windows';
+  const deviceLabel = isWin ? 'Windows PC' : 'Raspberry Pi 5';
+  const deviceShort = isWin ? 'Windows PC' : 'Pi 5';
   const activeHost = presence?.host || config.host;
   const activeSshUser = presence?.sshUser || config.sshUser;
   const activeSshPort = presence?.sshPort || config.sshPort;
@@ -227,29 +247,40 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
     presence,
     isProbing,
     sshPort: activeSshPort,
+    targetKind,
   });
 
   const screenAvailability = resolveLivePi5ScreenAvailability({
+    targetKind,
     mode,
     presence,
     host: config.host,
     httpPort: config.httpPort,
   });
 
+  const transportPresets = isWin ? WINDOWS_TRANSPORT_PRESETS : HEADLESS_TRANSPORT_PRESETS;
   const selectedTransport =
-    HEADLESS_TRANSPORT_PRESETS.find((t) => t.host === config.host) ||
-    HEADLESS_TRANSPORT_PRESETS[0];
+    transportPresets.find((t) => t.host === config.host) || transportPresets[0];
 
   const activeProfile =
     PHONE_DISPLAY_PROFILES.find((p) => p.id === selectedProfile) ||
     PHONE_DISPLAY_PROFILES[0];
 
-  const commands = buildHeadlessPi5Commands({
-    host: activeHost,
-    sshUser: activeSshUser,
-    sshPort: activeSshPort,
-    httpPort: activeHttpPort,
-  });
+  const commands = isWin
+    ? buildWindowsOnTheGoCommands({
+        host: activeHost,
+        sshUser: activeSshUser,
+        sshPort: activeSshPort,
+        httpPort: activeHttpPort,
+      })
+    : buildHeadlessPi5Commands({
+        host: activeHost,
+        sshUser: activeSshUser,
+        sshPort: activeSshPort,
+        httpPort: activeHttpPort,
+      });
+
+  const checklist = isWin ? HEADLESS_WINDOWS_CHECKLIST : HEADLESS_PI5_CHECKLIST;
 
   const termuxScript = buildTermuxHeadlessSetupScript({
     host: activeHost,
@@ -257,6 +288,23 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
     sshPort: activeSshPort,
     httpPort: activeHttpPort,
   });
+
+  const handleSwitchTarget = (nextTarget: HostLinkTargetKind) => {
+    if (nextTarget === targetKind) return;
+    if (nextTarget === 'windows') {
+      onUpdateConfig({
+        targetKind: 'windows',
+        host: DEFAULT_WINDOWS_LINK_HOST,
+        sshUser: config.sshUser === 'platypi' ? 'Administrator' : config.sshUser,
+      });
+    } else {
+      onUpdateConfig({
+        targetKind: 'pi5',
+        host: '10.42.0.1',
+        sshUser: config.sshUser === 'Administrator' ? 'platypi' : config.sshUser,
+      });
+    }
+  };
 
   const handleCopyText = async (id: string, text: string) => {
     try {
@@ -311,25 +359,55 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
     >
       <div className="w-full max-w-2xl md:max-w-5xl bg-[#0F141B] border border-[#24303D] rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Compact Monitor Header */}
-        <div className="px-4 py-2.5 sm:px-5 sm:py-3 bg-[#11161D] border-b border-[#24303D] flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-            <div className="flex items-center gap-2">
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3 bg-[#11161D] border-b border-[#24303D] flex items-start sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="flex items-center gap-2 min-w-0">
               <MonitorSmartphone className="w-4 h-4 text-[#5EEAD4] shrink-0" aria-hidden="true" />
               <h2
                 id="pi5-phone-screen-title"
-                className="text-sm sm:text-base font-display font-bold text-[#F8FAFC] whitespace-nowrap"
+                className="text-sm sm:text-base font-display font-bold text-[#F8FAFC] whitespace-nowrap truncate"
               >
-                Pi 5 Phone Screen
+                {isWin ? 'Windows PC Phone Screen' : 'Pi 5 Phone Screen'}
               </h2>
             </div>
-            <span
-              data-testid="pi5-adaptive-poll-badge"
-              title={adaptivePollPlan.reason}
-              className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-300 bg-[#0B0F14] border border-[#24303D] rounded px-2 py-0.5 whitespace-nowrap"
-            >
-              <BatteryCharging className="w-3 h-3 text-[#5EEAD4] shrink-0" aria-hidden="true" />
-              <span>{adaptivePollPlan.label}</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Choose host target for phone display"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0B0F14] border border-[#24303D]"
+              >
+                <button
+                  type="button"
+                  data-testid="phone-screen-target-pi5"
+                  onClick={() => handleSwitchTarget('pi5')}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                    !isWin ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Server className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Pi 5</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="phone-screen-target-windows"
+                  onClick={() => handleSwitchTarget('windows')}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                    isWin ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Laptop className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Windows PC</span>
+                </button>
+              </div>
+              <span
+                data-testid="pi5-adaptive-poll-badge"
+                title={adaptivePollPlan.reason}
+                className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-300 bg-[#0B0F14] border border-[#24303D] rounded px-2 py-0.5 whitespace-nowrap"
+              >
+                <BatteryCharging className="w-3 h-3 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                <span>{adaptivePollPlan.label}</span>
+              </span>
+            </div>
           </div>
           <button
             type="button"
@@ -359,7 +437,7 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-                    Pi 5 Connection Status
+                    {deviceShort} Connection Status
                   </div>
                   <div
                     data-testid="pi5-phone-status-headline"
@@ -386,7 +464,7 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
                   )}
-                  <span>Scan Pi 5</span>
+                  <span>Scan {deviceShort}</span>
                 </button>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
@@ -402,14 +480,15 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                         onClick={() => {
                           onLaunchLiveTakeover(
                             screenAvailability.liveScreenUrl,
-                            `${activeHost}:${activeHttpPort}`
+                            `${activeHost}:${activeHttpPort}`,
+                            deviceLabel
                           );
                           onClose();
                         }}
                         className="min-h-[42px] px-3.5 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold inline-flex items-center gap-1.5"
                       >
                         <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Launch Full-Screen Pi 5</span>
+                        <span>Launch Full-Screen {deviceShort}</span>
                       </button>
                     ) : null}
                     <a
@@ -542,10 +621,10 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                 </span>
               </div>
 
-              <HeadlessWiringDiagram activeHost={config.host} />
+              <HeadlessWiringDiagram activeHost={config.host} targetKind={targetKind} />
 
               <div className="grid grid-cols-3 gap-1.5">
-                {HEADLESS_TRANSPORT_PRESETS.map((preset) => {
+                {transportPresets.map((preset) => {
                   const active = config.host === preset.host;
                   return (
                     <button
@@ -735,14 +814,14 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                 onClick={() => setShowChecklist((v) => !v)}
                 className="w-full min-h-[40px] px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#11161D]"
               >
-                <span>No-Screen Pi 5 Setup Checklist</span>
+                <span>{isWin ? 'Windows PC On-the-Go Checklist' : 'No-Screen Pi 5 Setup Checklist'}</span>
                 <span className="font-mono text-[10px] text-[#5EEAD4]">
                   {showChecklist ? 'Hide' : 'Show'}
                 </span>
               </button>
               {showChecklist && (
                 <ol className="list-decimal list-inside px-3 pb-3 pt-1.5 border-t border-[#1E293B] space-y-1 text-[11px] text-slate-300 leading-relaxed">
-                  {HEADLESS_PI5_CHECKLIST.map((item, idx) => (
+                  {checklist.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
                 </ol>

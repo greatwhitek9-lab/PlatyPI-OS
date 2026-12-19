@@ -401,7 +401,13 @@ export function buildWindowsNativeLauncherScript(overrides?: Partial<WindowsAppC
     '    Write-Host ("  [4/4] Opened browser tab -> " + $appUrl) -ForegroundColor Cyan',
     '  }',
     '  if ($cfg.bindLan -eq $true) {',
-    '    Write-Host ("  [LAN] Phone/Pi 5 link enabled on port " + $port + " (allow in Windows Firewall if prompted).") -ForegroundColor Yellow',
+    '    Write-Host ("  [LAN] Phone/Pi 5 link enabled on port " + $port + " (allow TCP " + $port + " in Windows Firewall if prompted).") -ForegroundColor Yellow',
+    '    try {',
+    '      $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -match "^(192\\.168\\.|10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)" } | Select-Object -ExpandProperty IPAddress -Unique',
+    '      foreach ($ip in $ips) {',
+    '        Write-Host ("  [Android Link] http://" + $ip + ":" + $port + "/?touch=1&kiosk=1") -ForegroundColor Cyan',
+    '      }',
+    '    } catch {}',
     '  }',
     '  Start-Sleep -Seconds 2',
     '} catch {',
@@ -704,3 +710,18 @@ export function buildWindowsPowerShellOneLiner(onlineOrigin?: string): string {
     : '';
   return `powershell -NoP -C "$f = (@(Get-PSDrive -PSProvider FileSystem | Select -Expand Root | Join-Path -ChildPath 'PlatyPi.exe') + @(\"$env:USERPROFILE\\Downloads\\PlatyPi.exe\",\"$env:LOCALAPPDATA\\PlatyPi\\PlatyPi.exe\") | Where-Object { Test-Path $_ } | Select -First 1); ${fetchPart}if($f){ Unblock-File -LiteralPath $f -EA 0; Start-Process -FilePath $f }else{ Write-Host 'Download PlatyPi.exe first, then re-run this command.' -ForegroundColor Yellow }"`;
 }
+
+export function buildWindowsPhonePairingFirewallCommand(port = 3000): string {
+  const safePort = clampWindowsPort(port, 3000);
+  return `New-NetFirewallRule -DisplayName "PlatyPi Android Link (${safePort})" -Direction Inbound -Protocol TCP -LocalPort ${safePort} -Action Allow -Profile Private`;
+}
+
+export function buildWindowsShowIpUrlsCommand(port = 3000): string {
+  const safePort = clampWindowsPort(port, 3000);
+  return `Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -match '^(192\\.168\\.|10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)' } | ForEach-Object { "http://$($_.IPAddress):${safePort}/?touch=1&kiosk=1" }`;
+}
+
+export function buildWindowsEnableOpenSshCommand(): string {
+  return `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; Set-Service -Name sshd -StartupType Automatic`;
+}
+

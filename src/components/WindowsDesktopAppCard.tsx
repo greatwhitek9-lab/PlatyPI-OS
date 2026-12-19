@@ -9,18 +9,30 @@ import {
   Package,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Terminal,
   Wifi,
 } from 'lucide-react';
 import {
+  buildWindowsEnableOpenSshCommand,
   buildWindowsKitDownloadPath,
+  buildWindowsPhonePairingFirewallCommand,
   buildWindowsPowerShellOneLiner,
+  buildWindowsShowIpUrlsCommand,
   loadStoredWindowsAppConfig,
   saveStoredWindowsAppConfig,
   WINDOWS_APP_CAPABILITIES,
   type WindowsAppConfig,
 } from '../utils/windowsDesktopEngine';
 import { downloadFromEndpoint } from '../utils/browserDownload';
+
+interface HostPairingUrlEntry {
+  interfaceName: string;
+  address: string;
+  kind: 'hotspot' | 'tailscale' | 'lan';
+  label: string;
+  url: string;
+}
 
 export interface WindowsDesktopAppCardProps {
   defaultOnlineServerOrigin?: string;
@@ -40,10 +52,13 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     }
     return stored;
   });
-  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [downloadingExe, setDownloadingExe] = useState(false);
   const [downloadingKit, setDownloadingKit] = useState(false);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
+  const [pairingUrls, setPairingUrls] = useState<HostPairingUrlEntry[]>([]);
+  const [pairingPlatform, setPairingPlatform] = useState<string | null>(null);
+  const [checkingPairing, setCheckingPairing] = useState(false);
 
   const updateConfig = (patch: Partial<WindowsAppConfig>) => {
     setConfig((prev) => {
@@ -58,14 +73,41 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     () => buildWindowsPowerShellOneLiner(config.onlineServerOrigin),
     [config.onlineServerOrigin]
   );
+  const firewallCmd = useMemo(
+    () => buildWindowsPhonePairingFirewallCommand(config.preferredPort),
+    [config.preferredPort]
+  );
+  const showIpCmd = useMemo(
+    () => buildWindowsShowIpUrlsCommand(config.preferredPort),
+    [config.preferredPort]
+  );
+  const enableSshCmd = useMemo(() => buildWindowsEnableOpenSshCommand(), []);
 
-  const handleCopyCommand = async () => {
+  const handleCopyText = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(psOneLiner);
-      setCopiedCmd(true);
-      window.setTimeout(() => setCopiedCmd(false), 1800);
+      await navigator.clipboard.writeText(text);
+      setCopiedCmd(id);
+      window.setTimeout(() => setCopiedCmd((prev) => (prev === id ? null : prev)), 1800);
     } catch {
-      setCopiedCmd(false);
+      setCopiedCmd(null);
+    }
+  };
+
+  const handleDetectPairingUrls = async () => {
+    setCheckingPairing(true);
+    try {
+      const resp = await fetch('/api/host-link/info');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        platform?: string;
+        pairingUrls?: HostPairingUrlEntry[];
+      };
+      setPairingPlatform(typeof data.platform === 'string' ? data.platform : null);
+      setPairingUrls(Array.isArray(data.pairingUrls) ? data.pairingUrls : []);
+    } catch {
+      setPairingUrls([]);
+    } finally {
+      setCheckingPairing(false);
     }
   };
 
@@ -342,11 +384,11 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
             <button
               type="button"
               data-testid="windows-copy-ps-btn"
-              onClick={() => void handleCopyCommand()}
+              onClick={() => void handleCopyText('ps-launch', psOneLiner)}
               className="min-h-[32px] px-2.5 rounded-lg border border-[#334155] bg-[#11161D] hover:border-[#14B8A6] text-[11px] font-mono text-[#5EEAD4] inline-flex items-center gap-1"
             >
-              {copiedCmd ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedCmd ? 'Copied' : 'Copy Command'}</span>
+              {copiedCmd === 'ps-launch' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCmd === 'ps-launch' ? 'Copied' : 'Copy Command'}</span>
             </button>
           </div>
           <div
@@ -361,6 +403,91 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
               Honest check: PlatyPi.exe reports real Windows OpenSSH, Npcap, Wireshark/tshark, COM serial ports, and live online server reachability on launch.
             </span>
           </p>
+        </div>
+
+        {/* Pair Android Phone On the Go */}
+        <div
+          data-testid="windows-android-pair-section"
+          className="rounded-xl bg-[#08151A] border border-[#14B8A6]/40 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#5EEAD4]">
+                <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Link Android Phone to This Windows PC (On the Go)</span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                Turn on <strong>LAN Access</strong> above, allow TCP {config.preferredPort} on Private Wi-Fi, then open your PC URL from the Android app Link menu (Hotspot, Wi-Fi, or Tailscale VPN).
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="windows-detect-pair-urls-btn"
+              disabled={checkingPairing}
+              onClick={() => void handleDetectPairingUrls()}
+              className="min-h-[36px] px-3 rounded-lg border border-[#14B8A6]/60 bg-[#0B2A27] hover:bg-[#0E3632] text-[11px] font-semibold text-[#5EEAD4] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingPairing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>Detect Host URLs</span>
+            </button>
+          </div>
+
+          {pairingUrls.length > 0 ? (
+            <div className="space-y-1.5">
+              {pairingUrls.map((entry) => (
+                <div
+                  key={entry.url}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0B0F14] border border-[#24303D] px-3 py-2 text-[11px] font-mono"
+                >
+                  <div className="min-w-0 truncate">
+                    <span className="text-[#5EEAD4] mr-2">{entry.label}</span>
+                    <span className="text-slate-200">{entry.url}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(entry.url, entry.url)}
+                    className="inline-flex items-center gap-1 text-[#38BDF8] hover:text-white shrink-0"
+                  >
+                    {copiedCmd === entry.url ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedCmd === entry.url ? 'Copied' : 'Copy URL'}</span>
+                  </button>
+                </div>
+              ))}
+              {pairingPlatform && pairingPlatform !== 'win32' && (
+                <p className="text-[10px] font-mono text-slate-400">
+                  Showing real interfaces of current host ({pairingPlatform}). On Windows, run PlatyPi.exe with LAN Access to print your PC’s exact IPv4 URLs.
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            {[
+              { id: 'win-fw', label: '1. Allow Firewall Port', cmd: firewallCmd },
+              { id: 'win-ip', label: '2. Show PC Link URLs', cmd: showIpCmd },
+              { id: 'win-ssh', label: '3. Enable OpenSSH (Optional)', cmd: enableSshCmd },
+            ].map((item) => (
+              <div
+                key={item.id}
+                className="rounded-lg bg-[#0B0F14] border border-[#1E293B] p-2.5 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono text-slate-300 truncate">{item.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(item.id, item.cmd)}
+                    className="text-[10px] font-mono text-[#5EEAD4] hover:text-white inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedCmd === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedCmd === item.id ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-slate-400 truncate" title={item.cmd}>
+                  {item.cmd}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </section>
