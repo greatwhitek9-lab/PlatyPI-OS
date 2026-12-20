@@ -6,6 +6,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardCopy,
+  Cloud,
+  CloudOff,
   Coins,
   HardDriveDownload,
   LayoutGrid,
@@ -78,10 +80,19 @@ import {
 } from './utils/pi5SshLinkEngine';
 import { resolveAdaptivePi5PollPlan } from './utils/pi5PhoneDisplayEngine';
 import {
+  buildHybridApiUrl,
   loadStoredOnlineServerOrigin,
   resolveHybridConnectivity,
   saveStoredOnlineServerOrigin,
 } from './utils/hybridConnectivityEngine';
+import { DEFAULT_ANDROID_SHARED_URL } from './utils/androidPackagingLogic';
+import {
+  computeSnapshotDigest,
+  loadStoredCloudSyncProfile,
+  saveStoredCloudSyncProfile,
+  validateCloudSyncCode,
+  type CloudSyncProfile,
+} from './utils/cloudSyncEngine';
 import {
   createFullToolAccessPolicy,
   type PlatyPiToolSpec,
@@ -155,6 +166,7 @@ import { DefenseLab } from './components/DefenseLab';
 import { BugBountyLab } from './components/BugBountyLab';
 import { ScriptAssistantLab } from './components/ScriptAssistantLab';
 import { UserGuideLab } from './components/UserGuideLab';
+import { TutorialsLab } from './components/TutorialsLab';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
 import { RadarSkymapLab } from './components/RadarSkymapLab';
@@ -163,6 +175,7 @@ import { FlashDriveBuilderPanel } from './components/FlashDriveBuilderPanel';
 import { WindowsDesktopAppCard } from './components/WindowsDesktopAppCard';
 import { HardwareInventoryLab } from './components/HardwareInventoryLab';
 import { AkademiaLab } from './components/AkademiaLab';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import {
   CONTINUOUS_WIFI_STORAGE_KEY,
   ContinuousWifiConfig,
@@ -252,6 +265,7 @@ type NavTab =
   | 'akademia'
   | 'bounty'
   | 'arena'
+  | 'tutorials'
   | 'terminal'
   | 'openwrt'
   | 'tor'
@@ -1174,11 +1188,21 @@ export default function App() {
       ? `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`
       : '';
 
+  const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
+  const [cloudSyncProfile, setCloudSyncProfile] = useState<CloudSyncProfile>(() =>
+    loadStoredCloudSyncProfile()
+  );
+
+  const handleUpdateCloudSyncProfile = useCallback((next: CloudSyncProfile) => {
+    setCloudSyncProfile(saveStoredCloudSyncProfile(next));
+  }, []);
+
   const hybridConnectivity = resolveHybridConnectivity({
     isFileProtocol: isFileProtocolRuntime,
     navigatorOnline: isDeviceOnline,
     linkedPi5Origin: linkedPi5HttpOrigin,
     configuredOnlineOrigin: onlineServerOrigin,
+    bakedDefaultOrigin: DEFAULT_ANDROID_SHARED_URL,
   });
 
   useEffect(() => {
@@ -2637,6 +2661,101 @@ export default function App() {
     }
   };
 
+  const applyWorkspaceSnapshotObject = useCallback(
+    (data: WorkspaceBackupState) => {
+      setActiveCompanion(
+        COMPANION_PROFILES.some((p) => p.id === data.activeCompanion)
+          ? data.activeCompanion
+          : 'platygotchi'
+      );
+      setCompanionXp(mergeCompanionRecord(DEFAULT_XP, data.companionXp));
+      setUnlockedStages(mergeCompanionRecord(INITIAL_UNLOCKED_STAGES, data.unlockedStages));
+      if (data.equippedGear) {
+        setEquippedGear(mergeCompanionRecord(INITIAL_EQUIPPED_GEAR, data.equippedGear));
+      }
+      if (data.appearances) {
+        setAppearances(mergeCompanionRecord(DEFAULT_GOTCHI_APPEARANCES, data.appearances));
+      }
+      if (data.themeId) setCyberThemeId(data.themeId);
+      if (data.layoutId) setLayoutId(data.layoutId);
+      if (data.vitals) {
+        setVitals(mergeCompanionRecord(INITIAL_VITALS, data.vitals));
+      }
+      if (data.skillRuns) setSkillRuns(data.skillRuns);
+      setSuccessfulSkillCounts(
+        mergeCompanionRecord(DEFAULT_SUCCESSFUL_SKILL_COUNTS, data.successfulSkillCounts)
+      );
+      setHighGradeOpsCounts(
+        mergeCompanionRecord(DEFAULT_HIGH_GRADE_OPS_COUNTS, data.highGradeOpsCounts)
+      );
+      setOperationStreaks(
+        mergeCompanionRecord(DEFAULT_OPERATION_STREAKS, data.operationStreaks)
+      );
+      setDomainXp(mergeCompanionRecord(INITIAL_DOMAIN_XP, data.domainXp));
+      setSkillMastery(data.skillMastery ?? INITIAL_SKILL_MASTERY);
+      setOperationReceipts(data.operationReceipts ?? []);
+      setLastSkillIds(mergeCompanionRecord(DEFAULT_LAST_SKILL_IDS, data.lastSkillIds));
+      setCooldowns(data.cooldowns ?? {});
+      setRewardedKeys(data.rewardedKeys ?? []);
+      setCaptures(data.captures);
+      setChecklist(data.checklist);
+      setEvents(data.events);
+      if (data.cyberBondState) {
+        setCyberBondState(normalizeCyberBondState(data.cyberBondState));
+      }
+      if (data.monthlyCtfState) {
+        setMonthlyCtfState(normalizeMonthlyCtfState(data.monthlyCtfState));
+      }
+      if (data.gotchiSquadState) {
+        setGotchiSquadState(normalizeGotchiSquadState(data.gotchiSquadState));
+      }
+    },
+    []
+  );
+
+  // Debounced background cross-device auto-sync (>= 6s) when enabled & online
+  useEffect(() => {
+    if (!cloudSyncProfile.autoSync || !hybridConnectivity.isOnline) return;
+    const check = validateCloudSyncCode(cloudSyncProfile.syncCode);
+    if (!check.valid) return;
+    const snapshotJson = buildCurrentWorkspaceSnapshotJson();
+    const digest = computeSnapshotDigest(snapshotJson);
+    if (digest === cloudSyncProfile.lastSnapshotDigest) return;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(buildHybridApiUrl('/api/cloud-sync/push', hybridConnectivity.apiBaseUrl), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            syncCode: check.normalized,
+            deviceLabel: cloudSyncProfile.deviceLabel,
+            snapshotJson,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; updatedAt?: string };
+        if (data.ok && data.updatedAt) {
+          handleUpdateCloudSyncProfile({
+            ...cloudSyncProfile,
+            lastSyncedAt: data.updatedAt,
+            lastSnapshotDigest: digest,
+          });
+        }
+      } catch {
+        // Offline or unreachable — retry cleanly on next state change
+      }
+    }, 6000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    cloudSyncProfile,
+    hybridConnectivity.isOnline,
+    hybridConnectivity.apiBaseUrl,
+    buildCurrentWorkspaceSnapshotJson,
+    handleUpdateCloudSyncProfile,
+  ]);
+
   const handleLoadFromUsb = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2647,52 +2766,7 @@ export default function App() {
         setUsbMessage(result.error);
         return;
       }
-      setActiveCompanion(
-        COMPANION_PROFILES.some((p) => p.id === result.data.activeCompanion)
-          ? result.data.activeCompanion
-          : 'platygotchi'
-      );
-      setCompanionXp(mergeCompanionRecord(DEFAULT_XP, result.data.companionXp));
-      setUnlockedStages(mergeCompanionRecord(INITIAL_UNLOCKED_STAGES, result.data.unlockedStages));
-      if (result.data.equippedGear) {
-        setEquippedGear(mergeCompanionRecord(INITIAL_EQUIPPED_GEAR, result.data.equippedGear));
-      }
-      if (result.data.appearances) {
-        setAppearances(mergeCompanionRecord(DEFAULT_GOTCHI_APPEARANCES, result.data.appearances));
-      }
-      if (result.data.themeId) setCyberThemeId(result.data.themeId);
-      if (result.data.layoutId) setLayoutId(result.data.layoutId);
-      if (result.data.vitals) {
-        setVitals(mergeCompanionRecord(INITIAL_VITALS, result.data.vitals));
-      }
-      if (result.data.skillRuns) setSkillRuns(result.data.skillRuns);
-      setSuccessfulSkillCounts(
-        mergeCompanionRecord(DEFAULT_SUCCESSFUL_SKILL_COUNTS, result.data.successfulSkillCounts)
-      );
-      setHighGradeOpsCounts(
-        mergeCompanionRecord(DEFAULT_HIGH_GRADE_OPS_COUNTS, result.data.highGradeOpsCounts)
-      );
-      setOperationStreaks(
-        mergeCompanionRecord(DEFAULT_OPERATION_STREAKS, result.data.operationStreaks)
-      );
-      setDomainXp(mergeCompanionRecord(INITIAL_DOMAIN_XP, result.data.domainXp));
-      setSkillMastery(result.data.skillMastery ?? INITIAL_SKILL_MASTERY);
-      setOperationReceipts(result.data.operationReceipts ?? []);
-      setLastSkillIds(mergeCompanionRecord(DEFAULT_LAST_SKILL_IDS, result.data.lastSkillIds));
-      setCooldowns(result.data.cooldowns ?? {});
-      setRewardedKeys(result.data.rewardedKeys ?? []);
-      setCaptures(result.data.captures);
-      setChecklist(result.data.checklist);
-      setEvents(result.data.events);
-      if (result.data.cyberBondState) {
-        setCyberBondState(normalizeCyberBondState(result.data.cyberBondState));
-      }
-      if (result.data.monthlyCtfState) {
-        setMonthlyCtfState(normalizeMonthlyCtfState(result.data.monthlyCtfState));
-      }
-      if (result.data.gotchiSquadState) {
-        setGotchiSquadState(normalizeGotchiSquadState(result.data.gotchiSquadState));
-      }
+      applyWorkspaceSnapshotObject(result.data);
       setUsbMessage(`Restored portable snapshot from ${file.name}.`);
       setRecentLog(`Loaded USB workspace snapshot (${file.name}).`);
     };
@@ -2966,6 +3040,31 @@ export default function App() {
             </button>
             <button
               type="button"
+              data-testid="header-cloud-sync-btn"
+              onClick={() => setCloudSyncModalOpen(true)}
+              aria-label="Open online status and cross-device cloud sync"
+              title={
+                hybridConnectivity.isOnline
+                  ? `Online · ${cloudSyncProfile.syncCode ? 'Cloud Sync Active' : 'Open Cloud Sync'}`
+                  : 'Offline Mode — Open Online & Cloud Sync Settings'
+              }
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                hybridConnectivity.isOnline
+                  ? 'bg-[#0B2A27] border-[#14B8A6]/60 text-[#5EEAD4] hover:border-[#14B8A6]'
+                  : 'bg-[#11161D] border-amber-500/40 text-amber-300'
+              }`}
+            >
+              {hybridConnectivity.isOnline ? (
+                <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="hidden xl:inline">
+                {cloudSyncProfile.syncCode ? 'Synced' : 'Online'}
+              </span>
+            </button>
+            <button
+              type="button"
               data-testid="toggle-screen-fit"
               data-touch-exempt="true"
               onClick={() => setScreenFitModalOpen(true)}
@@ -3114,6 +3213,22 @@ export default function App() {
                   <span className="truncate">
                     {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Pi 5 SSH Link'}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-cloud-sync-btn"
+                  onClick={() => {
+                    setCloudSyncModalOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-2"
+                >
+                  {hybridConnectivity.isOnline ? (
+                    <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <CloudOff className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{cloudSyncProfile.syncCode ? 'Cloud Synced' : 'Cloud Sync'}</span>
                 </button>
                 <button
                   type="button"
@@ -3822,7 +3937,12 @@ export default function App() {
             {activeTab === 'flash-drive' && (
               <div className="space-y-6">
                 <WindowsDesktopAppCard
-                  defaultOnlineServerOrigin={onlineServerOrigin}
+                  defaultOnlineServerOrigin={
+                    onlineServerOrigin ||
+                    (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)
+                      ? window.location.origin
+                      : DEFAULT_ANDROID_SHARED_URL)
+                  }
                   isDeviceOnline={isDeviceOnline}
                 />
                 <FlashDriveBuilderPanel
@@ -3837,6 +3957,10 @@ export default function App() {
                   }}
                 />
               </div>
+            )}
+
+            {activeTab === 'tutorials' && (
+              <TutorialsLab onNavigateTab={(tab) => setActiveTab(tab as NavTab)} />
             )}
 
             {activeTab === 'guide' && (
@@ -4107,6 +4231,22 @@ export default function App() {
         viewportHeight={viewportSize.h}
         isAndroid={isAndroidDevice}
         autoComputedScale={resolvedFit.autoComputedScale}
+      />
+      <CloudSyncModal
+        open={cloudSyncModalOpen}
+        onClose={() => setCloudSyncModalOpen(false)}
+        isDeviceOnline={hybridConnectivity.isOnline}
+        onlineModeLabel={hybridConnectivity.label}
+        apiBaseUrl={hybridConnectivity.apiBaseUrl}
+        onlineServerOrigin={onlineServerOrigin}
+        onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
+        cloudProfile={cloudSyncProfile}
+        onUpdateCloudProfile={handleUpdateCloudSyncProfile}
+        getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+        onApplyCloudSnapshot={(snapshot, sourceLabel) => {
+          applyWorkspaceSnapshotObject(snapshot);
+          setRecentLog(`Synced workspace from ${sourceLabel}.`);
+        }}
       />
       <OfflineIndicator />
       <VerifiedDownloadDock />

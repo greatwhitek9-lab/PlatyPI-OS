@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { CompanionId } from '../data/seedData';
-import type { HardwareCategoryId, SavedHardwareInventoryState } from './hardwareInventoryEngine';
-import { getOwnedItemsList } from './hardwareInventoryEngine';
+import type { CompanionId } from '../data/seedData.ts';
+import type { HardwareCategoryId, SavedHardwareInventoryState } from './hardwareInventoryEngine.ts';
+import { getOwnedItemsList } from './hardwareInventoryEngine.ts';
 
 export type GithubToolCategory =
   | 'wifi'

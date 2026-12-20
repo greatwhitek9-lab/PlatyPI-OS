@@ -27,25 +27,26 @@ test('all 12 monthly CTF seasons generate 5 genuinely solvable challenges with u
     const [crypto, pcap, web, dfir, boss] = season.challenges;
 
     // 1. Crypto Base64 genuinely decodes to flag
-    const cryptoPayload = crypto.artifactContent.split('PAYLOAD:\n')[1].trim();
-    assert.equal(decodeBase64Safe(cryptoPayload), crypto.flag);
+    assert.equal(decodeBase64Safe(crypto.stages[0].artifactContent), crypto.flag);
 
-    // 2. Network Hex genuinely decodes to flag
-    const pcapHex = pcap.artifactContent.split('HEX_BYTES:\n')[1].trim();
-    assert.equal(decodeHexSafe(pcapHex), pcap.flag);
+    // 2. Network Hex (2 stages) genuinely decodes to stage flags
+    assert.equal(decodeHexSafe(pcap.stages[0].artifactContent), pcap.stages[0].flag);
+    assert.equal(decodeHexSafe(pcap.stages[1].artifactContent), pcap.flag);
 
-    // 3. Web JWT payload genuinely contains flag
-    const jwtLine = web.artifactContent.split('Bearer ')[1].trim();
-    const jwtDecoded = decodeJwtPayloadSafe(jwtLine);
+    // 3. Web JWT (2 stages) genuinely contains stage flags
+    assert.ok(decodeBase64Safe(web.stages[0].artifactContent).includes(web.stages[0].flag));
+    const jwtDecoded = decodeJwtPayloadSafe(web.stages[1].artifactContent);
     assert.ok(jwtDecoded.includes(web.flag));
 
-    // 4. DFIR ROT13 genuinely decodes to flag
-    const rotArtifact = dfir.artifactContent.split('ARTIFACT: ')[1].trim();
-    assert.equal(applyCaesarShift(rotArtifact, 13), dfir.flag);
+    // 4. DFIR (3 stages: Base64 -> ROT13 -> Hex) genuinely decodes to stage flags
+    assert.equal(decodeBase64Safe(dfir.stages[0].artifactContent), dfir.stages[0].flag);
+    assert.equal(applyCaesarShift(dfir.stages[1].artifactContent, 13), dfir.stages[1].flag);
+    assert.equal(decodeHexSafe(dfir.stages[2].artifactContent), dfir.flag);
 
-    // 5. Purple Boss dual-layer Hex -> Base64 genuinely decodes to flag
-    const bossHex = boss.artifactContent.split('CAPSULE:\n')[1].trim();
-    const bossLayer1 = decodeHexSafe(bossHex);
+    // 5. Purple Boss (3 stages: Hex -> Base64 -> dual Hex+Base64) genuinely decodes to stage flags
+    assert.equal(decodeHexSafe(boss.stages[0].artifactContent), boss.stages[0].flag);
+    assert.equal(decodeBase64Safe(boss.stages[1].artifactContent), boss.stages[1].flag);
+    const bossLayer1 = decodeHexSafe(boss.stages[2].artifactContent);
     assert.equal(decodeBase64Safe(bossLayer1), boss.flag);
 
     for (const ch of season.challenges) {

@@ -43,6 +43,7 @@ import {
   quoteUsdToPoacherCoins,
   verifyLedgerChain,
 } from '../utils/poacherCoinLedgerLogic';
+import { downloadFromEndpoint } from '../utils/browserDownload';
 
 export type UrbanPoacherModalTab = 'store' | 'agents' | 'ledger' | 'owner';
 
@@ -1507,22 +1508,42 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                     <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? 'animate-spin' : ''}`} />
                     Refresh
                   </button>
-                  <a
-                    href="/api/ai-wallet/ledger/export?format=json"
-                    download="urban-poacher-3rd-party-ledger.json"
-                    className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-xs font-bold text-sky-200 flex items-center gap-1.5"
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await downloadFromEndpoint(
+                        '/api/ai-wallet/ledger/export?format=json',
+                        'urban-poacher-3rd-party-ledger.json'
+                      );
+                      setFeedback(
+                        res.ok
+                          ? { kind: 'ok', text: `Exported ${res.filename}.` }
+                          : { kind: 'err', text: res.error }
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-xs font-bold text-sky-200 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Audit JSON
-                  </a>
-                  <a
-                    href="/api/ai-wallet/ledger/export?format=csv"
-                    download="urban-poacher-3rd-party-ledger.csv"
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-200 flex items-center gap-1.5"
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await downloadFromEndpoint(
+                        '/api/ai-wallet/ledger/export?format=csv',
+                        'urban-poacher-3rd-party-ledger.csv'
+                      );
+                      setFeedback(
+                        res.ok
+                          ? { kind: 'ok', text: `Exported ${res.filename}.` }
+                          : { kind: 'err', text: res.error }
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-200 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Audit CSV
-                  </a>
+                  </button>
                 </div>
               </div>
 

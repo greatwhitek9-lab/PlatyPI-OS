@@ -25,7 +25,13 @@ import {
 } from './src/utils/pi5StandaloneOsAssets.ts';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { containsRestrictedOffensiveIntent } from './src/utils/workbenchLogic.ts';
+import { containsRestrictedOffensiveIntent, parseWorkspaceBackup } from './src/utils/workbenchLogic.ts';
+import {
+  MAX_CLOUD_SYNC_PAYLOAD_BYTES,
+  sanitizeSyncDeviceLabel,
+  summarizeCloudSnapshot,
+  validateCloudSyncCode,
+} from './src/utils/cloudSyncEngine.ts';
 import {
   formatCompanionIntelligenceSystemAugment,
   isDefensiveCyberEducationQuery,
@@ -446,13 +452,28 @@ async function startServer() {
   app.set('trust proxy', 1);
 
   // Baseline security headers (omits X-Frame-Options so iframe preview embeds cleanly)
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Permissions-Policy',
       'camera=(), payment=(), usb=(self), serial=(self), geolocation=(self), microphone=(self)'
     );
+
+    // Hybrid online bridge: allow Android APK (file:// Origin: null), Capacitor, Windows Desktop,
+    // and LAN Pi 5 clients to access public/device APIs (credentials omitted; admin routes excluded).
+    if (req.path.startsWith('/api/') && !req.path.startsWith('/api/ai-wallet/admin')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range');
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Disposition, Content-Range, Content-Length, X-PlatyPi-Payload-SHA256, X-PlatyPi-Version, X-PlatyPi-Entries, X-PlatyPi-Edition, X-PlatyPi-Folder'
+      );
+      if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+      }
+    }
     next();
   });
 
@@ -5047,10 +5068,44 @@ async function startServer() {
     }
   });
 
+  // Mtime-keyed caches with 5-minute idle eviction so multi-chunk transfers do not rebuild 16-33MB payloads per chunk
+  let cachedPi5Executable: {
+    mtimeMs: number;
+    built: ReturnType<typeof buildPi5StandaloneExecutableSync>;
+  } | null = null;
+  let cachedPi5SeaKit: {
+    mtimeMs: number;
+    built: ReturnType<typeof buildPi5StandaloneFrameworkKitZipSync>;
+  } | null = null;
+  let pi5StandaloneCacheEvictTimer: ReturnType<typeof setTimeout> | null = null;
+  const schedulePi5StandaloneCacheEvict = () => {
+    if (pi5StandaloneCacheEvictTimer) clearTimeout(pi5StandaloneCacheEvictTimer);
+    pi5StandaloneCacheEvictTimer = setTimeout(() => {
+      cachedPi5Executable = null;
+      cachedPi5SeaKit = null;
+      pi5StandaloneCacheEvictTimer = null;
+    }, 5 * 60_000);
+    if (typeof pi5StandaloneCacheEvictTimer.unref === 'function') {
+      pi5StandaloneCacheEvictTimer.unref();
+    }
+  };
+  const getDistBuildMtimeMs = () => {
+    const distHtml = path.resolve(__dirname, 'dist', 'index.html');
+    return fs.existsSync(distHtml) ? fs.statSync(distHtml).mtimeMs : 0;
+  };
+
   // Single-file standalone Raspberry Pi 5 executable (`platypi-pi5`)
   app.get('/api/pi5-standalone/executable', (req, res) => {
     try {
-      const built = buildPi5StandaloneExecutableSync(__dirname);
+      const mtimeMs = getDistBuildMtimeMs();
+      if (!cachedPi5Executable || cachedPi5Executable.mtimeMs !== mtimeMs) {
+        cachedPi5Executable = {
+          mtimeMs,
+          built: buildPi5StandaloneExecutableSync(__dirname),
+        };
+      }
+      schedulePi5StandaloneCacheEvict();
+      const { built } = cachedPi5Executable;
       res.setHeader('X-PlatyPi-Payload-SHA256', built.payloadSha256);
       res.setHeader('X-PlatyPi-Version', built.versionName);
       return sendBufferOrChunk(req, res, built.buffer, built.filename, 'application/octet-stream');
@@ -5064,7 +5119,15 @@ async function startServer() {
   // Full Raspberry Pi 5 Standalone Framework ZIP (executable + Node 22 SEA native ELF compiler + systemd unit)
   app.get('/api/pi5-standalone/sea-kit', (req, res) => {
     try {
-      const built = buildPi5StandaloneFrameworkKitZipSync(__dirname);
+      const mtimeMs = getDistBuildMtimeMs();
+      if (!cachedPi5SeaKit || cachedPi5SeaKit.mtimeMs !== mtimeMs) {
+        cachedPi5SeaKit = {
+          mtimeMs,
+          built: buildPi5StandaloneFrameworkKitZipSync(__dirname),
+        };
+      }
+      schedulePi5StandaloneCacheEvict();
+      const { built } = cachedPi5SeaKit;
       res.setHeader('X-PlatyPi-Version', built.versionName);
       res.setHeader('X-PlatyPi-Entries', String(built.entryCount));
       return sendBufferOrChunk(req, res, built.buffer, built.filename, 'application/zip');
@@ -9769,6 +9832,163 @@ Rules:
         ok: false,
         error: err instanceof Error ? err.message : 'Hardware auto-setup check failed.',
       });
+    }
+  });
+
+  // =========================================================================
+  // ONLINE STATUS & CROSS-DEVICE CLOUD SYNC VAULT (Zero-PII Sync Code Hash)
+  // =========================================================================
+  const CLOUD_SYNC_DIR = path.resolve(__dirname, '.platypi-cloud-sync');
+  const cloudSyncRateMap = new Map<string, number[]>();
+
+  const checkCloudSyncRateLimit = (ipKey: string): boolean => {
+    const now = Date.now();
+    const recent = (cloudSyncRateMap.get(ipKey) ?? []).filter((ts) => now - ts < 60_000);
+    if (recent.length >= 45) {
+      cloudSyncRateMap.set(ipKey, recent);
+      return false;
+    }
+    recent.push(now);
+    cloudSyncRateMap.set(ipKey, recent);
+    if (cloudSyncRateMap.size > 2000) {
+      for (const [k, v] of cloudSyncRateMap.entries()) {
+        if (v.every((ts) => now - ts >= 60_000)) cloudSyncRateMap.delete(k);
+      }
+    }
+    return true;
+  };
+
+  const resolveCloudSyncRecordPath = (normalizedCode: string): string => {
+    const digest = crypto.createHash('sha256').update(`platypi-sync-v1:${normalizedCode}`).digest('hex');
+    const candidate = path.resolve(CLOUD_SYNC_DIR, `${digest}.json`);
+    if (!candidate.startsWith(CLOUD_SYNC_DIR + path.sep)) {
+      throw new Error('Invalid cloud sync path resolution.');
+    }
+    return candidate;
+  };
+
+  app.get('/api/online/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    pruneStaleEmptyRooms();
+    return res.json({
+      ok: true,
+      geminiConfigured: Boolean(getGeminiClient()),
+      osintReady: true,
+      liveFeedsReady: true,
+      cloudSyncReady: true,
+      activeMultiplayerRooms: cyberRangeRooms.size,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/cloud-sync/generate', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (!checkCloudSyncRateLimit(ipKey)) {
+      return res.status(429).json({ ok: false, error: 'Too many sync requests. Wait a minute and retry.' });
+    }
+    const rawHex = crypto.randomBytes(10).toString('hex').toUpperCase();
+    const syncCode = `PLATYPI-${rawHex.slice(0, 4)}-${rawHex.slice(4, 8)}-${rawHex.slice(8, 12)}-${rawHex.slice(12, 16)}-${rawHex.slice(16, 20)}`;
+    return res.json({ ok: true, syncCode });
+  });
+
+  app.post('/api/cloud-sync/push', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (!checkCloudSyncRateLimit(ipKey)) {
+      return res.status(429).json({ ok: false, error: 'Cloud sync rate limit reached. Wait a minute and retry.' });
+    }
+    const check = validateCloudSyncCode(req.body?.syncCode);
+    if (!check.valid) {
+      return res.status(400).json({ ok: false, error: check.error || 'Invalid Operator Sync Code.' });
+    }
+
+    const rawSnapshot =
+      typeof req.body?.snapshotJson === 'string'
+        ? req.body.snapshotJson
+        : req.body?.snapshot && typeof req.body.snapshot === 'object'
+          ? JSON.stringify(req.body.snapshot)
+          : '';
+    if (!rawSnapshot || Buffer.byteLength(rawSnapshot, 'utf8') > MAX_CLOUD_SYNC_PAYLOAD_BYTES) {
+      return res.status(400).json({
+        ok: false,
+        error: `Workspace snapshot must be valid JSON under ${Math.round(MAX_CLOUD_SYNC_PAYLOAD_BYTES / 1024)} KB.`,
+      });
+    }
+
+    const parsed = parseWorkspaceBackup(rawSnapshot);
+    if (!parsed.ok) {
+      return res.status(400).json({ ok: false, error: parsed.error });
+    }
+
+    try {
+      fs.mkdirSync(CLOUD_SYNC_DIR, { recursive: true });
+      const recordPath = resolveCloudSyncRecordPath(check.normalized);
+      const updatedAt = new Date().toISOString();
+      const deviceLabel = sanitizeSyncDeviceLabel(req.body?.deviceLabel, 'PlatyPi Device');
+      const summary = summarizeCloudSnapshot(parsed.data);
+      const envelope = {
+        schema: 'platypi-cloud-sync-v1',
+        updatedAt,
+        deviceLabel,
+        summary,
+        snapshot: parsed.data,
+      };
+      const tmpPath = `${recordPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(envelope), 'utf8');
+      fs.renameSync(tmpPath, recordPath);
+      return res.json({
+        ok: true,
+        updatedAt,
+        deviceLabel,
+        summary,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to save cloud workspace snapshot.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/cloud-sync/pull', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (!checkCloudSyncRateLimit(ipKey)) {
+      return res.status(429).json({ ok: false, error: 'Cloud sync rate limit reached. Wait a minute and retry.' });
+    }
+    const check = validateCloudSyncCode(req.body?.syncCode);
+    if (!check.valid) {
+      return res.status(400).json({ ok: false, error: check.error || 'Invalid Operator Sync Code.' });
+    }
+
+    try {
+      const recordPath = resolveCloudSyncRecordPath(check.normalized);
+      if (!fs.existsSync(recordPath)) {
+        return res.status(404).json({
+          ok: false,
+          error: 'No cloud backup found yet for this Operator Sync Code. Push from your primary device first.',
+        });
+      }
+      const rawFile = fs.readFileSync(recordPath, 'utf8');
+      const envelope = JSON.parse(rawFile) as {
+        updatedAt?: string;
+        deviceLabel?: string;
+        summary?: ReturnType<typeof summarizeCloudSnapshot>;
+        snapshot?: unknown;
+      };
+      const validated = parseWorkspaceBackup(JSON.stringify(envelope.snapshot ?? {}));
+      if (!validated.ok) {
+        return res.status(500).json({ ok: false, error: 'Stored cloud backup failed validation.' });
+      }
+      return res.json({
+        ok: true,
+        updatedAt: envelope.updatedAt || validated.data.exportedAt,
+        deviceLabel: sanitizeSyncDeviceLabel(envelope.deviceLabel, 'Cloud Device'),
+        summary: envelope.summary ?? summarizeCloudSnapshot(validated.data),
+        snapshot: validated.data,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to read cloud workspace snapshot.';
+      return res.status(500).json({ ok: false, error: msg });
     }
   });
 

@@ -32,6 +32,7 @@ describe('PlatyPiOS All-Tools Catalog & Complete Kali Linux Coverage', () => {
       'ble-audio',
       'defense',
       'arena',
+      'tutorials',
       'terminal',
       'tor',
       'drivers',

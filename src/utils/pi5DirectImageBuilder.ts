@@ -25,7 +25,7 @@ import {
   PI5_APP_PORT,
   type Pi5OsBuildConfig,
   sanitizePi5Hostname,
-} from './pi5ImageBuilderLogic';
+} from './pi5ImageBuilderLogic.ts';
 export { formatPi5DirectImageFilename };
 import {
   PLATYPI_T114_UDEV_RULES,

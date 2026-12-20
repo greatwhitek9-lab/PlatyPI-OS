@@ -1,11 +1,11 @@
-import {
+import type {
   CompanionId,
   CompanionMood,
   CompanionProfile,
   CompanionSkill,
   EvolutionStageInfo,
   EvolutionStageNumber,
-} from '../data/seedData';
+} from '../data/seedData.ts';
 
 export interface CompanionVitals {
   energy: number; // 0-100

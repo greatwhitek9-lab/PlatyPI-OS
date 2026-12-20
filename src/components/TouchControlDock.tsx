@@ -45,6 +45,7 @@ export type TouchDockTab =
   | 'akademia'
   | 'bounty'
   | 'arena'
+  | 'tutorials'
   | 'terminal'
   | 'openwrt'
   | 'tor'

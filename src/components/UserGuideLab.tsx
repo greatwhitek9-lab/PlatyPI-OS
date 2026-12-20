@@ -3,10 +3,12 @@ import {
   BookOpen,
   Cable,
   Check,
+  Cloud,
   Copy,
   Cpu,
   Download,
   HardDrive,
+  Laptop,
   ShieldCheck,
   Smartphone,
   Wifi,
@@ -28,13 +30,15 @@ export interface UserGuideLabProps {
 
 type GuideSectionFilter =
   | 'All'
-  | 'Top Bar & USB'
-  | 'Cockpit'
-  | 'Radar & Sky'
-  | 'Captures'
+  | 'Cloud Sync & Shell'
+  | 'Cockpit & 8-Gotchi'
+  | 'Recon & RF'
+  | 'Captures & SDR'
   | 'Audio & BLE'
-  | 'Defense'
-  | 'Script Studio';
+  | 'Tools, CLI & Bounty'
+  | 'Defense, OpenWrt & Tor'
+  | 'Akademia & Arena'
+  | 'Windows & Pi 5 OS';
 
 interface ActionReferenceItem {
   area: Exclude<GuideSectionFilter, 'All'>;
@@ -46,193 +50,144 @@ interface ActionReferenceItem {
 
 const BUTTON_REFERENCE: ActionReferenceItem[] = [
   {
-    area: 'Top Bar & USB',
+    area: 'Cloud Sync & Shell',
+    control: 'Online & Cloud Sync (Top Header)',
+    whatItDoes: 'Links your Windows PC, Raspberry Pi 5, Android APK, and web browser over HTTPS using an Operator Sync Code (PLATYPI-XXXX-...) with SHA-256 server-side storage—zero external accounts required.',
+    ruleOrCooldown: '512 KB cap · Instant Push / Pull + optional Auto-Sync on local edits',
+    howToUse: 'Click Cloud Sync in the header, generate or paste your Operator Sync Code, then Push Local -> Cloud on one device and Pull Cloud -> Local on any other.',
+  },
+  {
+    area: 'Cloud Sync & Shell',
     control: 'Touch / Touch ON (5" & 7" Pi Touch Display 2 + Android APK)',
-    whatItDoes: 'Activates thumb-friendly 44–50px tap targets, swipeable bottom Touch Control Dock, 5" vs 7" Pi Touch Display 2 density presets, one-tap 7-Gotchi Quick Deck, Fullscreen kiosk toggle, and built-in On-Screen Virtual Keyboard (with QWERTY + 123/CMD macros).',
+    whatItDoes: 'Activates thumb-friendly 44–50px tap targets, swipeable bottom Touch Control Dock, 5" vs 7" Pi Touch Display 2 density presets, one-tap 8-Gotchi Quick Deck, Fullscreen kiosk toggle, and built-in On-Screen Virtual Keyboard.',
     ruleOrCooldown: 'Auto-scales for 5" (HiDPI) & 7" Raspberry Pi Touch Display 2 + Android APK · Manual toggle on any PC',
     howToUse: 'Tap Touch in the top bar or switch between 5" Pi Touch 2, 7" Pi Touch 2, and Auto right inside the Touch Quick Control Deck.',
   },
   {
-    area: 'Top Bar & USB',
-    control: 'Save Snapshot',
-    whatItDoes: 'Exports all companion XP, evolution stages, gear, captures, checklist progress, and cooldowns into platypi_usb_snapshot.json.',
-    ruleOrCooldown: 'Anytime · Resolves the Backup advisory once',
-    howToUse: 'Click before wiping or reflashing your Pi 5 OS or Android Companion so your entire cockpit carries over cleanly.',
+    area: 'Cloud Sync & Shell',
+    control: 'Save Snapshot & Load Snapshot (Footer)',
+    whatItDoes: 'Exports or restores all 8 companion XP totals, evolution stages, bond memories, gear, captures, CTF progress, and checklist progress via platypi_usb_snapshot.json.',
+    ruleOrCooldown: 'Safe JSON schema validation on import · Anytime',
+    howToUse: 'Use Save Snapshot for offline USB/file backups or Cloud Sync for instant online sync across devices.',
   },
   {
-    area: 'Top Bar & USB',
-    control: 'Load Snapshot (Footer)',
-    whatItDoes: 'Imports a previously exported platypi_usb_snapshot.json file and restores every companion and lab state.',
-    ruleOrCooldown: 'Validates JSON structure safely before loading',
-    howToUse: 'Click Load Snapshot in the footer and select your saved JSON file from your Raspberry Pi 5, Android device, or workstation.',
+    area: 'Cloud Sync & Shell',
+    control: '5 Themes & 3 Layout Modes',
+    whatItDoes: 'Switches across Outback Chrome, Night City Crimson, Edgerunner Acid, Synthwave Corpo, and Ghost Shell Cryo themes plus Top Canopy, Netrunner Rail, and Tactical Wide HUD layouts.',
+    ruleOrCooldown: 'Persisted per device and included in snapshots',
+    howToUse: 'Pick your preferred theme and layout inside Cockpit -> Overview -> Themes & Layouts.',
   },
   {
-    area: 'Top Bar & USB',
-    control: 'Reset Cockpit (Footer)',
-    whatItDoes: 'Clears local browser storage and resets all three Gotchis back to Stage 1 defaults.',
-    ruleOrCooldown: 'Instant · Destructive to unsaved local progress',
-    howToUse: 'Save to USB first if you want a backup, then click Reset Cockpit to start a fresh run.',
+    area: 'Cockpit & 8-Gotchi',
+    control: '8-Gotchi Switcher & Cyber Pet Bond Studio',
+    whatItDoes: 'Switches between Platygotchi, Koalagotchi, Gatorgotchi, Dingogotchi, Echidnagotchi, Wombatgotchi, Tassiegotchi, and CassoGotchi—tracking independent XP, Bond Tiers, Callsign, Bonding Rituals, Cyber Hat Lens, and Persistent Memory Journal.',
+    ruleOrCooldown: '5 Bond Tiers · 12 Cyber IQ Drills · 24 saved memories per Gotchi',
+    howToUse: 'Switch companions in the 3D stage, set your Operator Callsign, run Bonding Rituals, and coach skills toward Stage 5–6.',
   },
   {
-    area: 'Cockpit',
-    control: 'Companion Switcher (Platygotchi / Koalagotchi / Gatorgotchi)',
-    whatItDoes: 'Switches the active 3D stage, Tamagotchi vitals, evolution gates, skills, and gear loadout to the chosen Gotchi.',
-    ruleOrCooldown: 'Each Gotchi tracks its own independent XP, Bond, Stage, and cooldowns',
-    howToUse: 'Switch between companions to train all three toward their Stage 4 Aussie Kaiju forms.',
+    area: 'Cockpit & 8-Gotchi',
+    control: 'Care Cycle (Feed Snack / Play & Spar / Rest) & Skill Execution',
+    whatItDoes: 'Maintains Gotchi stamina and runs domain-specific drills to advance Skill Drills Passed and unlock Stage 2–6 Evolution gates.',
+    ruleOrCooldown: 'Care cooldowns: 30s / 45s / 40s · Skills: 20s cooldown (rotate all 3 skills for 100% XP)',
+    howToUse: 'Rotate skills instead of repeating back-to-back, recharge with Snacks/Rest, and equip Tier 2/3 Modular Gear.',
   },
   {
-    area: 'Cockpit',
-    control: 'Feed Snack',
-    whatItDoes: 'Feeds your companion its favorite Aussie snack (+22 Energy, +8 Happiness, +4 Bond).',
-    ruleOrCooldown: '30s cooldown · +8 XP (+4 XP if Energy >= 75%) · Locked when full',
-    howToUse: 'Use after running skill drills when Energy drops below 75% to maximize recovery and XP.',
+    area: 'Cockpit & 8-Gotchi',
+    control: 'Gotchi Squad Ops & Companion Chat',
+    whatItDoes: 'Orchestrates Solo, Duo, Trio, or Full-Squad operations across the 8 Gotchis, building Pairwise Squad Chemistry while executing multi-domain diagnostics.',
+    ruleOrCooldown: 'Bonus Squad XP & Evolution Points · Direct offline/cloud hybrid Q&A',
+    howToUse: 'Pick a mission in Cockpit -> Overview -> Gotchi Squad Ops or ask your active Gotchi directly in chat.',
   },
   {
-    area: 'Cockpit',
-    control: 'Play & Spar',
-    whatItDoes: 'Runs an interactive sparring animation (-14 Energy, +16 Happiness, +8 Bond).',
-    ruleOrCooldown: '45s cooldown · +14 XP · Requires Energy >= 25%',
-    howToUse: 'Best way to raise Companion Bond toward Stage 2 (55), Stage 3 (72), and Stage 4 Kaiju (90).',
+    area: 'Cockpit & 8-Gotchi',
+    control: 'Scripts Studio & Hybrid AI Router (llama.cpp :8080 <-> Gemini)',
+    whatItDoes: 'Converts plain English or voice commands into safe DuckyScript, GS (.gs), PowerShell, or JSON payloads, with privacy lock routing sensitive internal IPs/MACs to local llama.cpp via platypi_router.py.',
+    ruleOrCooldown: 'Dry-Run safety linter blocks unsafe/destructive commands automatically',
+    howToUse: 'Open Cockpit -> Scripts, select Auto Hybrid / Local Only / Cloud Heavy, and dry-run before copying or downloading.',
   },
   {
-    area: 'Cockpit',
-    control: 'Rest',
-    whatItDoes: 'Recharges companion stamina (+32 Energy, +5 Happiness, +2 Bond).',
-    ruleOrCooldown: '40s cooldown · +5 XP · Unlocks only when Energy < 85%',
-    howToUse: 'Use when your Gotchi is low on energy from skill execution drills.',
-  },
-  {
-    area: 'Cockpit',
-    control: 'Execute [Skill] (Live Skill Arena)',
-    whatItDoes: 'Executes a domain-specific defensive drill, logs live speed/accuracy/outcome, and advances Skill Drills Passed.',
-    ruleOrCooldown: '20s per-skill cooldown · 15–20 Energy · +20/+28 XP (50% XP if repeated back-to-back)',
-    howToUse: 'Rotate through all three skills instead of repeating the same one to earn 100% XP and unlock evolution gates.',
-  },
-  {
-    area: 'Cockpit',
-    control: 'Evolve to Stage N',
-    whatItDoes: 'Triggers the evolution ceremony, upgrading the 3D form (Base -> Apex -> Aussie Kaiju) and permanently boosting speed & accuracy.',
-    ruleOrCooldown: 'Strictly locked until ALL stage gates (XP, Bond, Skill Drills, Tier 2 Gear) are met',
-    howToUse: 'Track the Stage Requirements checklist directly above the button; once all checkmarks turn green, click to evolve.',
-  },
-  {
-    area: 'Cockpit',
-    control: 'Equip Gear (Optics / Core Rig / Utility Module)',
-    whatItDoes: 'Equips unlocked Tier 1 or Tier 2 modules to boost Analysis, Wireless, Defense, and Power Rating.',
-    ruleOrCooldown: 'Tier 2 unlocks at 220 / 420 / 750 XP · Required for Stage 3 (1+) and Stage 4 Kaiju (2+)',
-    howToUse: 'Switch slot tabs and equip Tier 2 modules as soon as you hit their XP threshold.',
-  },
-  {
-    area: 'Radar & Sky',
+    area: 'Recon & RF',
     control: '3D Live Signal Radar & ADS-B Skymaps (Zero Emulation)',
-    whatItDoes: 'Plots strictly real detected signals: host Wi-Fi APs, Remote ID drones, Flock/ALPR cameras, body-cam telemetry, and live ADS-B helicopters & aircraft from airplanes.live, OpenSky, or local dump1090.',
-    ruleOrCooldown: 'Zero fake/emulated targets · Uses your real GPS or custom lat/lon + OUI/UUID signature engine',
-    howToUse: 'Click Use My Real GPS, Scan Live Wi-Fi / Cameras, Scan Live BLE / Remote ID, or Poll Live Helis & Aircraft to populate the 3D radar and global skymap.',
+    whatItDoes: 'Plots strictly real detected signals: host Wi-Fi APs, Remote ID drones, Flock/ALPR cameras, and live ADS-B aircraft/helicopters + satellites from airplanes.live, OpenSky, or local dump1090.',
+    ruleOrCooldown: 'Zero fake/emulated targets · Uses real GPS or custom lat/lon',
+    howToUse: 'Open Recon & RF -> Radar Skymap, click Use My Real GPS, then poll Live Helis & Aircraft or run live scans.',
   },
   {
-    area: 'Radar & Sky',
-    control: 'HackRF One & RTL-SDR USB Adapter + Live Spectrum Waterfall',
-    whatItDoes: 'Connects a Great Scott Gadgets HackRF One (1 MHz–6 GHz) or RTL-SDR Blog v3/v4 (500 kHz–1.766 GHz) over USB (WebUSB / hackrf_sweep / rtl_power) to capture and plot real RF dBm bins with zero emulation.',
-    ruleOrCooldown: 'Receive-only lock enforced · Supports live hardware sweeps and real hackrf_sweep / rtl_power .csv imports',
-    howToUse: 'Select HackRF One or RTL-SDR, click Connect (WebUSB) or Probe Local SDR Hardware, then click Run Live Hardware Sweep or Import Real SDR CSV.',
+    area: 'Recon & RF',
+    control: 'Biscuit & Biscuit Pro Wardriver + Heltec T114 Meshtastic Mesh',
+    whatItDoes: 'Streams NMEA GNSS & wardriving logs from ESP32/ESP32-S3 Biscuit hardware (Web Serial 115200 / /dev/platypi-biscuit), exports WiGLE v1.4 CSV / Wardrift JSON, and relays packets over Heltec T114 SX1262 LoRa mesh.',
+    ruleOrCooldown: '228-byte LoRa payload validation · AU_915 / US_915 / EU_868 / NZ_865 regions',
+    howToUse: 'Connect Biscuit or Heltec T114 over USB-C, start passive wardrive logging, or configure API Keys for WiGLE/Wardrift uploads.',
   },
   {
-    area: 'Radar & Sky',
-    control: 'Passive Wardrive Mode & WiGLE / Wardrift Uploads',
-    whatItDoes: 'Logs strictly real geo-tagged Wi-Fi APs, BLE beacons, drones, and camera signatures using Live GPS or Heltec T114 L76K GNSS, exporting WiGLE v1.4 CSV / Wardrift JSON or relaying over LoRa mesh.',
-    ruleOrCooldown: '+14 XP one-time per area · Set WIGLE_API_NAME/TOKEN or WARDRIFT_API_URL/KEY in .env',
-    howToUse: 'Pick Live Browser GPS or Heltec T114 L76K GNSS, start logging on your Raspberry Pi 5 rig or Android phone, then export, upload, or relay sightings to the LoRa mesh.',
+    area: 'Captures & SDR',
+    control: 'Captures Workbench, nRF24L01+/CC1101 & Wi-Fi Deauth Detector',
+    whatItDoes: 'Inspects real .pcap/.pcapng traces under /captures, monitors deauthentication frame bursts, and plots receive-only Sub-GHz / 2.4 GHz spectral data.',
+    ruleOrCooldown: 'Receive-only policy locked · Supports .txt, .json, .csv, and .md educational exports',
+    howToUse: 'Open Recon & RF -> Captures, bind an external USB Wi-Fi dongle or import a Wireshark .pcap file.',
   },
   {
-    area: 'Radar & Sky',
-    control: 'Heltec T114 Meshtastic LoRa Mesh & Wardrive Relay',
-    whatItDoes: 'Utilizes the Heltec T114 onboard Semtech SX1262 LoRa radio and L76K GNSS for multi-hop off-grid mesh messaging, node topology tracking, compact WD|... wardrive packet relays, and GeoJSON map exports.',
-    ruleOrCooldown: '228-byte LoRa payload validation · Supports AU_915 / US_915 / EU_868 / NZ_865 & Web Serial',
-    howToUse: 'Open Radar & Sky → Meshtastic Mesh, select your SX1262 region and modem preset, connect over USB-C or send messages/wardrive relays across channels, and export GeoJSON.',
-  },
-  {
-    area: 'Captures',
-    control: 'USB Wi-Fi Adapter Manager (Panda PAU0F / Alfa / TP-Link TL-WN722N)',
-    whatItDoes: 'Binds a dedicated external USB Wi-Fi dongle for passive monitor or promiscuous listening while keeping your internal host Wi-Fi card isolated for normal OS connectivity.',
-    ruleOrCooldown: 'Receive-only policy locked · Includes Windows Npcap & Linux/WSL2 driver commands',
-    howToUse: 'Select or detect your USB adapter, pick Promiscuous or Passive Monitor + channel, copy the Windows/Linux setup commands, and collect or import .pcap files.',
-  },
-  {
-    area: 'Captures',
-    control: 'Import .pcap File & Download .pcap Binary',
-    whatItDoes: 'Imports real Wireshark/tshark .pcap/.pcapng files into /captures/wifi (validating magic headers) or downloads genuine libpcap .pcap study files.',
-    ruleOrCooldown: 'One-time discovery XP per unique adapter mode or imported file',
-    howToUse: 'Capture passively with your external USB adapter, click Import .pcap File to inspect it in PlatyPi, or click Download .pcap Binary to open any trace in Wireshark.',
-  },
-  {
-    area: 'Captures',
-    control: 'Log Lab Sample to /captures',
-    whatItDoes: 'Saves a new educational protocol trace (DoH, BLE HID, ADS-B) into the /captures directory.',
-    ruleOrCooldown: '+15 XP one-time per unique sample template (0 XP on duplicates)',
-    howToUse: 'Log samples to study frame anatomy, then select them in the directory table.',
-  },
-  {
-    area: 'Captures',
-    control: 'Export Formats Checkboxes & Export Selected Formats',
-    whatItDoes: 'Downloads checked safe study formats (.txt Wireshark filter, .json log, .csv table, .md study report).',
-    ruleOrCooldown: 'Unlimited exports · Safe educational formats only',
-    howToUse: 'Check one or more formats (or Select All), inspect the live preview, and click Export.',
+    area: 'Captures & SDR',
+    control: 'HackRF One & RTL-SDR Live Spectrum Waterfall',
+    whatItDoes: 'Connects Great Scott Gadgets HackRF One (1 MHz–6 GHz) or RTL-SDR Blog v3/v4 (500 kHz–1.766 GHz) over USB (WebUSB / hackrf_sweep / rtl_power) to plot live RF dBm bins.',
+    ruleOrCooldown: 'Strictly receive-only · Imports real hackrf_sweep / rtl_power .csv files too',
+    howToUse: 'Plug in your HackRF or RTL-SDR, click Connect (WebUSB) or Probe Local SDR Hardware, and run a sweep.',
   },
   {
     area: 'Audio & BLE',
-    control: 'Reference Sine Tones (250 / 440 / 1000 / 4000 Hz) & Stereo Balance',
-    whatItDoes: 'Plays clean sine test tones through your OS default paired headphones, speakers, or car stereo.',
-    ruleOrCooldown: '+12 XP one-time per unique frequency · Stereo & Gain sliders update live',
-    howToUse: 'Click a frequency to verify L/R speaker alignment, then click Stop Tone Output when done.',
+    control: 'Ubertooth One (1D50:6002) & Heltec T114 BLE 5.0 Sniffer',
+    whatItDoes: 'Sniffs passive BLE advertising channels (37/38/39), BT Classic LAP surveys, and 2.4 GHz spectrum sweeps over WebUSB or host ubertooth-*/Web Serial bridges, exporting Wireshark DLT 256 .pcap.',
+    ruleOrCooldown: 'Receive-only & authorized read-only GATT · Paired with WebAudio stereo calibration',
+    howToUse: 'Open Recon & RF -> Audio & BLE, pick Ubertooth One or Heltec T114 profile, connect over USB-C, or load hex bytes into the GATT Decoder.',
   },
   {
-    area: 'Audio & BLE',
-    control: 'Heltec Mesh Node T114 (Naughty Platypus) External BLE Adapter',
-    whatItDoes: 'Connects a Nordic nRF52840 Heltec T114 over USB-C Web Serial / WebUSB as a dedicated external BLE 5.0 adapter (Naughty Platypus Serial Bridge, Nordic nRF Sniffer v4, or Zephyr hci_usb) while keeping host internal Bluetooth isolated.',
-    ruleOrCooldown: 'Receive-only & authorized read-only GATT · Exports Wireshark DLT 256 .pcap to /captures/ble',
-    howToUse: 'Select a firmware profile, choose CH 37/38/39 and 1M/2M/Coded-LR PHY, connect over USB-C or run a passive sweep, load any frame into the GATT Hex Decoder, or download a DLT 256 .pcap.',
+    area: 'Tools, CLI & Bounty',
+    control: 'Kali CLI Sandbox, 33 Tools & SecLists Wordlists Vault',
+    whatItDoes: 'Runs a jailed Bash/Python/Node shell and 33 Kali/Parrot/Windows security tools across Manual, Gotchi Assist, and Fully Gotchi squad modes alongside staged SecLists (rockyou.txt, common.txt, Custom Wordlist Forge).',
+    ruleOrCooldown: 'Sandboxed to workspace bounds · Ctrl+K opens full GitHub/All-Tools directory',
+    howToUse: 'Open Tools & CLI -> Kali CLI, stage a wordlist into ~/wordlists/, choose a tool & Gotchi mode, and run.',
   },
   {
-    area: 'Audio & BLE',
-    control: 'GATT UUID Explorer & Payload Hex Decoder',
-    whatItDoes: 'Decodes standard Bluetooth SIG service UUIDs and raw hex bytes into UTF-8 text and decimal values.',
-    ruleOrCooldown: 'Real-time local decoder · Zero network required',
-    howToUse: 'Click Load into Decoder on any characteristic or Heltec T114 frame, or type space-separated hex bytes manually.',
+    area: 'Tools, CLI & Bounty',
+    control: 'Drivers Manager & Tassiegotchi Bug Bounty Vault',
+    whatItDoes: 'Verifies Windows Npcap/tshark/COM ports & Linux USB VID/PID adapters in Drivers; validates wildcard safe-harbor scope, scores CVSS v3.1 findings, and exports Markdown disclosures in Bug Bounty.',
+    ruleOrCooldown: 'Strictly authorized safe-harbor scope validation before hunting',
+    howToUse: 'Check plugged USB gear under Tools & CLI -> Drivers, and manage disclosure reports under Tools & CLI -> Bug Bounty.',
   },
   {
-    area: 'Defense',
-    control: 'Mark Mitigated & Workstation Hardening Checklist',
-    whatItDoes: 'Tracks verified defensive controls (WPA3, Unknown Tracker Alerts, DoH, Firewall profiles) and safety advisories.',
-    ruleOrCooldown: '+18 XP per checklist item / +15 XP per advisory (strictly one-time—toggling off/on never double-pays)',
-    howToUse: 'Verify each setting on your own Pi 5, workstation, and phone, then check it off to raise readiness.',
+    area: 'Defense, OpenWrt & Tor',
+    control: 'Defense Lab (OSINT, Deep Research & Checklists)',
+    whatItDoes: 'Runs live DNS/SPF/DKIM/DMARC/RDAP/OUI diagnostics, Deep Research Agent threat briefs, unknown-tracker alerts, and hardened endpoint/Wi-Fi/Bluetooth checklists.',
+    ruleOrCooldown: '+18 XP per checklist item / +15 XP per advisory (strictly one-time)',
+    howToUse: 'Open Defense & Net -> Defense Lab, run passive OSINT on your own domains/IPs, and audit your endpoints.',
   },
   {
-    area: 'Defense',
-    control: '2-User Wireless Security Training Mode (Mutual Opt-In)',
-    whatItDoes: 'Runs Cooperative or Competitive defensive drills (Rogue APs, Synthetic PCAPs, Spoofing Indicators, Defensive Alerts, Incident Response) with timestamped audit logs and an Immediate Stop button.',
-    ruleOrCooldown: 'Strictly blocked until BOTH operators check consent & opt in · +32 XP on completion',
-    howToUse: 'Open Defense → 2-User Training Mode, confirm opt-in for both Operator A and Operator B, complete all 5 synthetic drills, or hit STOP SESSION IMMEDIATELY at any time.',
+    area: 'Defense, OpenWrt & Tor',
+    control: 'OpenWrt AP Rogue-Audit & Tor Diagnostics',
+    whatItDoes: 'Audits hostapd/dnsmasq wireless access-point profiles with CassoGotchi in OpenWrt AP, and checks Tor daemon/TransProxy circuit status in Tor.',
+    ruleOrCooldown: 'Defensive lab & isolated subnet telemetry',
+    howToUse: 'Inspect AP hardening configurations under Defense & Net -> OpenWrt AP and circuit verification under Defense & Net -> Tor.',
   },
   {
-    area: 'Script Studio',
-    control: 'Generate DuckyScript / GS / PowerShell / JSON + Speak Plain English',
-    whatItDoes: 'Converts plain English (typed or spoken via browser mic) into safe DuckyScript macros, Google Apps Script (.gs), PowerShell, or structured JSON (.json) payloads.',
-    ruleOrCooldown: 'Gemini: 30s XP cooldown (+18 XP) · Offline recipes: +10 XP one-time each',
-    howToUse: 'Choose DuckyScript, GS (.gs), PowerShell, or JSON (.json), enter your goal, and click Generate.',
+    area: 'Akademia & Arena',
+    control: 'Monthly CTF Arena, Quizzes & 2-Player Sandbox',
+    whatItDoes: 'Presents rotating 5-challenge Monthly CTFs (Crypto, Network, Web, DFIR, Purple Boss) for Evolution Points (EP), OSINT Academy certification quizzes, and consent-gated 2-user training drills.',
+    ruleOrCooldown: 'Instant Evolution Points (EP) on solved CTF stages · STOP SESSION button in 2-User mode',
+    howToUse: 'Open Akademia -> Training Hub, pick a Monthly CTF challenge or Field Drill, and spend EP to advance Gotchi stages.',
   },
   {
-    area: 'Script Studio',
-    control: 'Hybrid "Big AI" Router (Local llama.cpp :8080 ↔ Frontier Cloud)',
-    whatItDoes: 'Automatically routes offline or sensitive target queries (private IPs, MACs, internal hosts) to your local llama.cpp server (127.0.0.1:8080) and routes heavy online defensive synthesis to your frontier cloud API, with a zero-dependency Python router (platypi_router.py) and LiteLLM config included.',
-    ruleOrCooldown: 'Privacy lock strictly blocks sending sensitive target data to the cloud · Loopback-only local endpoints',
-    howToUse: 'Pick Auto Hybrid, Local Only (:8080), or Cloud Heavy in Script Studio, toggle Sensitive Target Data when needed, or open Router Setup to download platypi_router.py / litellm_config.yaml.',
+    area: 'Akademia & Arena',
+    control: 'Versus Arena (1v1–6v6 WebSocket & Offline AI Arena)',
+    whatItDoes: 'Connects players across devices or LAN over live WebSocket rooms (1v1 up to 6v6) for tactical Cyber Range battles, plus a single-player Offline AI Arena fallback.',
+    ruleOrCooldown: 'Uses wss:// / ws:// live server when online · Instant AI opponent offline',
+    howToUse: 'Open Akademia -> Versus Arena, create or join a Room Code, pick your evolved Gotchi team, and battle.',
   },
   {
-    area: 'Script Studio',
-    control: 'Convert To / Copy / Download / Run Dry-Run Simulation',
-    whatItDoes: 'Converts pasted scripts and payloads across DuckyScript, GS, PowerShell, and JSON, safety-lints every line or field, estimates timing, and prepares files for local Windows testing.',
-    ruleOrCooldown: 'Unlimited dry-runs · Automatically blocks destructive or offensive syntax',
-    howToUse: 'Paste or edit any script or JSON payload, run Dry-Run Simulation to verify 100% safety, then Copy or Download.',
+    area: 'Windows & Pi 5 OS',
+    control: 'Native Windows App (PlatyPi.exe) & Raspberry Pi 5 OS Builders',
+    whatItDoes: 'Generates the standalone PlatyPi.exe, PlatyPi-Windows-Native-Kit.zip (with LAN phone pairing & Electron tray kit), PlatyPi-PiOS-Bootfs-Bundle.zip, PlatyPi-Pi5-Imager.sh, and PlatyPi-Pi5-OneShot.sh.',
+    ruleOrCooldown: 'Verified chunked downloads · SHA-256 signed manifests in Control Center',
+    howToUse: 'Open Device & OS -> Pi 5 OS & APK to download installers for Windows 11/10, Raspberry Pi 5, or Android APK.',
   },
 ];
 
@@ -241,25 +196,29 @@ const PI5_ACCESS_SNIPPET = `# Raspberry Pi 5 Flagship OS — Direct Browser Acce
 #      http://10.42.0.1:3000   or   http://platypi.local:3000
 # 2) USB-C Ethernet Gadget Mode (single USB-C cable from laptop/phone to Pi 5):
 #      http://10.55.0.1:3000
-# 3) Maintained Android Phone Companion App:
-#      Install PlatyPi.apk (100% offline local mode OR paired directly with Pi 5)`;
+# 3) Native Windows App & Android Companion App:
+#      Install PlatyPi.exe (Windows 11/10) or PlatyPi.apk (Android offline + Pi 5 SSH Link)`;
 
 const EVOLUTION_TABLE = [
   { stage: 'Stage 1 (Starter)', xp: '0 XP', bond: '0%', skills: '0', gear: '0 Tier 2', benefit: 'Baseline speed (~1.0x) and ~75% accuracy' },
-  { stage: 'Stage 2 (Analyst / Engineer / Warden)', xp: '250 XP', bond: '55%', skills: '3 Passed', gear: '0 Tier 2', benefit: '+10 all stats · Faster parsing & ~84% accuracy' },
-  { stage: 'Stage 3 (Apex Armored Form)', xp: '650 XP', bond: '72%', skills: '7 Passed', gear: '1 Tier 2', benefit: '3D Apex model · ~2x speed & ~93% accuracy' },
-  { stage: 'Stage 4 (Aussie Kaiju Form)', xp: '1,250 XP', bond: '90%', skills: '12 Passed', gear: '2 Tier 2', benefit: '3D Aussie Kaiju · Up to 6x speed & 99.8% accuracy' },
+  { stage: 'Stage 2 (Analyst / Specialist)', xp: '200–250 XP', bond: '55%', skills: '3 Passed', gear: '0 Tier 2', benefit: '+10 all stats · Faster parsing & ~84% accuracy' },
+  { stage: 'Stage 3 (Cyber-Ranger / Warden)', xp: '480 XP', bond: '66%', skills: '5 Passed', gear: '1 Tier 2', benefit: '3D Apex tier unlock · Wideband & multi-tool accuracy boost' },
+  { stage: 'Stage 4 (Apex Armored Form)', xp: '820 XP', bond: '76%', skills: '8 Passed', gear: '2 Tier 2', benefit: 'Armored tactical form · ~2.5x speed & ~95% accuracy' },
+  { stage: 'Stage 5 (Aussie Kaiju Form)', xp: '1,250 XP', bond: '88%', skills: '12 Passed', gear: '2 Tier 2', benefit: 'Colossal 3D Aussie Kaiju · Up to 6x speed & ~99% accuracy' },
+  { stage: 'Stage 6 (Sovereign / Legend)', xp: '1,850 XP', bond: '95%', skills: '16 Passed', gear: '3 Tier 2', benefit: 'Peak orbital cyberpunk Legend form · Maximum precision & speed' },
 ];
 
 const AREAS: GuideSectionFilter[] = [
   'All',
-  'Top Bar & USB',
-  'Cockpit',
-  'Radar & Sky',
-  'Captures',
+  'Cloud Sync & Shell',
+  'Cockpit & 8-Gotchi',
+  'Recon & RF',
+  'Captures & SDR',
   'Audio & BLE',
-  'Defense',
-  'Script Studio',
+  'Tools, CLI & Bounty',
+  'Defense, OpenWrt & Tor',
+  'Akademia & Arena',
+  'Windows & Pi 5 OS',
 ];
 
 export const UserGuideLab: React.FC<UserGuideLabProps> = ({
@@ -379,18 +338,18 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
   const FIRMWARE_LOGO_URL = '/src/assets/images/platypi_firmware_logo_1796663874803.jpg';
 
   return (
-    <section aria-label="PlatyPi OS Raspberry Pi 5 and Android APK Field Manual" className="space-y-7">
+    <section aria-label="PlatyPi OS Architecture, Windows and Pi 5 Installation Guide" className="space-y-7">
       {/* Header */}
       <div className="border-b border-[#222D3A] pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <p className="text-xs font-mono text-[#14B8A6]">
-            Flagship Raspberry Pi 5 OS · Built-In Hotspot &amp; USB-C Gadget · Maintained Android APK
+            6 Workspaces · 19 Tabs · 8 Evolving Companions · Online Cloud Sync + Offline Hybrid
           </p>
           <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#F8FAFC]">
-            PlatyPi Field Manual — Pi 5 OS &amp; Android Companion
+            PlatyPi OS Field Manual — Architecture, Features &amp; Setup
           </h1>
           <p className="text-sm text-[#9FB0C3] max-w-3xl leading-relaxed">
-            PlatyPi runs directly on <strong className="text-[#EDF2F7]">Raspberry Pi 5</strong> (microSD, USB 3.0 SSD, or PCIe NVMe HAT+) so any laptop, tablet, or phone connects over its built-in Wi-Fi Hotspot or USB-C Ethernet Gadget—paired with our maintained native <strong className="text-[#EDF2F7]">Android Companion App (PlatyPi.apk)</strong>.
+            PlatyPi OS is a passive, receive-only cybersecurity &amp; RF inspection workspace that runs online or offline across <strong className="text-[#EDF2F7]">Windows 11/10 (PlatyPi.exe)</strong>, <strong className="text-[#EDF2F7]">Raspberry Pi 5 OS</strong>, and <strong className="text-[#EDF2F7]">Android (PlatyPi.apk)</strong>—with cross-device <strong className="text-[#5EEAD4]">Cloud Sync</strong>.
           </p>
         </div>
         {onNavigateTab && (
@@ -399,12 +358,70 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             onClick={() => onNavigateTab('flash-drive')}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] font-semibold text-xs hover:opacity-90 transition-opacity whitespace-nowrap self-start md:self-auto shrink-0 shadow-md"
           >
-            Open Pi 5 OS &amp; APK Studio &rarr;
+            Open Pi 5 OS &amp; Windows Studio &rarr;
           </button>
         )}
       </div>
 
-      {/* Official Firmware Crest Showcase (Newborn -> Mid-Evolve -> Kaiju Gotchis) */}
+      {/* What Is PlatyPi OS + 6-Workspace & Cloud Sync Overview */}
+      <div
+        data-testid="guide-architecture-overview"
+        className="bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-mono text-[#5EEAD4]">What Is PlatyPi OS? · System Tour</p>
+            <h2 className="text-lg font-display font-bold text-[#F8FAFC] mt-0.5">
+              6 Workspaces, 8 Companions &amp; Cross-Device Cloud Sync
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#5EEAD4] px-2.5 py-1 rounded border border-[#14B8A6]/40 bg-[#0B1C1B] self-start sm:self-auto">
+            <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Operator Sync Code Ready</span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">1. Cockpit (Overview · Hardware Gear · Scripts)</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              Train all 8 Gotchis across 6 Evolution Stages, track Cyber Pet Bond &amp; IQ Drills, run Multi-Gotchi Squad Ops, manage RF gear, and build safe scripts via the Hybrid AI Router (<code className="text-slate-200">llama.cpp</code> &harr; Gemini).
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">2. Recon &amp; RF (Radar Skymap · Captures · Audio &amp; BLE · API Keys)</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              Real-signal 3D ADS-B + Wi-Fi/BLE radar, Biscuit ESP32 wardriving, Heltec T114 LoRa mesh, <code className="text-slate-200">.pcap</code> / nRF24 / HackRF / RTL-SDR waterfall analysis, and Ubertooth One BLE 5.0 sniffing.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">3. Tools &amp; CLI (GitHub Tools · Kali CLI · Drivers · Bug Bounty)</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              Sandboxed Bash/Python/Node terminal with 33 Kali/Parrot/Windows tools, SecLists Wordlists Vault, USB/Npcap driver probes, and Tassiegotchi wildcard scope + CVSS v3.1 Bug Bounty vault.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">4. Defense &amp; Net (Defense Lab · OpenWrt AP · Tor)</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              Passive DNS/SPF/DKIM/DMARC/RDAP OSINT, Deep Research briefs, endpoint hardening checklists, CassoGotchi OpenWrt <code className="text-slate-200">hostapd</code>/<code className="text-slate-200">dnsmasq</code> audits, and Tor proxy checks.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">5. Akademia (Training Hub · Versus Arena)</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              OSINT Academy quizzes, rotating Monthly CTFs awarding Evolution Points (EP), mutual-opt-in 2-Player drills, and live WebSocket 1v1&ndash;6v6 Cyber Range battles.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
+            <p className="font-mono text-[11px] text-[#5EEAD4]">6. Device &amp; OS + Cross-Device Cloud Sync</p>
+            <p className="text-[#CBD5E1] leading-relaxed">
+              Build Windows, Raspberry Pi 5, and Android installers; verify signed releases in Control Center; and sync progress across devices via the header <strong className="text-[#F8FAFC]">Cloud Sync</strong> button.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Official Firmware Crest Showcase (8-Gotchi Roster) */}
       <div
         data-testid="firmware-logo-showcase"
         className="bg-[#0B0F14] border border-[#24303D] rounded-xl p-5 flex flex-col sm:flex-row items-center justify-between gap-5"
@@ -420,13 +437,13 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
           </div>
           <div className="space-y-1.5 text-center sm:text-left">
             <p className="text-xs font-mono text-[#5EEAD4]">
-              Official Firmware Identity · Founding Triad &amp; 7-Gotchi Cyber Roster
+              Official Firmware Identity · Founding Triad &amp; 8-Gotchi Cyber Roster
             </p>
             <h2 className="text-lg font-display font-bold text-[#F8FAFC]">
               PlatyPi Firmware Crest
             </h2>
             <p className="text-xs text-[#9FB0C3] max-w-xl leading-relaxed">
-              Honors the founding progression crest — newborn <strong className="text-[#E2E8F0]">Platygotchi</strong>, tactical <strong className="text-[#E2E8F0]">Koalagotchi</strong>, and armored <strong className="text-[#E2E8F0]">Gatorgotchi Kaiju</strong> — leading the full 7-companion PlatyPi OS squad alongside <strong className="text-[#E2E8F0]">Dingogotchi</strong>, <strong className="text-[#E2E8F0]">Echidnagotchi</strong>, <strong className="text-[#E2E8F0]">Wombatgotchi</strong>, and <strong className="text-[#E2E8F0]">Tassiegotchi</strong>.
+              Honors the founding triad — <strong className="text-[#E2E8F0]">Platygotchi</strong>, <strong className="text-[#E2E8F0]">Koalagotchi</strong>, and <strong className="text-[#E2E8F0]">Gatorgotchi</strong> — leading all 8 PlatyPi OS companions alongside <strong className="text-[#E2E8F0]">Dingogotchi</strong>, <strong className="text-[#E2E8F0]">Echidnagotchi</strong>, <strong className="text-[#E2E8F0]">Wombatgotchi</strong>, <strong className="text-[#E2E8F0]">Tassiegotchi</strong>, and <strong className="text-[#E2E8F0]">CassoGotchi</strong> across 6 Evolution Stages.
             </p>
             {logoStatus && (
               <p className="text-xs font-mono text-[#5EEAD4] pt-1">{logoStatus}</p>
@@ -555,7 +572,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
                 <strong className="text-[#F8FAFC]">Write, Verify &amp; Re-Insert:</strong> Flash and let Pi Imager finish verifying. Unplug and re-plug the reader so <span className="font-mono text-[#5EEAD4]">bootfs</span> mounts (click <strong className="text-[#F8FAFC]">Cancel</strong> if Windows asks to format the Linux <span className="font-mono">ext4</span> partition).
               </li>
               <li>
-                <strong className="text-[#F8FAFC]">Inject PlatyPi OS onto bootfs:</strong> In the <strong className="text-[#F8FAFC]">Pi 5 OS</strong> tab, download <span className="font-mono">PlatyPi-Bootfs-Bundle.zip</span>, unzip, and run <span className="font-mono text-[#E2E8F0]">inject-bootfs.ps1</span> (Windows) or <span className="font-mono text-[#E2E8F0]">bash ./inject-bootfs.sh</span> (macOS/Linux).
+                <strong className="text-[#F8FAFC]">Inject PlatyPi OS onto bootfs:</strong> In the <strong className="text-[#F8FAFC]">Pi 5 OS &amp; APK</strong> tab, download <span className="font-mono">PlatyPi-PiOS-Bootfs-Bundle.zip</span>, unzip, and run <span className="font-mono text-[#E2E8F0]">inject-bootfs.ps1</span> (Windows) or <span className="font-mono text-[#E2E8F0]">bash ./inject-bootfs.sh</span> (macOS/Linux).
               </li>
               <li>
                 <strong className="text-[#F8FAFC]">First Boot (3–5 Minutes):</strong> Safely eject <span className="font-mono">bootfs</span>, insert into the Pi 5, power with a 27W (5V/5A) USB-C PD supply, and wait 3–5 minutes for first-boot setup to launch <span className="font-mono text-[#5EEAD4]">http://platypi.local:3000</span>.
@@ -594,6 +611,53 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
         </div>
       </div>
 
+      {/* Windows 11 / 10 x64 Native App Installation Guide */}
+      <div
+        data-testid="guide-windows-install-section"
+        className="bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-mono text-[#5EEAD4] inline-flex items-center gap-1.5">
+              <Laptop className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Windows 11 / 10 x64 · Native Desktop App &amp; Full Kit (.zip)</span>
+            </p>
+            <h2 className="text-lg font-display font-bold text-[#F8FAFC] mt-0.5">
+              Windows Installation Guide (PlatyPi.exe + Drivers + Phone LAN Bridge)
+            </h2>
+          </div>
+          {onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('flash-drive')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[#14B8A6]/50 bg-[#0B1C1B] hover:bg-[#112A28] text-[#5EEAD4] transition-colors self-start sm:self-auto"
+            >
+              <Laptop className="w-4 h-4" aria-hidden="true" />
+              Open Windows Installer Card
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-[#CBD5E1] leading-relaxed">
+          <ol className="list-decimal list-inside space-y-2">
+            <li>
+              <strong className="text-[#F8FAFC]">Pick Your Package:</strong> In <strong className="text-[#F8FAFC]">Device &amp; OS &rarr; Pi 5 OS &amp; APK</strong>, choose <span className="font-mono text-[#5EEAD4]">Download PlatyPi.exe</span> for a single standalone launcher, <span className="font-mono text-[#5EEAD4]">Download Full Kit (.zip)</span> for <code className="font-mono">PlatyPi-Windows-Native-Kit.zip</code> (includes <code className="font-mono">Install-PlatyPi-Windows.ps1</code>, shortcuts &amp; Electron NSIS/Tray kit), or copy the One-Line PowerShell Launcher.
+            </li>
+            <li>
+              <strong className="text-[#F8FAFC]">Install &amp; Launch:</strong> Run <span className="font-mono text-[#E2E8F0]">PlatyPi.exe</span> (or extract the kit and run <span className="font-mono text-[#E2E8F0]">Install-PlatyPi-Windows.ps1</span>). It launches a dedicated chromeless Edge/Chrome window wired to your live Online Server URL with automatic offline hybrid fallback.
+            </li>
+          </ol>
+          <ol start={3} className="list-decimal list-inside space-y-2">
+            <li>
+              <strong className="text-[#F8FAFC]">Optional Hardware Drivers:</strong> For live packet capture and USB radios, open <strong className="text-[#F8FAFC]">Tools &amp; CLI &rarr; Drivers</strong> and install <strong className="text-[#5EEAD4]">Npcap + Wireshark (tshark)</strong> plus USB serial COM drivers (CP210x / CH9102 / ESP32-S3) for Heltec T114, Biscuit Wardrivers, or HackRF.
+            </li>
+            <li>
+              <strong className="text-[#F8FAFC]">Android Phone LAN Pairing:</strong> Toggle <strong className="text-[#F8FAFC]">LAN Access</strong> before downloading the Windows kit, apply the Private Wi-Fi firewall rule for port <code className="font-mono">3000</code>, and pair your phone over hotspot, LAN, or Tailscale.
+            </li>
+          </ol>
+        </div>
+      </div>
+
       {/* Maintained Unified Native Android App (Single Install Type: PlatyPi.apk) */}
       <div
         data-testid="guide-android-apk-section"
@@ -624,7 +688,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
               100% Standalone on Your Phone
             </p>
             <p className="text-[11px] text-[#9FB0C3] leading-relaxed">
-              Compiled cockpit, all 6 Gotchis, and local tools run directly on Android with zero Pi 5 required—using your phone&apos;s Wi-Fi whenever online connectivity is needed.
+              Compiled cockpit, all 8 Gotchis, and local tools run directly on Android with zero Pi 5 required—using your phone&apos;s Wi-Fi whenever online connectivity or Cloud Sync is needed.
             </p>
           </div>
           <div className="p-3.5 rounded-lg border border-[#24303D] bg-[#0B0F14] space-y-1">

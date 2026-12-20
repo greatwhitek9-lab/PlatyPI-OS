@@ -12,7 +12,7 @@ import {
   type NavTabId,
 } from './workspaceNavigation';
 
-const EXPECTED_ALL_19_TABS: NavTabId[] = [
+const EXPECTED_ALL_20_TABS: NavTabId[] = [
   'studio',
   'tools',
   'radar',
@@ -22,6 +22,7 @@ const EXPECTED_ALL_19_TABS: NavTabId[] = [
   'akademia',
   'bounty',
   'arena',
+  'tutorials',
   'terminal',
   'openwrt',
   'tor',
@@ -34,11 +35,11 @@ const EXPECTED_ALL_19_TABS: NavTabId[] = [
   'guide',
 ];
 
-test('CORE_WORKSPACES defines exactly 6 core workspaces covering all 19 tabs without duplicates', () => {
+test('CORE_WORKSPACES defines exactly 6 core workspaces covering all 20 tabs without duplicates', () => {
   assert.equal(CORE_WORKSPACES.length, 6);
-  assert.equal(ALL_NAV_TAB_IDS.length, 19);
-  assert.equal(new Set(ALL_NAV_TAB_IDS).size, 19);
-  for (const expected of EXPECTED_ALL_19_TABS) {
+  assert.equal(ALL_NAV_TAB_IDS.length, 20);
+  assert.equal(new Set(ALL_NAV_TAB_IDS).size, 20);
+  for (const expected of EXPECTED_ALL_20_TABS) {
     assert.ok(ALL_NAV_TAB_IDS.includes(expected), `Missing tab: ${expected}`);
     assert.equal(isValidNavTabId(expected), true);
   }
@@ -62,6 +63,7 @@ test('getWorkspaceForTab resolves parent workspace accurately for every deep lin
   assert.equal(getWorkspaceForTab('tor').id, 'defense');
   assert.equal(getWorkspaceForTab('akademia').id, 'akademia');
   assert.equal(getWorkspaceForTab('arena').id, 'akademia');
+  assert.equal(getWorkspaceForTab('tutorials').id, 'akademia');
   assert.equal(getWorkspaceForTab('flash-drive').id, 'device');
   assert.equal(getWorkspaceForTab('control-center').id, 'device');
   assert.equal(getWorkspaceForTab('guide').id, 'device');

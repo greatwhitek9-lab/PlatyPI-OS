@@ -14,7 +14,7 @@
 import {
   collectUniqueProbeBinaries,
   PLATYPI_TOOL_CATALOG,
-} from './platypiToolsAndA11y';
+} from './platypiToolsAndA11y.ts';
 
 export type Pi5RuntimeProfileId = 'balanced' | 'performance' | 'eco';
 

@@ -994,8 +994,8 @@ export function evaluateBondTier(params: {
       summary: 'Growing rapport: +10% Cyber IQ training synergy and sharper co-op responses.',
       minBond: 55,
       iqBonusPercent: 10,
-      nextTierTitle: 'Trusted Confidant',
-      nextTierRequirement: 'Reach 70% Bond',
+      nextTierTitle: 'Tactical Ally',
+      nextTierRequirement: 'Reach 70% Bond and save 1+ memory',
       progressPercent: Math.max(5, pct),
     };
   }

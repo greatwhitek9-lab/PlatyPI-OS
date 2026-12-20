@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { isPrivateLabIp } from './cyberRangeEngine';
+import { isPrivateLabIp } from './cyberRangeEngine.ts';
 import {
   type CodeLanguageId,
   CROSS_OS_SECURITY_TOOLS,
@@ -16,7 +16,7 @@ import {
   tokenizeShellCommand,
   validateCliLine,
   validateSandboxCode,
-} from './kaliTerminalEngine';
+} from './kaliTerminalEngine.ts';
 
 const execFileAsync = promisify(execFile);
 

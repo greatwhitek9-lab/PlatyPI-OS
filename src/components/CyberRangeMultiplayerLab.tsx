@@ -62,6 +62,8 @@ import {
   createAiArenaSession,
   runAiBotTick,
 } from '../utils/rangeTopologyReplay';
+import { DEFAULT_ANDROID_SHARED_URL } from '../utils/androidPackagingLogic';
+import { normalizeOnlineServerOrigin } from '../utils/hybridConnectivityEngine';
 import { RangeTopologyReplayPanel } from './RangeTopologyReplayPanel';
 
 interface CyberRangeMultiplayerLabProps {
@@ -114,6 +116,24 @@ function osShortLabel(osId: PlayerOsPlatform | null | undefined): string {
 }
 
 function buildWsUrl(): string {
+  if (typeof window !== 'undefined') {
+    const winObj = window as unknown as {
+      __PLATYPI_ONLINE_BASE_URL__?: string;
+      __PLATYPI_ONLINE_BAKED_ORIGIN__?: string;
+    };
+    const configured = normalizeOnlineServerOrigin(winObj.__PLATYPI_ONLINE_BASE_URL__ || '');
+    if (configured) {
+      return `${configured.replace(/^http/i, 'ws')}/ws/cyber-range`;
+    }
+    if (String(window.location?.protocol || '').toLowerCase() === 'file:') {
+      const baked = normalizeOnlineServerOrigin(
+        winObj.__PLATYPI_ONLINE_BAKED_ORIGIN__ || DEFAULT_ANDROID_SHARED_URL
+      );
+      if (baked) {
+        return `${baked.replace(/^http/i, 'ws')}/ws/cyber-range`;
+      }
+    }
+  }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws/cyber-range`;
 }

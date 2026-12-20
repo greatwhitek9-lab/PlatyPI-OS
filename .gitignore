@@ -8,4 +8,5 @@ coverage/
 !.env.example
 .platypi_runtime/
 .platypi-keystore/
+.platypi-cloud-sync/
 releases/

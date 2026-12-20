@@ -32,6 +32,7 @@ import {
 } from '../utils/pi5StandaloneFramework';
 import { deriveCompanionMood, type CompanionVitals } from '../utils/tamagotchiEngine';
 import { getEvolutionStage } from '../utils/workbenchLogic';
+import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownload';
 import { DynamicGotchiAvatar } from './DynamicGotchiAvatar';
 
 export interface Pi5DashboardHeaderProps {
@@ -83,6 +84,7 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
   const [kioskMode, setKioskMode] = useState<boolean>(true);
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [downloadNotice, setDownloadNotice] = useState<string>('');
+  const [downloadingTarget, setDownloadingTarget] = useState<'exe' | 'kit' | null>(null);
 
   const profileSpec = PI5_RUNTIME_PROFILES[pi5ProfileId];
 
@@ -184,35 +186,65 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href="/api/pi5-standalone/executable"
-            download="platypi-pi5"
+          <button
+            type="button"
             data-testid="download-pi5-executable-btn"
-            onClick={() =>
-              setDownloadNotice(
-                'Downloading platypi-pi5 standalone executable — run chmod +x platypi-pi5 && ./platypi-pi5 on Raspberry Pi 5.'
-              )
-            }
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#E65C2E] hover:bg-[#D14D20] text-white transition-colors whitespace-nowrap"
+            disabled={downloadingTarget !== null}
+            onClick={async () => {
+              setDownloadingTarget('exe');
+              setDownloadNotice('Downloading platypi-pi5 standalone executable via verified chunked transfer...');
+              const res = await downloadFromEndpoint('/api/pi5-standalone/executable', 'platypi-pi5', {
+                onProgress: ({ percent }) => {
+                  setDownloadNotice(`Downloading platypi-pi5 (${percent}%)...`);
+                },
+              });
+              setDownloadingTarget(null);
+              if (res.ok) {
+                const size = formatDownloadSize(res.bytes);
+                setDownloadNotice(
+                  `Verified platypi-pi5${size ? ` (${size})` : ''}. Run chmod +x platypi-pi5 && ./platypi-pi5 on Raspberry Pi 5.`
+                );
+              } else {
+                setDownloadNotice(res.error);
+              }
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#E65C2E] hover:bg-[#D14D20] text-white transition-colors whitespace-nowrap disabled:opacity-60 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Download platypi-pi5</span>
-          </a>
+            <span>{downloadingTarget === 'exe' ? 'Downloading...' : 'Download platypi-pi5'}</span>
+          </button>
 
-          <a
-            href="/api/pi5-standalone/sea-kit"
-            download="PlatyPi-Pi5-Standalone-Framework.zip"
+          <button
+            type="button"
             data-testid="download-pi5-kit-btn"
-            onClick={() =>
-              setDownloadNotice(
-                'Downloading Pi 5 Standalone Framework Kit (.zip) with Node 22 ARM64 SEA builder and systemd service.'
-              )
-            }
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#17202B] hover:bg-[#202C3B] border border-[#2C3A4C] text-[#E2E8F0] transition-colors whitespace-nowrap"
+            disabled={downloadingTarget !== null}
+            onClick={async () => {
+              setDownloadingTarget('kit');
+              setDownloadNotice('Downloading Pi 5 Standalone Framework Kit (.zip) via verified chunked transfer...');
+              const res = await downloadFromEndpoint(
+                '/api/pi5-standalone/sea-kit',
+                'PlatyPi-Pi5-Standalone-Framework.zip',
+                {
+                  onProgress: ({ percent }) => {
+                    setDownloadNotice(`Downloading PlatyPi-Pi5-Standalone-Framework.zip (${percent}%)...`);
+                  },
+                }
+              );
+              setDownloadingTarget(null);
+              if (res.ok) {
+                const size = formatDownloadSize(res.bytes);
+                setDownloadNotice(
+                  `Verified ${res.filename}${size ? ` (${size})` : ''} — includes Node 22 ARM64 SEA builder and systemd service.`
+                );
+              } else {
+                setDownloadNotice(res.error);
+              }
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#17202B] hover:bg-[#202C3B] border border-[#2C3A4C] text-[#E2E8F0] transition-colors whitespace-nowrap disabled:opacity-60 cursor-pointer"
           >
             <Package className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" aria-hidden="true" />
-            <span>Standalone Kit (.zip)</span>
-          </a>
+            <span>{downloadingTarget === 'kit' ? 'Downloading...' : 'Standalone Kit (.zip)'}</span>
+          </button>
 
           {onOpenPi5Studio && (
             <button

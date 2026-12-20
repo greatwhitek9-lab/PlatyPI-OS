@@ -2,7 +2,7 @@ import type {
   FlashDriveAiPackId,
   FlashDriveCapacityTier,
   FlashDriveProvisionOptions,
-} from './flashDriveBuilderLogic';
+} from './flashDriveBuilderLogic.ts';
 
 export type PlatyPiEditionId = 'lite' | 'os' | 'beast';
 

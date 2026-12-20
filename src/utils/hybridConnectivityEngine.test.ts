@@ -63,6 +63,19 @@ test('resolveHybridConnectivity switches seamlessly between offline-local and on
   assert.equal(apkRemote.mode, 'online-remote');
   assert.equal(apkRemote.apiBaseUrl, 'https://platypi.example.com');
 
+  // Android APK with cell/Wi-Fi and bakedDefaultOrigin -> promotes online automatically
+  const apkBakedOnline = resolveHybridConnectivity({
+    isFileProtocol: true,
+    navigatorOnline: true,
+    bakedDefaultOrigin: 'https://ais-pre-mpn22dwctjsgyshrbvzore-266334406108.us-west1.run.app',
+  });
+  assert.equal(apkBakedOnline.mode, 'online-remote');
+  assert.equal(apkBakedOnline.isOnline, true);
+  assert.equal(
+    apkBakedOnline.apiBaseUrl,
+    'https://ais-pre-mpn22dwctjsgyshrbvzore-266334406108.us-west1.run.app'
+  );
+
   // Android APK with cell/Wi-Fi and no server configured -> stays honest local until set
   const apkReadyNoServer = resolveHybridConnectivity({
     isFileProtocol: true,

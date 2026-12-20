@@ -453,13 +453,17 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
 
   // 4. DFIR & Log Hunting (Specialist - 3 Stages)
   const dfirLeg1Flag = `PLATYPI{${tpl.dfirToken}_LEG1_${shortYear}}`;
+  const dfirLeg1Base64 = encodeBase64Ascii(dfirLeg1Flag);
   const dfirLeg2Flag = `PLATYPI{${tpl.dfirToken}_LEG2_${shortYear}}`;
   const dfirFinalFlag = `PLATYPI{${tpl.dfirToken}_${shortYear}}`;
   const dfirRot13 = applyCaesarShift(dfirLeg2Flag, 13);
+  const dfirFinalHex = encodeHexAscii(dfirFinalFlag);
 
   // 5. Purple Team Boss Flag (Elite - 3 Stages)
   const bossLeg1Flag = `PLATYPI{${tpl.bossWord}_LEG1_${shortYear}}`;
+  const bossLeg1Hex = encodeHexAscii(bossLeg1Flag);
   const bossLeg2Flag = `PLATYPI{${tpl.bossWord}_LEG2_${shortYear}}`;
+  const bossLeg2Base64 = encodeBase64Ascii(bossLeg2Flag);
   const bossFinalFlag = `PLATYPI{${tpl.bossWord}_${shortYear}}`;
   const bossLayer1 = encodeBase64Ascii(bossFinalFlag);
   const bossLayer2Hex = encodeHexAscii(bossLayer1);
@@ -583,20 +587,20 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'blue-team',
       difficulty: 'Specialist',
       title: `Incident Log ROT13 Artifact Recovery`,
-      briefing: `Specialist tier forensic triage! Investigate host ${tpl.dfirHost} (Event ${tpl.dfirEventCode}). You must successfully complete 3 progressive tiers: Stage 1 (Timestamp Correlation), Stage 2 (ROT13 Artifact Decode), and Stage 3 (Autorun Persistence Marker).`,
+      briefing: `Specialist tier forensic triage! Investigate host ${tpl.dfirHost} (Event ${tpl.dfirEventCode}). Complete all 3 progressive tiers using the CTF Decoder: Stage 1 (Base64 Timeline Correlation), Stage 2 (ROT13 Artifact Decode), and Stage 3 (Hex Autorun Marker).`,
       artifactLabel: `Forensic Event Log & Artifacts (3 Stages Required)`,
-      artifactContent: `TIMESTAMP: ${canonicalKey}-14T09:42:11Z\nHOST: ${tpl.dfirHost} | EVENT_ID: ${tpl.dfirEventCode}\n-- STAGE 2 ROT13 ARTIFACT:\n${dfirRot13}\n-- Complete Stage 1, Stage 2, and Stage 3 in sequence.`,
-      hint1: 'Specialist tier challenges require verifying all 3 progressive stages. Decode Stage 2 via ROT13 and retrieve companion stages from the log block.',
-      hint2: 'Use the Offline CTF Decoder workbench for ROT13 and Caesar shift transformations.',
+      artifactContent: `TIMESTAMP: ${canonicalKey}-14T09:42:11Z\nHOST: ${tpl.dfirHost} | EVENT_ID: ${tpl.dfirEventCode}\n-- STAGE 1 TIMELINE BASE64:\n${dfirLeg1Base64}\n-- STAGE 2 ROT13 ARTIFACT:\n${dfirRot13}\n-- STAGE 3 AUTORUN HEX:\n${dfirFinalHex}`,
+      hint1: 'Specialist tier challenges require verifying all 3 progressive stages using Base64 (Stage 1), ROT13 (Stage 2), and Hex → UTF-8 (Stage 3).',
+      hint2: 'Use the Offline CTF Decoder workbench for Base64, ROT13, and Hex transformations.',
       flag: dfirFinalFlag,
       stages: [
         {
           stageNumber: 1,
-          title: 'Stage 1: Timestamp Correlation',
-          briefing: 'Correlate the suspicious event log timestamp to unlock Stage 1.',
-          artifactLabel: 'Event Timestamp Record',
-          artifactContent: `${canonicalKey}-14T09:42:11Z [${tpl.dfirHost}]`,
-          hint: 'Verify event log timeline alignment.',
+          title: 'Stage 1: Timestamp Correlation (Base64)',
+          briefing: `Correlate ${canonicalKey}-14T09:42:11Z [${tpl.dfirHost}] by decoding the Base64 timeline marker.`,
+          artifactLabel: 'Event Timestamp Base64 Marker',
+          artifactContent: dfirLeg1Base64,
+          hint: 'Decode this Base64 marker in the CTF Decoder.',
           flag: dfirLeg1Flag,
         },
         {
@@ -610,11 +614,11 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
         },
         {
           stageNumber: 3,
-          title: 'Stage 3: Autorun Persistence Check',
-          briefing: 'Verify the registry autorun persistence hash to close the incident.',
-          artifactLabel: 'Registry Persistence Marker',
-          artifactContent: `PLATYPI{${tpl.dfirToken}_REG_CHECK}`,
-          hint: 'Submit the final registry containment flag.',
+          title: 'Stage 3: Autorun Persistence Check (Hex)',
+          briefing: 'Decode the registry autorun persistence hex bytes to close the incident.',
+          artifactLabel: 'Registry Persistence Hex Marker',
+          artifactContent: dfirFinalHex,
+          hint: 'Decode this hex stream via Hex → UTF-8 in the CTF Decoder.',
           flag: dfirFinalFlag,
         },
       ],
@@ -632,11 +636,11 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
       discipline: 'red-team',
       difficulty: 'Elite',
       title: `Purple Boss: ${tpl.bossMitre} Dual-Layer Signal`,
-      briefing: `Final Elite championship boss challenge! An authorized Purple Team emulation (${tpl.bossMitre} · ${tpl.bossSignal}) demands completing 3 rigorous progressive stages: Stage 1 (Telemetry Outer Hex), Stage 2 (Inner Base64 Capsule), and Stage 3 (Behavioral Sigma Rule Verification).`,
+      briefing: `Final Elite championship boss challenge! An authorized Purple Team emulation (${tpl.bossMitre} · ${tpl.bossSignal}) demands completing 3 progressive stages: Stage 1 (Outer Hex), Stage 2 (Inner Base64 Capsule), and Stage 3 (Dual-Layer Hex → Base64 Championship Flag).`,
       artifactLabel: `Purple Team Telemetry Capsule (3 Stages Required)`,
-      artifactContent: `TECHNIQUE: ${tpl.bossMitre} (${tpl.bossSignal})\nLAYERS: Outer=Hex -> Inner=Base64\n-- STAGE 1 HEX PAYLOAD:\n${encodeHexAscii(bossLeg1Flag)}\n-- STAGE 2 BASE64 CAPSULE:\n${bossLayer1}\n-- STAGE 3 FINAL CHAMPIONSHIP FLAG: (Complete Stages 1 & 2 first)`,
-      hint1: 'Elite difficulty requires solving all 3 stages sequentially. Decode Hex, decode Base64, and verify the Sigma behavior rule.',
-      hint2: `Intermediate Base64 string starts with "${bossLayer1.slice(0, 10)}...".`,
+      artifactContent: `TECHNIQUE: ${tpl.bossMitre} (${tpl.bossSignal})\nLAYERS: Outer=Hex -> Inner=Base64\n-- STAGE 1 HEX PAYLOAD:\n${bossLeg1Hex}\n-- STAGE 2 BASE64 CAPSULE:\n${bossLeg2Base64}\n-- STAGE 3 DUAL-LAYER HEX->BASE64 FLAG:\n${bossLayer2Hex}`,
+      hint1: 'Elite difficulty requires solving all 3 stages sequentially: Hex → UTF-8 (Stage 1), Base64 (Stage 2), then Hex → UTF-8 followed by Base64 (Stage 3).',
+      hint2: `Stage 3 inner Base64 string starts with "${bossLayer1.slice(0, 10)}...".`,
       flag: bossFinalFlag,
       stages: [
         {
@@ -644,8 +648,8 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
           title: 'Stage 1: Telemetry Outer Hex Decode',
           briefing: 'Decode the outer telemetry hex stream to verify initial adversary entry.',
           artifactLabel: 'Stage 1 Outer Hex',
-          artifactContent: encodeHexAscii(bossLeg1Flag),
-          hint: 'Decode this hex stream in the CTF Decoder.',
+          artifactContent: bossLeg1Hex,
+          hint: 'Decode this hex stream via Hex → UTF-8 in the CTF Decoder.',
           flag: bossLeg1Flag,
         },
         {
@@ -653,17 +657,17 @@ export function getMonthlyCtfSeason(monthKey: string): MonthlyCtfSeason {
           title: 'Stage 2: Inner Base64 Capsule Extraction',
           briefing: 'Extract and decode the inner Base64 payload capsule.',
           artifactLabel: 'Stage 2 Base64 Payload',
-          artifactContent: bossLayer1,
-          hint: 'Decode this Base64 payload.',
+          artifactContent: bossLeg2Base64,
+          hint: 'Decode this Base64 payload in the CTF Decoder.',
           flag: bossLeg2Flag,
         },
         {
           stageNumber: 3,
-          title: 'Stage 3: Sigma Behavioral Rule Verification',
-          briefing: 'Verify the SIEM Sigma detection rule hash to lock down the Elite championship flag.',
-          artifactLabel: 'Stage 3 Sigma Rule Hash',
-          artifactContent: `title: ${tpl.bossWord} Detection\nlogsource: { product: windows, service: sysmon }\ndetection: { selection: { EventID: 1 }, condition: selection }`,
-          hint: 'Submit the final verified championship flag.',
+          title: 'Stage 3: Dual-Layer Sigma Flag (Hex → Base64)',
+          briefing: `Decode the dual-layer Hex → Base64 capsule verified against ${tpl.bossWord} Sigma rules to win the Elite flag.`,
+          artifactLabel: 'Stage 3 Dual-Layer Hex → Base64 Capsule',
+          artifactContent: bossLayer2Hex,
+          hint: 'First run Hex → UTF-8 on this capsule, then run Base64 Decode on the result.',
           flag: bossFinalFlag,
         },
       ],

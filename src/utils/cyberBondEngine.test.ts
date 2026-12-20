@@ -20,9 +20,10 @@ import {
 test('evaluateBondTier progresses through all 5 bond tiers with real memory and drill gates', () => {
   assert.equal(evaluateBondTier({ bondScore: 40, memoryCount: 0, completedDrillCount: 0 }).tier, 1);
   assert.equal(evaluateBondTier({ bondScore: 60, memoryCount: 0, completedDrillCount: 0 }).tier, 2);
-  assert.equal(evaluateBondTier({ bondScore: 75, memoryCount: 0, completedDrillCount: 0 }).tier, 3);
-  // 85 bond without memory or drill stays Tier 3 until you interact
-  assert.equal(evaluateBondTier({ bondScore: 85, memoryCount: 0, completedDrillCount: 0 }).tier, 3);
+  assert.equal(evaluateBondTier({ bondScore: 75, memoryCount: 0, completedDrillCount: 0 }).tier, 2);
+  assert.equal(evaluateBondTier({ bondScore: 75, memoryCount: 1, completedDrillCount: 0 }).tier, 3);
+  // 85 bond without memory or drill stays Tier 2 until you save a memory or master a drill
+  assert.equal(evaluateBondTier({ bondScore: 85, memoryCount: 0, completedDrillCount: 0 }).tier, 2);
   assert.equal(evaluateBondTier({ bondScore: 85, memoryCount: 1, completedDrillCount: 0 }).tier, 4);
   // Tier 5 requires 93+ bond, 2+ memories, and 2+ drills
   assert.equal(evaluateBondTier({ bondScore: 95, memoryCount: 1, completedDrillCount: 2 }).tier, 4);
@@ -78,7 +79,7 @@ test('applyBondRitual updates vitals, Cyber IQ, and personalizes dialogue with o
   });
   assert.ok(sparRes.nextCyberIq.red > initialIq.red);
   assert.ok(sparRes.nextCyberIq.blue > initialIq.blue);
-  assert.equal(sparRes.nextVitals.energy, 62);
+  assert.equal(sparRes.nextVitals.energy, 58);
 });
 
 test('checkBondRitualEligibility enforces cooldown and minimum energy requirements', () => {
@@ -91,7 +92,7 @@ test('checkBondRitualEligibility enforces cooldown and minimum energy requiremen
     nowMs: now,
   });
   assert.equal(lowEnergy.allowed, false);
-  assert.ok(lowEnergy.reason.includes('15% energy'));
+  assert.ok(lowEnergy.reason.includes('25% energy'));
 
   const onCooldown = checkBondRitualEligibility({
     companionId: 'platygotchi',
@@ -114,9 +115,21 @@ test('CYBER_INTELLIGENCE_DRILLS covers Red Team, Blue Team, and Ethical Hacking 
 
   const drill = red[0];
   const tier3 = evaluateBondTier({ bondScore: 72, memoryCount: 1, completedDrillCount: 0 });
+  const stage1Win = evaluateCyberDrillSubmission({
+    drill,
+    selectedOptionId: drill.stages[0].correctOptionId,
+    currentStageIndex: 0,
+    alreadyMastered: false,
+    bondTier: tier3,
+  });
+  assert.equal(stage1Win.correct, true);
+  assert.equal(stage1Win.stageAdvanced, true);
+  assert.equal(stage1Win.currentStageIndex, 1);
+
   const firstWin = evaluateCyberDrillSubmission({
     drill,
-    selectedOptionId: drill.correctOptionId,
+    selectedOptionId: drill.stages[1].correctOptionId,
+    currentStageIndex: 1,
     alreadyMastered: false,
     bondTier: tier3,
   });
@@ -127,7 +140,8 @@ test('CYBER_INTELLIGENCE_DRILLS covers Red Team, Blue Team, and Ethical Hacking 
 
   const repeatWin = evaluateCyberDrillSubmission({
     drill,
-    selectedOptionId: drill.correctOptionId,
+    selectedOptionId: drill.stages[1].correctOptionId,
+    currentStageIndex: 1,
     alreadyMastered: true,
     bondTier: tier3,
   });

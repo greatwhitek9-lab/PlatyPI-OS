@@ -10,7 +10,7 @@ import {
   type SanitizedPageExtract,
   type TorBrowseMode,
   type TorSecurityLevel,
-} from './torBrowserEngine';
+} from './torBrowserEngine.ts';
 
 const execFileAsync = promisify(execFile);
 

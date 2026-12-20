@@ -1,5 +1,5 @@
 /**
- * Pure navigation taxonomy consolidating all 19 PlatyPi / GotchiDesk views into
+ * Pure navigation taxonomy consolidating all 20 PlatyPi / GotchiDesk views into
  * 6 core workspaces with concise sub-tabs for desktop and Android touch screens.
  */
 
@@ -13,6 +13,7 @@ export type NavTabId =
   | 'akademia'
   | 'bounty'
   | 'arena'
+  | 'tutorials'
   | 'terminal'
   | 'openwrt'
   | 'tor'
@@ -101,6 +102,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     subTabs: [
       { id: 'akademia', label: 'Training Hub', shortLabel: 'Training' },
       { id: 'arena', label: 'Versus Arena', shortLabel: 'Arena' },
+      { id: 'tutorials', label: 'Tutorials', shortLabel: 'Tutorials' },
     ],
   },
   {

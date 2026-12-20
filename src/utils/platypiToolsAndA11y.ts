@@ -11,7 +11,7 @@ import {
   PERMISSION_SPECS,
   type PermissionKey,
   type PermissionPolicy,
-} from './securityPermissionsLogic';
+} from './securityPermissionsLogic.ts';
 
 export type PlatyPiWorkspaceTabId =
   | 'studio'
@@ -23,6 +23,7 @@ export type PlatyPiWorkspaceTabId =
   | 'akademia'
   | 'bounty'
   | 'arena'
+  | 'tutorials'
   | 'terminal'
   | 'openwrt'
   | 'tor'
@@ -550,6 +551,30 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     probeBinaries: ['man'],
     pi5AptPackages: ['man-db'],
     keywords: ['guide', 'docs', 'manual', 'help', 'handbook', 'accessibility', 'tutorial'],
+  },
+  {
+    id: 'tutorials-arenas-handbook',
+    name: '6v6 PvP Arenas, Windows & Pi 5 Tutorials',
+    osRepo: 'platypios',
+    tabId: 'tutorials',
+    category: 'AI & Companion',
+    summary:
+      'Interactive walkthroughs for 1v1–6v6 PvP Cyber Range setup, Host Beacons, Two-Player Wireless Sandbox, and Windows 11/10 & Raspberry Pi 5 installation.',
+    requiredPermissions: [],
+    probeBinaries: [],
+    pi5AptPackages: [],
+    keywords: [
+      'tutorials',
+      '6v6',
+      'pvp',
+      'arena',
+      'host beacon',
+      '2-player',
+      'windows',
+      'pi5',
+      'setup',
+      'walkthrough',
+    ],
   },
   {
     id: 'akademia-unified-campus',
@@ -1358,6 +1383,10 @@ export const WINDOWS_TOOL_SUPPORT_BY_ID: Record<
   'user-guide-handbook': {
     tier: 'native',
     note: 'Built-in interactive handbook inside the Windows app.',
+  },
+  'tutorials-arenas-handbook': {
+    tier: 'native',
+    note: 'Built-in interactive tutorials inside the Windows & Pi 5 app.',
   },
   'akademia-unified-campus': {
     tier: 'native',

@@ -1,6 +1,6 @@
-import { classifyRealSignalDevice, type LiveRfDetection } from './liveSignalEngine';
-import type { DetectedOsAdapter } from './sensorFusionEngine';
-import type { LocalGnssSatObservation } from './satelliteTrackerEngine';
+import { classifyRealSignalDevice, type LiveRfDetection } from './liveSignalEngine.ts';
+import type { DetectedOsAdapter } from './sensorFusionEngine.ts';
+import type { LocalGnssSatObservation } from './satelliteTrackerEngine.ts';
 
 export interface HostLocationFix {
   lat: number;

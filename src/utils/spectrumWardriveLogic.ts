@@ -1,4 +1,4 @@
-import { AreaId, MonitoredArea, RfContact } from './radarSkymapLogic';
+import type { AreaId, MonitoredArea, RfContact } from './radarSkymapLogic.ts';
 
 export type SpectrumBandId =
   | 'subghz-ism'

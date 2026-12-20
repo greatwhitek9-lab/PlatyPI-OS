@@ -47,6 +47,7 @@ import {
   buildBubblewrapTwaManifest,
   buildCapacitorConfigJson,
   buildCapacitorPackageJson,
+  DEFAULT_ANDROID_SHARED_URL,
   GITHUB_ACTIONS_BUILD_APK_YML,
   normalizeAndroidServerUrl,
   TERMUX_ANDROID_START_SH,
@@ -550,6 +551,7 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
   const shimmedCount = parity?.shimmedEndpointCount || OFFLINE_SHIMMED_ENDPOINTS.length;
   return `(function(){
   window.__PLATYPI_OFFLINE_APK__ = true;
+  window.__PLATYPI_ONLINE_BAKED_ORIGIN__ = ${JSON.stringify(DEFAULT_ANDROID_SHARED_URL)};
   window.__PLATYPI_APK_PARITY__ = ${JSON.stringify({
     versionName,
     versionCode,
@@ -702,6 +704,9 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
       var cand = window.__PLATYPI_ONLINE_BASE_URL__ || '';
       if (!cand && window.localStorage) {
         cand = window.localStorage.getItem('platypi_online_server_origin_v1') || '';
+      }
+      if (!cand && window.__PLATYPI_ONLINE_BAKED_ORIGIN__) {
+        cand = window.__PLATYPI_ONLINE_BAKED_ORIGIN__;
       }
       cand = String(cand || '').trim();
       if (!/^https?:\\/\\//i.test(cand)) return '';
