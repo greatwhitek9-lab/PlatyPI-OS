@@ -48,11 +48,12 @@ jobs:
 
       - name: Build bootable PlatyPi-OS-RPi4-RPi5-arm64.img.xz
         run: |
-          rm -rf /tmp/platypi-sd-kit
+          sudo rm -rf /tmp/platypi-sd-kit
           mkdir -p /tmp/platypi-sd-kit
           unzip -oq releases/PlatyPi-Pi4-Pi5-SD-Kit.zip -d /tmp/platypi-sd-kit
           sudo bash /tmp/platypi-sd-kit/build-platypi-rpi-image.sh
-          rm -rf /tmp/platypi-sd-kit/work
+          sudo rm -rf /tmp/platypi-sd-kit/work
+          sudo chmod -R a+rX /tmp/platypi-sd-kit/out
           ls -lh /tmp/platypi-sd-kit/out/
 
       - name: Upload Bootable Pi 5 / Pi 4 SD Card Image & Synchronized OS Releases

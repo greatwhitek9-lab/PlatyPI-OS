@@ -526,6 +526,7 @@ trap - EXIT
 echo "[6/6] Compressing bootable image to $OUT_XZ for Raspberry Pi Imager..."
 xz -T0 -6 --memlimit-compress=75% -f "$OUT_IMG"
 sha256sum "$OUT_XZ" > "$OUT_DIR/SHA256SUMS.txt"
+chmod -R a+rX "$OUT_DIR"
 
 echo "============================================================"
 echo "  SUCCESS! Bootable Pi 5 / Pi 4 SD Card Image ready:"
@@ -697,11 +698,12 @@ jobs:
 
       - name: Build bootable PlatyPi-OS-RPi4-RPi5-arm64.img.xz
         run: |
-          rm -rf /tmp/platypi-sd-kit
+          sudo rm -rf /tmp/platypi-sd-kit
           mkdir -p /tmp/platypi-sd-kit
           unzip -oq releases/${PLATYPI_RPI_SD_KIT_FILENAME} -d /tmp/platypi-sd-kit
           sudo bash /tmp/platypi-sd-kit/build-platypi-rpi-image.sh
-          rm -rf /tmp/platypi-sd-kit/work
+          sudo rm -rf /tmp/platypi-sd-kit/work
+          sudo chmod -R a+rX /tmp/platypi-sd-kit/out
           ls -lh /tmp/platypi-sd-kit/out/
 
       - name: Upload Bootable Pi 5 / Pi 4 SD Card Image & Synchronized OS Releases
