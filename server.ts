@@ -198,6 +198,7 @@ import {
   buildWindowsBatchLauncher,
   buildWindowsElectronWrapperFiles,
   buildWindowsInstallScript,
+  buildWindowsNativeLauncherScript,
   buildWindowsReadmeMarkdown,
   buildWindowsUninstallScript,
   normalizeWindowsAppConfig,
@@ -5403,42 +5404,63 @@ HOW TO USE:
         onlineServerOrigin: typeof req.query.onlineUrl === 'string' ? req.query.onlineUrl : '',
       });
 
-      let cachedExe = getExistingReleaseFilePath('PlatyPi.exe');
-      if (!cachedExe) {
-        getFreshReleaseManifest();
+      const includeExe = !(req.query.includeExe === '0' || req.query.includeExe === 'false');
+      const outputFilename = includeExe
+        ? 'PlatyPi-Windows-Native-Kit.zip'
+        : 'PlatyPi-Windows-Safe-Kit.zip';
+
+      let cachedExe: string | null = null;
+      if (includeExe) {
         cachedExe = getExistingReleaseFilePath('PlatyPi.exe');
+        if (!cachedExe) {
+          getFreshReleaseManifest();
+          cachedExe = getExistingReleaseFilePath('PlatyPi.exe');
+        }
       }
-      const exeFingerprint =
-        cachedExe && fs.existsSync(cachedExe)
+      const exeFingerprint = includeExe
+        ? cachedExe && fs.existsSync(cachedExe)
           ? (() => {
               const st = fs.statSync(cachedExe);
               return `${cachedExe}:${st.size}:${st.mtimeMs}`;
             })()
-          : 'dynamic';
-      const cacheKey = `${exeFingerprint}|${JSON.stringify(cfg)}`;
+          : 'dynamic'
+        : 'safe-no-exe';
+      const cacheKey = `${includeExe ? 'exe' : 'safe'}|${exeFingerprint}|${JSON.stringify(cfg)}`;
 
       let kitZip = windowsAppKitCache.get(cacheKey);
       if (!kitZip) {
-        let exeBuffer: Buffer;
-        if (cachedExe && fs.existsSync(cachedExe)) {
-          exeBuffer = fs.readFileSync(cachedExe);
-        } else {
-          const coreZip = buildZipArchive(buildCorePortableEntries(false));
-          exeBuffer = buildSingleFileOsInstaller('windows', coreZip).buffer;
-        }
-
-        const entries: { path: string; content: string | Buffer }[] = [
-          { path: 'PlatyPi.exe', content: exeBuffer },
+        const batContent = buildWindowsBatchLauncher();
+        const entries: { path: string; content: string | Buffer | Uint8Array }[] = [
+          { path: 'Start-PlatyPi.bat', content: batContent },
+          { path: 'Launch-PlatyPi-Windows.ps1', content: buildWindowsNativeLauncherScript(cfg) },
           { path: 'Install-PlatyPi-Windows.ps1', content: buildWindowsInstallScript(cfg) },
           { path: 'Uninstall-PlatyPi-Windows.ps1', content: buildWindowsUninstallScript() },
-          { path: 'Launch-PlatyPi-Window.bat', content: buildWindowsBatchLauncher() },
+          { path: 'Launch-PlatyPi-Window.bat', content: batContent },
+          { path: 'platypi.ico', content: buildPlatyPiIcoBytes() },
           { path: 'platypi-windows-config.json', content: JSON.stringify(cfg, null, 2) },
           { path: 'README-WINDOWS.md', content: buildWindowsReadmeMarkdown(cfg) },
           ...buildWindowsElectronWrapperFiles(cfg),
         ];
 
+        if (includeExe) {
+          let exeBuffer: Buffer;
+          if (cachedExe && fs.existsSync(cachedExe)) {
+            exeBuffer = fs.readFileSync(cachedExe);
+          } else {
+            const coreZip = buildZipArchive(buildCorePortableEntries(false));
+            exeBuffer = buildSingleFileOsInstaller('windows', coreZip).buffer;
+          }
+          entries.unshift({ path: 'PlatyPi.exe', content: exeBuffer });
+        } else {
+          // Include platypi_system directly as plain inspectable web/server files — zero unsigned .exe dropper.
+          const coreEntries = buildCorePortableEntries(false);
+          for (const item of coreEntries) {
+            entries.push({ path: item.path, content: item.content });
+          }
+        }
+
         kitZip = buildZipArchive(entries);
-        if (windowsAppKitCache.size >= 3) {
+        if (windowsAppKitCache.size >= 4) {
           const oldestKey = windowsAppKitCache.keys().next().value;
           if (oldestKey !== undefined) windowsAppKitCache.delete(oldestKey);
         }
@@ -5449,7 +5471,7 @@ HOW TO USE:
         req,
         res,
         kitZip,
-        'PlatyPi-Windows-Native-Kit.zip',
+        outputFilename,
         'application/zip'
       );
     } catch (err: unknown) {

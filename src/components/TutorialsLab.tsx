@@ -23,6 +23,7 @@ import {
   RANGE_SCENARIOS,
   SECURITY_TOOL_CATALOG,
 } from '../utils/cyberRangeEngine';
+import { ArenaTopologyTutorialDiagram } from './ArenaTopologyTutorialDiagram';
 
 export interface TutorialsLabProps {
   onNavigateTab?: (tabId: string) => void;
@@ -354,6 +355,23 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
               </div>
             </div>
 
+            {/* Interactive Network Topology Placement Diagram */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#F8FAFC] inline-flex items-center gap-2">
+                  <Network className="w-4 h-4 text-[#5EEAD4]" aria-hidden="true" />
+                  <span>Interactive Network Topology &amp; Node Placement Map</span>
+                </h3>
+                <span className="text-[11px] font-mono text-[#9FB0C3]">
+                  Switch between 6v6 Sandbox, 6v6 Real-Machine Lab, 1v1 PvP &amp; 2-Player Wireless
+                </span>
+              </div>
+              <ArenaTopologyTutorialDiagram
+                initialMode="6v6-sandbox"
+                onNavigateTab={onNavigateTab}
+              />
+            </div>
+
             {/* 5-Step Setup Flow */}
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-[#F8FAFC]">
@@ -667,6 +685,12 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
               </p>
             </div>
           </div>
+          {!showPvp6v6 && (
+            <ArenaTopologyTutorialDiagram
+              initialMode="two-player-sandbox"
+              onNavigateTab={onNavigateTab}
+            />
+          )}
         </section>
       )}
 

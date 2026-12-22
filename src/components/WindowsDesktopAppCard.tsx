@@ -8,6 +8,7 @@ import {
   Loader2,
   Package,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Terminal,
@@ -58,7 +59,7 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
   const [detectingUrls, setDetectingUrls] = useState(false);
   const [hostLinkInfo, setHostLinkInfo] = useState<HostLinkInfoResponse | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
-  const [downloadingTarget, setDownloadingTarget] = useState<'exe' | 'zip' | null>(null);
+  const [downloadingTarget, setDownloadingTarget] = useState<'safe-zip' | 'exe' | 'zip' | null>(null);
   const [downloadPercent, setDownloadPercent] = useState<number>(0);
   const [downloadStatus, setDownloadStatus] = useState<{
     kind: 'info' | 'success' | 'error';
@@ -73,10 +74,22 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     });
   };
 
+  const safeKitDownloadUrl = useMemo(
+    () => buildWindowsKitDownloadPath(config, { includeExe: false }),
+    [config]
+  );
   const kitDownloadUrl = useMemo(() => buildWindowsKitDownloadPath(config), [config]);
+  const effectiveOneLinerOrigin = useMemo(() => {
+    if (config.onlineServerOrigin) return config.onlineServerOrigin;
+    if (defaultOnlineServerOrigin) return defaultOnlineServerOrigin;
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)) {
+      return window.location.origin;
+    }
+    return '';
+  }, [config.onlineServerOrigin, defaultOnlineServerOrigin]);
   const oneLiner = useMemo(
-    () => buildWindowsPowerShellOneLiner(config.onlineServerOrigin),
-    [config.onlineServerOrigin]
+    () => buildWindowsPowerShellOneLiner(effectiveOneLinerOrigin),
+    [effectiveOneLinerOrigin]
   );
   const firewallCmd = useMemo(
     () => buildWindowsPhonePairingFirewallCommand(config.preferredPort),
@@ -117,10 +130,20 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     }
   };
 
-  const handleVerifiedDownload = async (target: 'exe' | 'zip') => {
+  const handleVerifiedDownload = async (target: 'safe-zip' | 'exe' | 'zip') => {
     if (downloadingTarget !== null) return;
-    const endpoint = target === 'exe' ? '/api/installer/windows' : kitDownloadUrl;
-    const filename = target === 'exe' ? 'PlatyPi.exe' : 'PlatyPi-Windows-Native-Kit.zip';
+    const endpoint =
+      target === 'safe-zip'
+        ? safeKitDownloadUrl
+        : target === 'exe'
+          ? '/api/installer/windows'
+          : kitDownloadUrl;
+    const filename =
+      target === 'safe-zip'
+        ? 'PlatyPi-Windows-Safe-Kit.zip'
+        : target === 'exe'
+          ? 'PlatyPi.exe'
+          : 'PlatyPi-Windows-Native-Kit.zip';
 
     setDownloadingTarget(target);
     setDownloadPercent(0);
@@ -183,51 +206,123 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
             Full Native Windows Application (Online + Local Hybrid)
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-            Single native <code className="text-slate-200">PlatyPi.exe</code> binary that opens a chromeless
-            Edge/Chrome desktop window, connects online when internet is available, creates Desktop/Start Menu
-            shortcuts, and ships with an optional Electron system-tray NSIS installer kit.
+            Extract the Defender-safe <code className="text-slate-200">.zip</code> kit and double-click{' '}
+            <code className="text-slate-200">Start-PlatyPi.bat</code> to launch a chromeless Edge/Chrome
+            desktop window with online + offline hybrid mode, shortcuts, and an optional Electron installer kit.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            data-testid="windows-download-exe-btn"
+            data-testid="windows-download-safe-zip-btn"
             disabled={downloadingTarget !== null}
-            onClick={() => void handleVerifiedDownload('exe')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-bold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            onClick={() => void handleVerifiedDownload('safe-zip')}
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-sm font-bold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-[#14B8A6]/15"
           >
-            {downloadingTarget === 'exe' ? (
+            {downloadingTarget === 'safe-zip' ? (
               <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
             ) : (
-              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span>
-              {downloadingTarget === 'exe'
+              {downloadingTarget === 'safe-zip'
                 ? `Downloading (${downloadPercent}%)`
-                : 'Download PlatyPi.exe'}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="windows-download-zip-btn"
-            disabled={downloadingTarget !== null}
-            onClick={() => void handleVerifiedDownload('zip')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {downloadingTarget === 'zip' ? (
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
-            ) : (
-              <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
-            )}
-            <span>
-              {downloadingTarget === 'zip'
-                ? `Downloading (${downloadPercent}%)`
-                : 'Download Full Kit (.zip)'}
+                : 'Download Safe Kit (.zip · Recommended)'}
             </span>
           </button>
         </div>
       </div>
+
+      {/* Simple 3-Step Windows Install Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="rounded-xl border border-[#14B8A6]/35 bg-[#081A18] p-3.5 space-y-1">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#5EEAD4]">
+            Step 1 · Download
+          </span>
+          <h3 className="text-xs font-bold text-[#F8FAFC]">Get PlatyPi-Windows-Safe-Kit.zip</h3>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            Zero unsigned <code className="font-mono">.exe</code> inside — only plain scripts you can inspect and the pre-built web app.
+          </p>
+        </div>
+        <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-3.5 space-y-1">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#5EEAD4]">
+            Step 2 · Unzip
+          </span>
+          <h3 className="text-xs font-bold text-[#F8FAFC]">Right-Click → Extract All…</h3>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Extract to any folder (such as <code className="font-mono text-slate-200">Desktop\PlatyPi</code>). No Admin rights required.
+          </p>
+        </div>
+        <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-3.5 space-y-1">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#5EEAD4]">
+            Step 3 · Launch
+          </span>
+          <h3 className="text-xs font-bold text-[#F8FAFC]">Double-Click Start-PlatyPi.bat</h3>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Auto-detects (or fetches) Node.js 22 LTS, starts PlatyPi locally, and opens a clean Edge/Chrome app window.
+          </p>
+        </div>
+      </div>
+
+      {/* Collapsed Legacy Unsigned .exe Options + Defender Notice */}
+      <details
+        data-testid="windows-defender-notice"
+        className="rounded-xl border border-amber-500/30 bg-amber-950/15 px-4 py-3 text-xs text-amber-100 group"
+      >
+        <summary className="cursor-pointer list-none flex items-center justify-between gap-3 font-semibold text-amber-200">
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <span>Why is PlatyPi.exe blocked by Windows Defender? (Optional Legacy Downloads)</span>
+          </span>
+          <span className="text-[11px] font-mono text-amber-300/80 shrink-0">Show / Hide</span>
+        </summary>
+        <div className="mt-3 pt-3 border-t border-amber-500/20 space-y-3 leading-relaxed">
+          <p className="text-amber-100/85">
+            <code className="font-mono">PlatyPi.exe</code> is an unsigned self-extracting launcher that unpacks PowerShell to{' '}
+            <code className="font-mono">%TEMP%</code> with an appended ZIP payload, so Microsoft Defender SmartScreen and Edge/Chrome commonly block it as a heuristic false positive.{' '}
+            <strong>Do not disable antivirus</strong> — use the <strong className="text-white">Safe Kit (.zip)</strong> above instead.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="windows-download-zip-btn"
+              disabled={downloadingTarget !== null}
+              onClick={() => void handleVerifiedDownload('zip')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#2C3C50] bg-[#111722] hover:border-[#14B8A6]/50 text-slate-200 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {downloadingTarget === 'zip' ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {downloadingTarget === 'zip'
+                  ? `Downloading (${downloadPercent}%)`
+                  : 'Full Kit (incl. .exe)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="windows-download-exe-btn"
+              disabled={downloadingTarget !== null}
+              onClick={() => void handleVerifiedDownload('exe')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-500/35 bg-amber-950/20 hover:bg-amber-950/35 text-amber-200 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {downloadingTarget === 'exe' ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {downloadingTarget === 'exe'
+                  ? `Downloading (${downloadPercent}%)`
+                  : 'Legacy PlatyPi.exe'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </details>
 
       {downloadStatus && (
         <div
@@ -384,12 +479,12 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
         </div>
       </div>
 
-      {/* One-line PowerShell Launcher */}
+      {/* One-line PowerShell Safe Installer */}
       <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-slate-400">
             <Terminal className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
-            <span>One-Line Windows PowerShell Launcher</span>
+            <span>Fastest Option: One-Command Safe Installer (No Manual Unzip)</span>
           </div>
           <button
             type="button"
@@ -406,8 +501,7 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
         <p className="text-[11px] text-slate-400 inline-flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
           <span>
-            Honest check: PlatyPi.exe reports real Windows OpenSSH, Npcap, Wireshark/tshark, COM serial
-            ports, and live online server reachability on launch.
+            Downloads &amp; unpacks the <strong>.exe-free Safe Kit</strong>, installs shortcuts to Desktop &amp; Start Menu, and checks real OpenSSH, Npcap, Wireshark/tshark &amp; COM ports on launch.
           </span>
         </p>
       </div>

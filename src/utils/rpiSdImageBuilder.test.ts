@@ -75,6 +75,11 @@ test('SD card builder & overlay scripts and kit entries package Pi Touch Display
   assert.match(imgBuilder, /PlatyPi-OS-RPi4-RPi5-arm64\.img/);
   assert.match(imgBuilder, /platypi-touch2-setup\.sh/);
   assert.match(imgBuilder, /touch2\.conf/);
+  assert.match(imgBuilder, /xz -t/);
+  assert.match(imgBuilder, /sgdisk -e/);
+  assert.match(imgBuilder, /kpartx -av/);
+  assert.match(imgBuilder, /FSCK_RC/);
+  assert.match(imgBuilder, /--memlimit-compress=75%/);
 
   const overlayPs1 = buildRpiSdOverlayPs1('v3.2.0');
   assert.match(overlayPs1, /config\.txt/);
@@ -91,6 +96,9 @@ test('SD card builder & overlay scripts and kit entries package Pi Touch Display
   assert.match(workflow, new RegExp(PLATYPI_RPI_IMAGE_FILENAME));
   assert.match(workflow, /if \[ -f package-lock\.json \]/);
   assert.match(workflow, /npm install --no-audit --no-fund/);
+  assert.match(workflow, /compression-level: 0/);
+  assert.match(workflow, /kpartx/);
+  assert.match(workflow, /NODE_OPTIONS: --max-old-space-size=4096/);
 
   const entries = buildRpiSdKitEntries('v3.2.0', [
     { path: 'platypi_system/portable-server.mjs', content: '// server' },

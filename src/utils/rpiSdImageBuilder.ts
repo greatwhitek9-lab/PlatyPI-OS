@@ -338,7 +338,7 @@ set -euo pipefail
 
 # PlatyPi Bootable SD Card Image Builder for Raspberry Pi 5 & Raspberry Pi 4 (64-bit arm64)
 # Output: ${PLATYPI_RPI_IMAGE_FILENAME} -> Flash directly in Raspberry Pi Imager ("Use custom")!
-# Requirements (Linux / WSL2 Ubuntu / GitHub Actions): curl, xz-utils, parted, losetup, e2fsprogs
+# Requirements (Linux / WSL2 Ubuntu / GitHub Actions): curl, xz-utils, parted, losetup, e2fsprogs, gdisk, kpartx
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK_DIR="\${WORK_DIR:-$SCRIPT_DIR/work}"
@@ -346,9 +346,23 @@ OUT_DIR="\${OUT_DIR:-$SCRIPT_DIR/out}"
 BASE_URL="\${RPI_OS_BASE_URL:-https://downloads.raspberrypi.com/raspios_lite_arm64_latest}"
 OUT_IMG="$OUT_DIR/PlatyPi-OS-RPi4-RPi5-arm64.img"
 OUT_XZ="$OUT_DIR/${PLATYPI_RPI_IMAGE_FILENAME}"
+KEEP_BASE_CACHE="\${KEEP_BASE_CACHE:-0}"
+EXPAND_MB="\${EXPAND_MB:-768}"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "[!] Run with sudo: sudo bash build-platypi-rpi-image.sh"
+  exit 1
+fi
+
+for req_bin in curl xz parted losetup e2fsck resize2fs mount umount sha256sum; do
+  if ! command -v "$req_bin" >/dev/null 2>&1; then
+    echo "[!] Missing required tool: $req_bin"
+    exit 1
+  fi
+done
+
+if [ ! -d "$SCRIPT_DIR/platypi_system" ]; then
+  echo "[!] Missing $SCRIPT_DIR/platypi_system — extract the full ${PLATYPI_RPI_SD_KIT_FILENAME} first."
   exit 1
 fi
 
@@ -356,32 +370,100 @@ mkdir -p "$WORK_DIR" "$OUT_DIR"
 
 echo "[1/6] Downloading official Raspberry Pi OS 64-bit (Pi 5 + Pi 4 unified arm64 kernel)..."
 if [ ! -f "$WORK_DIR/raspios-base.img.xz" ]; then
-  curl -fL "$BASE_URL" -o "$WORK_DIR/raspios-base.img.xz"
+  curl -fL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 "$BASE_URL" -o "$WORK_DIR/raspios-base.img.xz"
+fi
+echo "      Verifying base image archive integrity..."
+xz -t "$WORK_DIR/raspios-base.img.xz"
+
+echo "[2/6] Decompressing base image & expanding rootfs (+\${EXPAND_MB} MB for PlatyPi + tools)..."
+rm -f "$WORK_DIR/raspios-base.img" "$OUT_IMG"
+if [ "$KEEP_BASE_CACHE" = "1" ]; then
+  xz -dkf "$WORK_DIR/raspios-base.img.xz"
+else
+  xz -df "$WORK_DIR/raspios-base.img.xz"
+fi
+mv -f "$WORK_DIR/raspios-base.img" "$OUT_IMG"
+truncate -s +"$EXPAND_MB"M "$OUT_IMG"
+
+if command -v sgdisk >/dev/null 2>&1 && parted -s "$OUT_IMG" print 2>/dev/null | grep -qi "Partition Table: gpt"; then
+  echo "      GPT table detected — relocating backup header to end of image..."
+  sgdisk -e "$OUT_IMG" || true
 fi
 
-echo "[2/6] Decompressing base image & expanding rootfs (+512 MB for PlatyPi + tools)..."
-xz -dkf "$WORK_DIR/raspios-base.img.xz"
-mv -f "$WORK_DIR/raspios-base.img" "$OUT_IMG"
-truncate -s +512M "$OUT_IMG"
-parted -s "$OUT_IMG" resizepart 2 100%
+if ! parted -s "$OUT_IMG" resizepart 2 100%; then
+  echo "      parted resizepart failed; attempting sfdisk fallback..."
+  if command -v sfdisk >/dev/null 2>&1; then
+    echo ", +" | sfdisk --no-reread -N 2 "$OUT_IMG"
+  else
+    exit 1
+  fi
+fi
 
-LOOP_DEV="$(losetup --find --show --partscan "$OUT_IMG")"
-partprobe "$LOOP_DEV" 2>/dev/null || true
-udevadm settle 2>/dev/null || sleep 1
+parted -s "$OUT_IMG" unit MiB print || true
+
+LOOP_DEV=""
+BOOT_PART=""
+ROOT_PART=""
+USED_KPARTX=0
+
 cleanup() {
   sync || true
   umount "$WORK_DIR/mnt/boot" 2>/dev/null || true
   umount "$WORK_DIR/mnt/root" 2>/dev/null || true
-  losetup -d "$LOOP_DEV" 2>/dev/null || true
+  if [ "$USED_KPARTX" = "1" ] && [ -n "$LOOP_DEV" ] && command -v kpartx >/dev/null 2>&1; then
+    kpartx -d "$LOOP_DEV" 2>/dev/null || true
+  fi
+  if [ -n "$LOOP_DEV" ]; then
+    losetup -d "$LOOP_DEV" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
-e2fsck -fy "\${LOOP_DEV}p2" || true
-resize2fs "\${LOOP_DEV}p2"
+LOOP_DEV="$(losetup --find --show --partscan "$OUT_IMG")"
+for i in $(seq 1 15); do
+  partprobe "$LOOP_DEV" 2>/dev/null || true
+  partx -u "$LOOP_DEV" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  if [ -b "\${LOOP_DEV}p1" ] && [ -b "\${LOOP_DEV}p2" ]; then
+    BOOT_PART="\${LOOP_DEV}p1"
+    ROOT_PART="\${LOOP_DEV}p2"
+    break
+  fi
+  sleep 1
+done
+
+if [ -z "$ROOT_PART" ] && command -v kpartx >/dev/null 2>&1; then
+  echo "      Loop partition nodes absent — falling back to kpartx..."
+  kpartx -av "$LOOP_DEV"
+  USED_KPARTX=1
+  LOOP_NAME="$(basename "$LOOP_DEV")"
+  for i in $(seq 1 10); do
+    if [ -b "/dev/mapper/\${LOOP_NAME}p1" ] && [ -b "/dev/mapper/\${LOOP_NAME}p2" ]; then
+      BOOT_PART="/dev/mapper/\${LOOP_NAME}p1"
+      ROOT_PART="/dev/mapper/\${LOOP_NAME}p2"
+      break
+    fi
+    sleep 1
+  done
+fi
+
+if [ -z "$BOOT_PART" ] || [ -z "$ROOT_PART" ]; then
+  echo "[!] Could not detect boot/root partitions on $LOOP_DEV."
+  ls -la /dev/loop* /dev/mapper 2>/dev/null || true
+  exit 1
+fi
+
+FSCK_RC=0
+e2fsck -fy "$ROOT_PART" || FSCK_RC=$?
+if [ "$FSCK_RC" -ge 4 ]; then
+  echo "[!] e2fsck reported unrecoverable errors (exit code $FSCK_RC) on $ROOT_PART."
+  exit "$FSCK_RC"
+fi
+resize2fs "$ROOT_PART"
 
 mkdir -p "$WORK_DIR/mnt/boot" "$WORK_DIR/mnt/root"
-mount "\${LOOP_DEV}p1" "$WORK_DIR/mnt/boot"
-mount "\${LOOP_DEV}p2" "$WORK_DIR/mnt/root"
+mount "$BOOT_PART" "$WORK_DIR/mnt/boot"
+mount "$ROOT_PART" "$WORK_DIR/mnt/root"
 
 echo "[3/6] Injecting pre-built PlatyPi OS (${versionName}) into /opt/platypi..."
 mkdir -p "$WORK_DIR/mnt/root/opt/platypi"
@@ -403,9 +485,9 @@ cp -f "$SCRIPT_DIR/platypi_os/platypi-touch2-setup.sh" "$WORK_DIR/mnt/boot/platy
 cp -f "$SCRIPT_DIR/platypi_os/platypi-touch2-setup.sh" "$WORK_DIR/mnt/root/usr/local/bin/platypi-touch2-setup.sh"
 chmod +x "$WORK_DIR/mnt/boot/platypi-firstrun.sh" "$WORK_DIR/mnt/root/usr/local/bin/platypi-touch2-setup.sh"
 
-# Enable automatic Pi Touch Display 2 (7" DSI) hardware probe in config.txt
+# Enable automatic Pi Touch Display 2 (5" & 7" DSI) hardware probe in config.txt
 if [ -f "$WORK_DIR/mnt/boot/config.txt" ] && ! grep -q "^display_auto_detect=1" "$WORK_DIR/mnt/boot/config.txt"; then
-  printf '\n# PlatyPi OS — Enable Raspberry Pi Touch Display 2 (7" DSI)\ndisplay_auto_detect=1\n' >> "$WORK_DIR/mnt/boot/config.txt"
+  printf '\n# PlatyPi OS — Enable Raspberry Pi Touch Display 2 (5" & 7" DSI)\ndisplay_auto_detect=1\n' >> "$WORK_DIR/mnt/boot/config.txt"
 fi
 
 # Create one-shot first-boot systemd unit so Node.js, BlueZ & kiosk finish automatically on Pi 5 / Pi 4 boot
@@ -427,18 +509,22 @@ WantedBy=multi-user.target
 UNIT
 ln -sf /etc/systemd/system/platypi-firstboot.service "$WORK_DIR/mnt/root/etc/systemd/system/multi-user.target.wants/platypi-firstboot.service"
 
-# Enable SSH & serial console hints cleanly on Pi 5 & Pi 4 boot partition
+# Enable SSH cleanly on Pi 5 & Pi 4 boot partition
 touch "$WORK_DIR/mnt/boot/ssh"
 
 echo "[5/6] Unmounting image partitions..."
 sync
 umount "$WORK_DIR/mnt/boot"
 umount "$WORK_DIR/mnt/root"
+if [ "$USED_KPARTX" = "1" ] && command -v kpartx >/dev/null 2>&1; then
+  kpartx -d "$LOOP_DEV" || true
+fi
 losetup -d "$LOOP_DEV"
+LOOP_DEV=""
 trap - EXIT
 
 echo "[6/6] Compressing bootable image to $OUT_XZ for Raspberry Pi Imager..."
-xz -T0 -6 -f "$OUT_IMG"
+xz -T0 -6 --memlimit-compress=75% -f "$OUT_IMG"
 sha256sum "$OUT_XZ" > "$OUT_DIR/SHA256SUMS.txt"
 
 echo "============================================================"
@@ -578,6 +664,9 @@ permissions:
 jobs:
   build-rpi-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - name: Checkout PlatyPi
         uses: actions/checkout@v4
@@ -587,6 +676,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Check available runner disk space
+        run: df -h
+
       - name: Install dependencies & build PlatyPi release bundle
         run: |
           if [ -f package-lock.json ]; then
@@ -595,22 +687,30 @@ jobs:
             npm install --no-audit --no-fund
           fi
           npm run build
+          test -f releases/${PLATYPI_RPI_SD_KIT_FILENAME}
+          ls -lh releases/
 
       - name: Install Raspberry Pi OS image tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl xz-utils parted e2fsprogs unzip
+          sudo apt-get install -y --no-install-recommends curl xz-utils parted e2fsprogs unzip gdisk kpartx
 
       - name: Build bootable PlatyPi-OS-RPi4-RPi5-arm64.img.xz
         run: |
+          rm -rf /tmp/platypi-sd-kit
           mkdir -p /tmp/platypi-sd-kit
-          unzip -q releases/${PLATYPI_RPI_SD_KIT_FILENAME} -d /tmp/platypi-sd-kit
+          unzip -oq releases/${PLATYPI_RPI_SD_KIT_FILENAME} -d /tmp/platypi-sd-kit
           sudo bash /tmp/platypi-sd-kit/build-platypi-rpi-image.sh
+          rm -rf /tmp/platypi-sd-kit/work
+          ls -lh /tmp/platypi-sd-kit/out/
 
       - name: Upload Bootable Pi 5 / Pi 4 SD Card Image & Synchronized OS Releases
         uses: actions/upload-artifact@v4
         with:
           name: PlatyPi-OS-RPi4-RPi5-arm64-SD-Image
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
           path: |
             /tmp/platypi-sd-kit/out/${PLATYPI_RPI_IMAGE_FILENAME}
             /tmp/platypi-sd-kit/out/SHA256SUMS.txt

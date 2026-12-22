@@ -15,6 +15,9 @@ permissions:
 jobs:
   build-rpi-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - name: Checkout PlatyPi
         uses: actions/checkout@v4
@@ -24,6 +27,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Check available runner disk space
+        run: df -h
+
       - name: Install dependencies & build PlatyPi release bundle
         run: |
           if [ -f package-lock.json ]; then
@@ -32,22 +38,30 @@ jobs:
             npm install --no-audit --no-fund
           fi
           npm run build
+          test -f releases/PlatyPi-Pi4-Pi5-SD-Kit.zip
+          ls -lh releases/
 
       - name: Install Raspberry Pi OS image tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl xz-utils parted e2fsprogs unzip
+          sudo apt-get install -y --no-install-recommends curl xz-utils parted e2fsprogs unzip gdisk kpartx
 
       - name: Build bootable PlatyPi-OS-RPi4-RPi5-arm64.img.xz
         run: |
+          rm -rf /tmp/platypi-sd-kit
           mkdir -p /tmp/platypi-sd-kit
-          unzip -q releases/PlatyPi-Pi4-Pi5-SD-Kit.zip -d /tmp/platypi-sd-kit
+          unzip -oq releases/PlatyPi-Pi4-Pi5-SD-Kit.zip -d /tmp/platypi-sd-kit
           sudo bash /tmp/platypi-sd-kit/build-platypi-rpi-image.sh
+          rm -rf /tmp/platypi-sd-kit/work
+          ls -lh /tmp/platypi-sd-kit/out/
 
       - name: Upload Bootable Pi 5 / Pi 4 SD Card Image & Synchronized OS Releases
         uses: actions/upload-artifact@v4
         with:
           name: PlatyPi-OS-RPi4-RPi5-arm64-SD-Image
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
           path: |
             /tmp/platypi-sd-kit/out/PlatyPi-OS-RPi4-RPi5-arm64.img.xz
             /tmp/platypi-sd-kit/out/SHA256SUMS.txt

@@ -84,17 +84,21 @@ describe('windowsDesktopEngine', () => {
     assert.match(install, /HKCU:\\Software\\Classes\\platypi/);
     assert.match(install, /PlatyPi\.lnk/);
     assert.match(install, /platypi-windows-config\.json/);
+    assert.match(install, /platypi_system/);
+    assert.match(install, /Launch-PlatyPi-Window\.bat/);
 
     const uninstall = buildWindowsUninstallScript();
     assert.match(uninstall, /Remove-Item/);
     assert.match(uninstall, /Type DELETE/);
 
     const bat = buildWindowsBatchLauncher();
+    assert.match(bat, /Launch-PlatyPi-Windows\.ps1/);
     assert.match(bat, /PlatyPi\.exe/);
     assert.match(bat, /Install-PlatyPi-Windows\.ps1/);
 
     const readme = buildWindowsReadmeMarkdown(cfg);
     assert.match(readme, /electron-builder|npm run dist/);
+    assert.match(readme, /PlatyPi-Windows-Safe-Kit\.zip/);
     assert.match(readme, /3200/);
 
     const dlPath = buildWindowsKitDownloadPath(cfg);
@@ -104,6 +108,9 @@ describe('windowsDesktopEngine', () => {
     assert.match(dlPath, /bindLan=1/);
     assert.match(dlPath, /port=3200/);
     assert.match(dlPath, /onlineUrl=https%3A%2F%2Fonline\.platypi\.test/);
+
+    const safeDlPath = buildWindowsKitDownloadPath(cfg, { includeExe: false });
+    assert.match(safeDlPath, /includeExe=0/);
   });
 
   it('generates ready-to-build Electron system tray wrapper files with single-instance lock', () => {
@@ -122,14 +129,16 @@ describe('windowsDesktopEngine', () => {
     assert.match(main, /contextIsolation: true/);
   });
 
-  it('generates clean one-line PowerShell launch command and capability catalog', () => {
+  it('generates clean .exe-free one-line PowerShell Safe Kit installer and capability catalog', () => {
     const cmdOffline = buildWindowsPowerShellOneLiner();
     assert.ok(!cmdOffline.includes('\n'));
-    assert.match(cmdOffline, /PlatyPi\.exe/);
+    assert.match(cmdOffline, /PlatyPi-Windows-Safe-Kit\.zip/);
+    assert.match(cmdOffline, /Install-PlatyPi-Windows\.ps1/);
 
     const cmdOnline = buildWindowsPowerShellOneLiner('https://online.platypi.test');
     assert.ok(!cmdOnline.includes('\n'));
-    assert.match(cmdOnline, /https:\/\/online\.platypi\.test\/api\/installer\/windows/);
+    assert.match(cmdOnline, /https:\/\/online\.platypi\.test\/api\/windows-app-kit\?includeExe=0/);
+    assert.doesNotMatch(cmdOnline, /PlatyPi\.exe/);
 
     assert.ok(WINDOWS_APP_CAPABILITIES.length >= 5);
   });

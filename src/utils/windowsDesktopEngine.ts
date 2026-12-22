@@ -73,7 +73,7 @@ export const WINDOWS_APP_CAPABILITIES: WindowsAppCapability[] = [
     id: 'shortcuts-protocol',
     title: 'Desktop, Start Menu & Uninstall',
     detail:
-      'Installs clean Windows shortcuts pointing to PlatyPi.exe, registers optional platypi:// protocol links, and includes a clean uninstaller.',
+      'Installs clean Windows shortcuts pointing to Start-PlatyPi.bat (or optional PlatyPi.exe), registers platypi:// links, and includes a clean uninstaller.',
     mode: 'native',
   },
   {
@@ -171,10 +171,18 @@ export function saveStoredWindowsAppConfig(config: WindowsAppConfig): void {
   }
 }
 
+export interface WindowsKitDownloadOptions {
+  includeExe?: boolean;
+}
+
 /**
  * Generates a query string for `/api/windows-app-kit` reflecting the user's exact Windows settings.
+ * Pass `{ includeExe: false }` to request the Defender-safe `.exe`-free plain-text kit.
  */
-export function buildWindowsKitDownloadPath(config: WindowsAppConfig): string {
+export function buildWindowsKitDownloadPath(
+  config: WindowsAppConfig,
+  options?: WindowsKitDownloadOptions
+): string {
   const safe = normalizeWindowsAppConfig(config);
   const params = new URLSearchParams();
   params.set('appMode', safe.appMode);
@@ -187,6 +195,9 @@ export function buildWindowsKitDownloadPath(config: WindowsAppConfig): string {
   params.set('autoDetectPi5', safe.autoDetectPi5 ? '1' : '0');
   if (safe.onlineServerOrigin) {
     params.set('onlineUrl', safe.onlineServerOrigin);
+  }
+  if (options?.includeExe === false) {
+    params.set('includeExe', '0');
   }
   return `/api/windows-app-kit?${params.toString()}`;
 }
@@ -429,29 +440,60 @@ export function buildWindowsInstallScript(config: WindowsAppConfig): string {
 
   return [
     '# PlatyPi Full Native Windows Installer (User Scope — No Admin Required)',
+    '# Works cleanly with BOTH the .exe-free Defender-Safe Kit and the legacy PlatyPi.exe kit.',
     '$ErrorActionPreference = "Stop"',
     '$appDir = Join-Path $env:LOCALAPPDATA "PlatyPi"',
     'New-Item -ItemType Directory -Path $appDir -Force | Out-Null',
     '$exeSrc = Join-Path $PSScriptRoot "PlatyPi.exe"',
     '$exeDst = Join-Path $appDir "PlatyPi.exe"',
+    '$psLauncherSrc = Join-Path $PSScriptRoot "Launch-PlatyPi-Windows.ps1"',
+    '$psLauncherDst = Join-Path $appDir "Launch-PlatyPi-Windows.ps1"',
+    '$batSrc = Join-Path $PSScriptRoot "Launch-PlatyPi-Window.bat"',
+    '$batDst = Join-Path $appDir "Launch-PlatyPi-Window.bat"',
+    '$icoSrc = Join-Path $PSScriptRoot "platypi.ico"',
+    '$icoDst = Join-Path $appDir "platypi.ico"',
+    '$sysSrc = Join-Path $PSScriptRoot "platypi_system"',
+    '$sysDst = Join-Path $appDir "platypi_system"',
+    '$launchTarget = $null',
+    '$iconLocation = $null',
+    'if (Test-Path -LiteralPath $sysSrc) {',
+    '  if (Test-Path -LiteralPath $sysDst) { Remove-Item -LiteralPath $sysDst -Recurse -Force }',
+    '  Copy-Item -LiteralPath $sysSrc -Destination $sysDst -Recurse -Force',
+    '  Write-Host "[1/4] Installed platypi_system web & local server bundle to $sysDst" -ForegroundColor Green',
+    '}',
+    'if (Test-Path -LiteralPath $icoSrc) {',
+    '  Copy-Item -LiteralPath $icoSrc -Destination $icoDst -Force',
+    '}',
+    'if (Test-Path -LiteralPath $psLauncherSrc) {',
+    '  Copy-Item -LiteralPath $psLauncherSrc -Destination $psLauncherDst -Force',
+    '}',
+    'if (Test-Path -LiteralPath $batSrc) {',
+    '  Copy-Item -LiteralPath $batSrc -Destination $batDst -Force',
+    '}',
     'if (Test-Path -LiteralPath $exeSrc) {',
     '  Unblock-File -LiteralPath $exeSrc -ErrorAction SilentlyContinue',
     '  Copy-Item -LiteralPath $exeSrc -Destination $exeDst -Force',
+    '  $launchTarget = $exeDst',
+    '  $iconLocation = "$exeDst,0"',
     '  Write-Host "[1/4] Installed PlatyPi.exe to $exeDst" -ForegroundColor Green',
+    '} elseif (Test-Path -LiteralPath $batDst) {',
+    '  $launchTarget = $batDst',
+    '  if (Test-Path -LiteralPath $icoDst) { $iconLocation = $icoDst }',
+    '  Write-Host "[1/4] Installed .exe-free Safe Launcher to $appDir" -ForegroundColor Green',
     '} else {',
-    '  Write-Host "[!] PlatyPi.exe not found next to this installer script." -ForegroundColor Yellow',
+    '  Write-Host "[!] Neither PlatyPi.exe nor Launch-PlatyPi-Window.bat was found next to this installer script." -ForegroundColor Yellow',
     '}',
     `$cfg = '${cfgJson}'`,
     '$cfgPath = Join-Path $appDir "platypi-windows-config.json"',
     'Set-Content -LiteralPath $cfgPath -Value $cfg -Encoding UTF8',
     'Write-Host "[2/4] Saved native Windows config -> $cfgPath" -ForegroundColor Green',
-    'if (Test-Path -LiteralPath $exeDst) {',
+    'if ($launchTarget -and (Test-Path -LiteralPath $launchTarget)) {',
     '  $shell = New-Object -ComObject WScript.Shell',
     safe.createDesktopShortcut
-      ? '  $dLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "PlatyPi.lnk"; $sc = $shell.CreateShortcut($dLnk); $sc.TargetPath = $exeDst; $sc.WorkingDirectory = $appDir; $sc.IconLocation = "$exeDst,0"; $sc.Description = "PlatyPi Native Windows App"; $sc.Save()'
+      ? '  $dLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "PlatyPi.lnk"; $sc = $shell.CreateShortcut($dLnk); $sc.TargetPath = $launchTarget; $sc.WorkingDirectory = $appDir; if ($iconLocation) { $sc.IconLocation = $iconLocation }; $sc.Description = "PlatyPi Native Windows App"; $sc.Save()'
       : '  Write-Host "  (Desktop shortcut skipped per config)" -ForegroundColor Gray',
     safe.createStartMenuShortcut
-      ? '  $sDir = Join-Path ([Environment]::GetFolderPath("Programs")) "PlatyPi"; New-Item -ItemType Directory -Path $sDir -Force | Out-Null; $sLnk = Join-Path $sDir "PlatyPi.lnk"; $sc = $shell.CreateShortcut($sLnk); $sc.TargetPath = $exeDst; $sc.WorkingDirectory = $appDir; $sc.IconLocation = "$exeDst,0"; $sc.Description = "PlatyPi Native Windows App"; $sc.Save()'
+      ? '  $sDir = Join-Path ([Environment]::GetFolderPath("Programs")) "PlatyPi"; New-Item -ItemType Directory -Path $sDir -Force | Out-Null; $sLnk = Join-Path $sDir "PlatyPi.lnk"; $sc = $shell.CreateShortcut($sLnk); $sc.TargetPath = $launchTarget; $sc.WorkingDirectory = $appDir; if ($iconLocation) { $sc.IconLocation = $iconLocation }; $sc.Description = "PlatyPi Native Windows App"; $sc.Save()'
       : '  Write-Host "  (Start Menu shortcut skipped per config)" -ForegroundColor Gray',
     '  # Register platypi:// custom URI scheme under HKCU',
     '  $proto = "HKCU:\\Software\\Classes\\platypi"',
@@ -460,10 +502,14 @@ export function buildWindowsInstallScript(config: WindowsAppConfig): string {
     '  Set-ItemProperty -Path $proto -Name "URL Protocol" -Value ""',
     '  $cmdKey = Join-Path $proto "shell\\open\\command"',
     '  New-Item -Path $cmdKey -Force | Out-Null',
-    '  Set-ItemProperty -Path $cmdKey -Name "(Default)" -Value ("`"" + $exeDst + "`" `"%1`"")',
+    '  Set-ItemProperty -Path $cmdKey -Name "(Default)" -Value ("`"" + $launchTarget + "`" `"%1`"")',
     '  Write-Host "[3/4] Shortcuts & platypi:// protocol registered." -ForegroundColor Green',
     '  Write-Host "[4/4] Launching PlatyPi Native Windows App..." -ForegroundColor Cyan',
-    '  Start-Process -FilePath $exeDst',
+    '  if (Test-Path -LiteralPath $psLauncherDst) {',
+    '    & $psLauncherDst',
+    '  } else {',
+    '    Start-Process -FilePath $launchTarget',
+    '  }',
     '}',
     '',
   ].join('\r\n');
@@ -493,11 +539,24 @@ export function buildWindowsBatchLauncher(): string {
   return [
     '@echo off',
     'title PlatyPi Native Windows App',
+    'echo.',
+    'echo   Starting PlatyPi for Windows...',
+    'echo.',
+    'if exist "%~dp0Launch-PlatyPi-Windows.ps1" (',
+    '  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Launch-PlatyPi-Windows.ps1"',
+    '  if errorlevel 1 (',
+    '    echo.',
+    '    echo   [!] PlatyPi stopped with an error. Read the message above and press any key to close.',
+    '    pause >nul',
+    '  )',
+    '  exit /b %ERRORLEVEL%',
+    ')',
     'if exist "%~dp0PlatyPi.exe" (',
     '  start "" "%~dp0PlatyPi.exe"',
     '  exit /b 0',
     ')',
-    'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Install-PlatyPi-Windows.ps1"',
+    'powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Install-PlatyPi-Windows.ps1"',
+    'if errorlevel 1 pause',
     '',
   ].join('\r\n');
 }
@@ -670,11 +729,17 @@ export function buildWindowsElectronWrapperFiles(config: WindowsAppConfig): Wind
 export function buildWindowsReadmeMarkdown(config: WindowsAppConfig): string {
   const safe = normalizeWindowsAppConfig(config);
   return [
-    '# PlatyPi — Full Native Windows Application',
+    '# PlatyPi — Easy Windows Installation (Zero Unsigned .exe Warnings)',
     '',
-    '## Quick Launch (Zero Build Required)',
-    '1. Extract this archive (or double-click `PlatyPi.exe` directly).',
-    '2. Run `Install-PlatyPi-Windows.ps1` (or `Launch-PlatyPi-Window.bat`) to install to `%LOCALAPPDATA%\\PlatyPi`, create Desktop & Start Menu shortcuts, register `platypi://`, and launch the dedicated native Edge/Chrome app window.',
+    '## Quick 3-Step Install (Recommended)',
+    '1. Extract this `.zip` archive completely to a folder (Right-click -> **Extract All...**).',
+    '2. Double-click **`Start-PlatyPi.bat`** (or `Launch-PlatyPi-Window.bat`) to launch immediately!',
+    '   - Want Desktop & Start Menu shortcuts? Right-click **`Install-PlatyPi-Windows.ps1`** -> **Run with PowerShell**.',
+    '3. PlatyPi automatically starts the local Node.js runtime (auto-downloads Node 22 LTS from `nodejs.org` if missing) and opens a clean chromeless Microsoft Edge / Chrome desktop window.',
+    '',
+    '## Why Is There No `.exe` Inside the Safe Kit?',
+    'Windows Defender and SmartScreen commonly flag unsigned standalone `.exe` launchers that unpack PowerShell scripts (`PlatyPi.exe`).',
+    'Every script in **`PlatyPi-Windows-Safe-Kit.zip`** is plain, human-readable text you can inspect in Notepad.',
     '',
     '## Configured Settings (`platypi-windows-config.json`)',
     `- Window Mode: \`${safe.appMode}\``,
@@ -685,7 +750,8 @@ export function buildWindowsReadmeMarkdown(config: WindowsAppConfig): string {
     `- LAN Binding (for Android phone / Pi 5): \`${safe.bindLan}\``,
     `- Preferred Port: \`${safe.preferredPort}\``,
     '',
-    '## Optional: Build Signed Electron NSIS Installer with System Tray',
+    '## Optional: Build Your Own Signed Electron NSIS Installer',
+    'If you want a traditional installed `.exe` with a system tray icon and your own code-signing certificate:',
     '```powershell',
     'cd electron',
     'npm install',
@@ -693,6 +759,7 @@ export function buildWindowsReadmeMarkdown(config: WindowsAppConfig): string {
     '```',
     '',
     '## Honest OS Requirements on Windows',
+    '- **Node.js 18+ / 22 LTS**: Auto-detected if installed (or downloaded cleanly from `nodejs.org` on first run).',
     '- **OpenSSH Client**: Windows Settings → System → Optional Features → OpenSSH Client (for Pi 5 SSH linking).',
     '- **Npcap + Wireshark/tshark**: Install for live Wi-Fi / Ethernet packet capture on Windows.',
     '- **USB Serial Drivers**: Plug in Heltec T114 / BLE / MCU dongles to detect real COM ports automatically.',
@@ -705,10 +772,10 @@ export function buildWindowsReadmeMarkdown(config: WindowsAppConfig): string {
 
 export function buildWindowsPowerShellOneLiner(onlineOrigin?: string): string {
   const cleanOrigin = normalizeOnlineServerOrigin(onlineOrigin || '');
-  const fetchPart = cleanOrigin
-    ? `if(-not $f){ $dst = Join-Path $env:TEMP 'PlatyPi.exe'; Invoke-WebRequest -UseBasicParsing -Uri '${cleanOrigin}/api/installer/windows' -OutFile $dst; $f = $dst }; `
-    : '';
-  return `powershell -NoP -C "$f = (@(Get-PSDrive -PSProvider FileSystem | Select -Expand Root | Join-Path -ChildPath 'PlatyPi.exe') + @(\"$env:USERPROFILE\\Downloads\\PlatyPi.exe\",\"$env:LOCALAPPDATA\\PlatyPi\\PlatyPi.exe\") | Where-Object { Test-Path $_ } | Select -First 1); ${fetchPart}if($f){ Unblock-File -LiteralPath $f -EA 0; Start-Process -FilePath $f }else{ Write-Host 'Download PlatyPi.exe first, then re-run this command.' -ForegroundColor Yellow }"`;
+  if (cleanOrigin) {
+    return `powershell -NoP -ExecutionPolicy RemoteSigned -C "$z=Join-Path $env:TEMP 'PlatyPi-Windows-Safe-Kit.zip'; $d=Join-Path $env:LOCALAPPDATA 'PlatyPi-Setup'; Write-Host 'Downloading PlatyPi Safe Kit (No .exe)...' -ForegroundColor Cyan; Invoke-WebRequest -UseBasicParsing -Uri '${cleanOrigin}/api/windows-app-kit?includeExe=0' -OutFile $z; if(Test-Path $d){Remove-Item $d -Recurse -Force}; Expand-Archive -LiteralPath $z -DestinationPath $d -Force; Remove-Item $z -Force -EA 0; & (Join-Path $d 'Install-PlatyPi-Windows.ps1')"`;
+  }
+  return `powershell -NoP -ExecutionPolicy RemoteSigned -C "$z=@((Join-Path $env:USERPROFILE 'Downloads\\PlatyPi-Windows-Safe-Kit.zip'),(Join-Path $env:USERPROFILE 'Desktop\\PlatyPi-Windows-Safe-Kit.zip'))|?{Test-Path $_}|select -First 1; if($z){$d=Join-Path $env:LOCALAPPDATA 'PlatyPi-Setup'; if(Test-Path $d){Remove-Item $d -Recurse -Force}; Expand-Archive -LiteralPath $z -DestinationPath $d -Force; & (Join-Path $d 'Install-PlatyPi-Windows.ps1')}elseif(Test-Path (Join-Path $env:LOCALAPPDATA 'PlatyPi\\Launch-PlatyPi-Windows.ps1')){& (Join-Path $env:LOCALAPPDATA 'PlatyPi\\Launch-PlatyPi-Windows.ps1')}else{Write-Host 'Download PlatyPi-Windows-Safe-Kit.zip first, then re-run this command.' -ForegroundColor Yellow}"`;
 }
 
 export function buildWindowsPhonePairingFirewallCommand(port = 3000): string {
