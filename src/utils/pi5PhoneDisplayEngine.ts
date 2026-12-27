@@ -14,6 +14,7 @@ import {
   buildPi5SshCommand,
   clampPort,
   isAllowedPi5LinkHost,
+  resolveHostLinkTargetKind,
   sanitizeSshUsername,
   type HostLinkTargetKind,
   type PhoneLinkMode,
@@ -164,11 +165,63 @@ export const WINDOWS_TRANSPORT_PRESETS: HeadlessTransportPreset[] = [
 ];
 
 export const HEADLESS_WINDOWS_CHECKLIST: string[] = [
-  'Launch PlatyPi.exe on Windows with "LAN Access" enabled (Device & OS → Windows App).',
+  'Launch PlatyPi.exe (or Start-PlatyPi.bat) on Windows with "LAN Access" enabled — your Windows monitor stays active.',
   'Allow inbound TCP port 3000 on Private networks using the one-line Windows Firewall PowerShell rule.',
   'For traveling away from home Wi-Fi, install Tailscale on both Windows and Android and connect via your PC 100.x.y.z IP.',
-  'Turn ON "Keep Screen Awake" and "Fullscreen" on your phone when using the live Windows PC workspace.',
+  'Turn ON "Keep Screen Awake" and "Fullscreen" on your phone while your PC monitor and phone run side-by-side in Dual Display mode.',
   'Optional: enable Windows OpenSSH Server to tunnel securely or run PowerShell commands from Termux on Android.',
+];
+
+export const LINUX_TRANSPORT_PRESETS: HeadlessTransportPreset[] = [
+  {
+    id: 'linux-lan-mdns',
+    host: 'kali.local',
+    label: 'Kali / Parrot / Ubuntu Wi-Fi (mDNS)',
+    shortLabel: 'Linux LAN',
+    summary:
+      'Both your Android phone and Linux machine share the same Wi-Fi or travel router while the Linux monitor stays active.',
+    steps: [
+      'Launch ./PlatyPi-Kali.run or ./PlatyPi-Parrot.run on your Linux workstation (keeps local monitor active).',
+      'Connect your Android phone to the same Wi-Fi network.',
+      'Tap Scan Linux below using kali.local (or your Linux IPv4 from hostname -I).',
+    ],
+    needsWifiRouter: true,
+  },
+  {
+    id: 'linux-tailscale',
+    host: '100.64.0.1',
+    label: 'Tailscale / Mesh VPN (Anywhere 4G/5G)',
+    shortLabel: 'Tailscale VPN',
+    summary:
+      'Reach your Kali, Parrot, or Ubuntu PlatyPi workspace from anywhere on phone data without altering home firewall rules.',
+    steps: [
+      'Install Tailscale on Linux and Android and sign into the same tailnet.',
+      'Enter your Linux host 100.x.y.z IP (tailscale ip -4) or *.ts.net MagicDNS hostname.',
+      'Tap Scan Linux to pair while your Linux monitor continues working independently.',
+    ],
+    needsWifiRouter: false,
+  },
+  {
+    id: 'linux-usbc',
+    host: '10.42.0.1',
+    label: 'Linux Hotspot / USB-C Tether Bridge',
+    shortLabel: 'Hotspot / USB',
+    summary:
+      'Use NetworkManager Wi-Fi Hotspot (10.42.0.1) or Android USB tethering for field work with zero external router.',
+    steps: [
+      'Start a Wi-Fi Hotspot on Linux or enable USB Tethering from Android.',
+      'Ensure firewalld / ufw allows TCP 3000 (and optional SSH port 22).',
+      'Tap Scan Linux to link directly over http://10.42.0.1:3000.',
+    ],
+    needsWifiRouter: false,
+  },
+];
+
+export const HEADLESS_LINUX_CHECKLIST: string[] = [
+  'Launch PlatyPi on Kali, Parrot, or Ubuntu (localhost & 0.0.0.0:3000) — your desktop monitor stays open and interactive.',
+  'Ensure Avahi mDNS (kali.local) or your Linux LAN IP (hostname -I) is reachable and allow TCP 3000 in ufw if enabled.',
+  'For roaming over cellular data, install Tailscale on Linux + Android and connect to your 100.x.y.z VPN IP.',
+  'Phone APK acts as a Dual-Display Companion touchscreen without blanking or locking your Linux monitor.',
 ];
 
 export const PHONE_DISPLAY_PROFILES: PhoneDisplayProfile[] = [
@@ -208,11 +261,11 @@ export const HEADLESS_LAB_SHORTCUTS: HeadlessLabShortcut[] = [
 ];
 
 export const HEADLESS_PI5_CHECKLIST: string[] = [
-  'Flash PlatyPi OS to your Pi 5 microSD/NVMe with SSH enabled (no HDMI monitor needed).',
+  'Boot PlatyPi OS on Pi 5 with HDMI/DSI touchscreen OR screenless — connecting a phone never disables the Pi 5 local touchscreen.',
   'Connect phone to Pi 5 via USB-C cable (10.55.0.1), PlatyPi-5G hotspot (10.42.0.1), or same Wi-Fi (platypi.local).',
   'Tap "Scan Pi 5" to verify live reachability — PlatyPi only shows Connected when the Pi 5 responds.',
-  'Turn ON "Keep Screen Awake" and "Fullscreen" so your phone behaves like a dedicated Pi 5 touchscreen.',
-  'If running the offline APK, use Termux with the SSH Tunnel command to reach the live Pi 5 web dashboard securely.',
+  'Turn ON "Keep Screen Awake" and "Fullscreen" so your phone runs side-by-side as a dual Pi 5 touchscreen.',
+  'If behind strict NAT, use Termux with the SSH Tunnel command to reach the live Pi 5 web dashboard securely.',
 ];
 
 /**
@@ -244,9 +297,10 @@ export function resolveLivePi5ScreenAvailability(params: {
   host: string;
   httpPort: number;
 }): LivePi5ScreenAvailability {
-  const target: HostLinkTargetKind = params.targetKind ?? params.presence?.targetKind ?? 'pi5';
+  const target = resolveHostLinkTargetKind(params.targetKind ?? params.presence?.targetKind);
   const isWin = target === 'windows';
-  const deviceLabel = isWin ? 'Windows PC' : 'Pi 5';
+  const isLinux = target === 'linux';
+  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Pi 5';
   const activeHost = params.presence?.host || params.host;
   const activePort = params.presence?.httpPort || params.httpPort;
   const liveScreenUrl = buildPi5TouchKioskUrl(activeHost, activePort, {
@@ -260,8 +314,10 @@ export function resolveLivePi5ScreenAvailability(params: {
       isSimulatedPreview: false,
       statusLabel: 'Offline APK — Local Cockpit Active',
       reason: isWin
-        ? 'No live Windows PC bridge was detected from offline APK. Join PC Wi-Fi/Hotspot/Tailscale and open the PC URL directly, or use Termux SSH tunnel.'
-        : 'No live Pi 5 host bridge was detected. Use the built-in phone cockpit offline, or connect via USB-C/Wi-Fi + Termux SSH tunnel.',
+        ? 'No live Windows PC bridge was detected from offline APK. Join PC Wi-Fi/Hotspot/Tailscale and scan again, or use Termux SSH tunnel.'
+        : isLinux
+          ? 'No live Linux host bridge was detected from offline APK. Join the same Wi-Fi/Hotspot/Tailscale and scan again, or use Termux SSH tunnel.'
+          : 'No live Pi 5 host bridge was detected. Use the built-in phone cockpit offline, or connect via USB-C/Wi-Fi + scan again.',
       liveScreenUrl,
     };
   }
@@ -273,7 +329,9 @@ export function resolveLivePi5ScreenAvailability(params: {
       statusLabel: 'Preview Mode Only (Not Physically Detected)',
       reason: isWin
         ? 'Simulated presence is active for testing layout. Start PlatyPi.exe on Windows with LAN Access enabled before opening the live screen URL.'
-        : 'Simulated presence is active for testing layout. Physically power and link your Pi 5 before opening the live dashboard URL.',
+        : isLinux
+          ? 'Simulated presence is active for testing layout. Start PlatyPi on your Linux machine before opening the live dashboard URL.'
+          : 'Simulated presence is active for testing layout. Physically power and link your Pi 5 before opening the live dashboard URL.',
       liveScreenUrl,
     };
   }
@@ -284,8 +342,10 @@ export function resolveLivePi5ScreenAvailability(params: {
       isSimulatedPreview: false,
       statusLabel: `${deviceLabel} Touch Screen Ready (${activeHost}:${clampPort(activePort, 3000)})`,
       reason: isWin
-        ? 'Your Windows PC running PlatyPi OS responded on the network. Open the live Windows workspace right on your phone.'
-        : 'Pi 5 responded on the local network. Open the live touch dashboard directly on your phone.',
+        ? 'Windows PC responded on the network. Dual-Display active: your Windows monitor stays live while your phone operates alongside it.'
+        : isLinux
+          ? 'Linux workstation responded on the network. Dual-Display active: your Linux monitor stays live while your phone operates alongside it.'
+          : 'Pi 5 responded on the local network. Dual-Display active: your Pi 5 HDMI/DSI touchscreen stays live alongside your phone.',
       liveScreenUrl,
     };
   }
@@ -306,7 +366,9 @@ export function resolveLivePi5ScreenAvailability(params: {
     statusLabel: `${deviceLabel} Not Detected`,
     reason: isWin
       ? 'No Windows PC responded yet on Mobile Hotspot (192.168.137.1), Tailscale VPN, or LAN (.local). Keep using this phone standalone until your PC is reachable.'
-      : 'No Pi 5 responded yet on USB-C (10.55.0.1), Hotspot (10.42.0.1), or LAN (.local). You can keep using this phone standalone until your Pi 5 is plugged in.',
+      : isLinux
+        ? 'No Linux host responded yet on kali.local, Tailscale VPN, or Hotspot (10.42.0.1). Keep using this phone standalone until Linux is reachable.'
+        : 'No Pi 5 responded yet on USB-C (10.55.0.1), Hotspot (10.42.0.1), or LAN (.local). You can keep using this phone standalone until your Pi 5 is plugged in.',
     liveScreenUrl,
   };
 }
@@ -374,6 +436,67 @@ export function buildWindowsOnTheGoCommands(params: {
       id: 'win-ssh-shell',
       title: 'Android Termux: Remote PC Shell',
       purpose: 'Open an SSH session to your Windows PC over Wi-Fi, Hotspot, or Tailscale.',
+      command: sshCmd,
+      category: 'hardware',
+    },
+  ];
+}
+
+/**
+ * Generates copyable, safe operator commands for linking an Android phone to a
+ * Linux workstation (Kali, Parrot, Ubuntu) while keeping the Linux monitor active.
+ */
+export function buildLinuxOnTheGoCommands(params: {
+  host: string;
+  sshUser: string;
+  sshPort: number;
+  httpPort: number;
+}): HeadlessOperatorCommand[] {
+  const safeHost = isAllowedPi5LinkHost(params.host)
+    ? params.host.trim().toLowerCase()
+    : 'kali.local';
+  const safeUser = sanitizeSshUsername(params.sshUser || 'kali');
+  const safeSshPort = clampPort(params.sshPort, 22);
+  const safeHttpPort = clampPort(params.httpPort, 3000);
+  const sshCmd = buildPi5SshCommand(safeHost, safeUser, safeSshPort);
+  const sshTunnelCmd = sshCmd.replace(
+    /^ssh\s+/,
+    `ssh -N -L ${safeHttpPort}:127.0.0.1:${safeHttpPort} `
+  );
+
+  return [
+    {
+      id: 'linux-show-ips',
+      title: 'Linux: Show Pairing URLs & Status',
+      purpose: 'Run on your Linux host to verify all LAN, Hotspot, and Tailscale IPs + live pairing endpoint.',
+      command: `hostname -I; curl -s http://127.0.0.1:${safeHttpPort}/api/host-link/info | head -c 260`,
+      category: 'status',
+    },
+    {
+      id: 'linux-firewall',
+      title: 'Linux UFW: Allow Android Link Port',
+      purpose: `Permit LAN phones on TCP ${safeHttpPort} (and OpenSSH 22) without disabling your firewall.`,
+      command: `sudo ufw allow ${safeHttpPort}/tcp && sudo ufw allow ${safeSshPort}/tcp`,
+      category: 'connect',
+    },
+    {
+      id: 'linux-tailscale',
+      title: 'Tailscale VPN IP (On the Go Anywhere)',
+      purpose: 'Show your Linux machine 100.x.y.z VPN IP for roaming access over 4G/5G.',
+      command: 'tailscale ip -4',
+      category: 'connect',
+    },
+    {
+      id: 'linux-termux-tunnel',
+      title: 'Android Termux: Encrypted Tunnel to Linux',
+      purpose: `Forward your Linux PlatyPi UI to http://127.0.0.1:${safeHttpPort}/?touch=1&kiosk=1`,
+      command: sshTunnelCmd,
+      category: 'connect',
+    },
+    {
+      id: 'linux-ssh-shell',
+      title: 'Android Termux: Remote Linux Shell',
+      purpose: 'Open an SSH session to your Kali/Parrot/Ubuntu machine while its desktop display stays live.',
       command: sshCmd,
       category: 'hardware',
     },

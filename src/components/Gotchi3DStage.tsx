@@ -69,6 +69,9 @@ import { GotchiAvatarOverlay } from './GotchiAvatarOverlay';
 import { LivingGotchiCanvas } from './LivingGotchiCanvas';
 import { Pi5DashboardHeader } from './Pi5DashboardHeader';
 import { CockpitNextStepsDeck } from './CockpitNextStepsDeck';
+import { CompanionStatusLogsPanel } from './CompanionStatusLogsPanel';
+import { CompanionToolsetPanel } from './CompanionToolsetPanel';
+import { getCompanionToolsetProfile } from '../utils/portableDashboardEngine';
 import type { LivingActionState } from '../utils/livingGotchiMotion';
 import {
   computePi5AvatarBudget,
@@ -328,6 +331,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   layoutId,
   onSelectCyberTheme,
   onSelectLayout,
+  skillRuns,
   successfulSkillCounts,
   highGradeOpsCounts,
   operationStreaks,
@@ -990,6 +994,12 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     }, 2400);
   };
 
+  const activeToolsetProfile = getCompanionToolsetProfile(activeCompanion, profile.defaultTab);
+  const matchingCapturesCount = captures.filter((cap) =>
+    activeToolsetProfile.supportedProtocols.includes(cap.protocol)
+  ).length;
+  const openAlertsCount = events.filter((ev) => !ev.resolved).length;
+
   return (
     <section aria-label="Aussie Cyberpunk Companion Cockpit" className="cockpit-section space-y-6">
       {/* Raspberry Pi 5 Standalone Dashboard Header, Telemetry Strip & 7-Gotchi Dynamic Avatar Roster */}
@@ -1014,8 +1024,6 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         onOpenToolsHub={onOpenToolsHub}
       />
 
-      <CockpitNextStepsDeck onNavigateTab={onNavigateTab} />
-
       {evolutionBanner && (
         <div
           role="status"
@@ -1037,8 +1045,9 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
 
       {/* Main 2-Column Cockpit Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-        {/* Left: Animated 3D Tamagotchi / Kaiju Pedestal & Care Deck */}
-        <div className="lg:col-span-5 bg-[#11161D] border border-[#24303D] rounded-xl overflow-hidden">
+        {/* Left: Animated 3D Tamagotchi / Kaiju Pedestal, Care Deck & Companion Status Logs */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-[#11161D] border border-[#24303D] rounded-xl overflow-hidden">
           {/* Live Character Bay — 100% clear, unobstructed portrait brought to life */}
           <div
             className={`studio-stage-3d relative bg-[#0B0F14] aspect-square overflow-hidden flex items-center justify-center border-b transition-all duration-300 ${stageGlowStyle}`}
@@ -1432,10 +1441,35 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               </div>
             </div>
           </div>
+          </div>
+
+          <CompanionStatusLogsPanel
+            companionId={activeCompanion}
+            companionName={profile.name}
+            recentLog={recentLog}
+            telemetry={pi5Telemetry}
+            skillRuns={skillRuns}
+            operationReceipts={operationReceipts}
+            captures={captures}
+            events={events}
+          />
         </div>
 
-        {/* Right: Cyber Pet Bond & Intelligence Studio, Live AI Actor Console, Field Ops & Gear Bay */}
+        {/* Right: Companion Quick-Access Toolset, Cyber Pet Bond & Intelligence Studio, Live AI Actor Console, Field Ops & Gear Bay */}
         <div className="lg:col-span-7 space-y-6">
+          <CompanionToolsetPanel
+            profile={profile}
+            matchingCapturesCount={matchingCapturesCount}
+            openAlertsCount={openAlertsCount}
+            onLaunchTool={(tabId, cliCommand) => {
+              if (onNavigateTab) {
+                onNavigateTab(tabId, cliCommand);
+              } else {
+                onOpenSpecialtyLab(tabId as CompanionProfile['defaultTab']);
+              }
+            }}
+          />
+
           <div ref={academyRef}>
           <CyberBondAcademyPanel
             profile={profile}
@@ -2386,6 +2420,8 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           </div>
         </div>
       </div>
+
+      <CockpitNextStepsDeck onNavigateTab={onNavigateTab} />
 
       {/* Cyberpunk Color & Layout Theme Studio */}
       <div

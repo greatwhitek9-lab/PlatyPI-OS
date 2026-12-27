@@ -390,3 +390,24 @@ test('buildClientStoreZip builds valid PKZIP archive and APK download populates 
     URL.revokeObjectURL = origRevokeUrl;
   }
 });
+
+test('validateDownloadedHeader and inferMimeTypeForFilename validate .img.gz OS image archives cleanly', () => {
+  assert.equal(
+    inferMimeTypeForFilename('PlatyPi-Pi5-Direct.img.gz', 'text/html'),
+    'application/gzip'
+  );
+  assert.equal(
+    inferMimeTypeForFilename('PlatyPi-Pi5-Direct.img.gz', 'application/octet-stream'),
+    'application/octet-stream'
+  );
+  const validGzip = new Uint8Array(32);
+  validGzip.set([0x1f, 0x8b, 0x08, 0x00], 0);
+  assert.deepEqual(
+    validateDownloadedHeader('PlatyPi-Pi5-Direct.img.gz', validGzip, 1024 * 1024, 'application/gzip'),
+    { ok: true }
+  );
+  const corruptGzip = new Uint8Array(32);
+  corruptGzip.set([0x50, 0x4b, 0x03, 0x04], 0);
+  const bad = validateDownloadedHeader('PlatyPi-Pi5-Direct.img.gz', corruptGzip, 1024, 'application/gzip');
+  assert.equal(bad.ok, false);
+});

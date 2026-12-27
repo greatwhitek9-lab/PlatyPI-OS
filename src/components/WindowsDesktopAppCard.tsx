@@ -27,19 +27,34 @@ import {
   type WindowsAppConfig,
 } from '../utils/windowsDesktopEngine';
 import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownload';
+import { renderQrSvg } from '../utils/qrMatrix';
 
 export interface WindowsDesktopAppCardProps {
   defaultOnlineServerOrigin?: string;
   isDeviceOnline?: boolean;
 }
 
+interface HostLinkPairingEntry {
+  interfaceName?: string;
+  address?: string;
+  kind?: string;
+  label?: string;
+  url: string;
+  pairUrl?: string;
+}
+
 interface HostLinkInfoResponse {
   ok: boolean;
   platform: string;
+  detectedOs?: string;
+  defaultTargetKind?: string;
   hostname: string;
   port: number;
   hostHeader: string;
-  pairingUrls: string[];
+  displayMode?: string;
+  hostDisplayActive?: boolean;
+  companionCount?: number;
+  pairingUrls: Array<HostLinkPairingEntry | string>;
   checkedAt: string;
   offline?: boolean;
 }
@@ -58,8 +73,9 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [detectingUrls, setDetectingUrls] = useState(false);
   const [hostLinkInfo, setHostLinkInfo] = useState<HostLinkInfoResponse | null>(null);
+  const [selectedPairIdx, setSelectedPairIdx] = useState<number>(0);
   const [detectError, setDetectError] = useState<string | null>(null);
-  const [downloadingTarget, setDownloadingTarget] = useState<'safe-zip' | 'exe' | 'zip' | null>(null);
+  const [downloadingTarget, setDownloadingTarget] = useState<'safe-zip' | 'electron-zip' | 'exe' | 'zip' | null>(null);
   const [downloadPercent, setDownloadPercent] = useState<number>(0);
   const [downloadStatus, setDownloadStatus] = useState<{
     kind: 'info' | 'success' | 'error';
@@ -123,6 +139,7 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
       }
       const data = (await resp.json()) as HostLinkInfoResponse;
       setHostLinkInfo(data);
+      setSelectedPairIdx(0);
     } catch {
       setDetectError('Could not read local host interfaces. Run the PowerShell command below on Windows.');
     } finally {
@@ -130,20 +147,63 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
     }
   };
 
-  const handleVerifiedDownload = async (target: 'safe-zip' | 'exe' | 'zip') => {
+  const normalizedPairingEntries = useMemo(() => {
+    if (!hostLinkInfo?.pairingUrls) return [] as Array<{ label: string; url: string; pairUrl: string }>;
+    return hostLinkInfo.pairingUrls
+      .map((entry) => {
+        if (typeof entry === 'string') {
+          return { label: 'Host URL', url: entry, pairUrl: entry };
+        }
+        const url = String(entry?.url || '').trim();
+        const pairUrl = String(entry?.pairUrl || url).trim();
+        const iface = entry?.interfaceName ? ` (${entry.interfaceName})` : '';
+        return {
+          label: `${entry?.label || 'LAN Host'}${iface}`,
+          url,
+          pairUrl,
+        };
+      })
+      .filter((e) => Boolean(e.url));
+  }, [hostLinkInfo]);
+
+  const activePairEntry = normalizedPairingEntries[selectedPairIdx] || normalizedPairingEntries[0] || null;
+  const activePairQrDataUrl = useMemo(() => {
+    if (!activePairEntry) return '';
+    try {
+      const svg = renderQrSvg(activePairEntry.pairUrl || activePairEntry.url);
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    } catch {
+      return '';
+    }
+  }, [activePairEntry]);
+
+  const handleVerifiedDownload = async (target: 'safe-zip' | 'electron-zip' | 'exe' | 'zip') => {
     if (downloadingTarget !== null) return;
+    const electronQuery = new URLSearchParams({
+      preferredPort: String(config.preferredPort),
+      port: String(config.preferredPort),
+      bindLan: config.bindLan ? '1' : '0',
+      fullscreen: config.launchFullscreen ? '1' : '0',
+    });
+    if (config.onlineServerOrigin) {
+      electronQuery.set('onlineUrl', config.onlineServerOrigin);
+    }
     const endpoint =
       target === 'safe-zip'
         ? safeKitDownloadUrl
-        : target === 'exe'
-          ? '/api/installer/windows'
-          : kitDownloadUrl;
+        : target === 'electron-zip'
+          ? `/api/electron-installer-kit?${electronQuery.toString()}`
+          : target === 'exe'
+            ? '/api/installer/windows'
+            : kitDownloadUrl;
     const filename =
       target === 'safe-zip'
         ? 'PlatyPi-Windows-Safe-Kit.zip'
-        : target === 'exe'
-          ? 'PlatyPi.exe'
-          : 'PlatyPi-Windows-Native-Kit.zip';
+        : target === 'electron-zip'
+          ? 'PlatyPi-Electron-Installer-Kit.zip'
+          : target === 'exe'
+            ? 'PlatyPi.exe'
+            : 'PlatyPi-Windows-Native-Kit.zip';
 
     setDownloadingTarget(target);
     setDownloadPercent(0);
@@ -229,6 +289,24 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
               {downloadingTarget === 'safe-zip'
                 ? `Downloading (${downloadPercent}%)`
                 : 'Download Safe Kit (.zip · Recommended)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="windows-download-electron-kit-btn"
+            disabled={downloadingTarget !== null}
+            onClick={() => void handleVerifiedDownload('electron-zip')}
+            className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-[#2C3C50] bg-[#111722] hover:border-[#14B8A6]/60 text-slate-100 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {downloadingTarget === 'electron-zip' ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Package className="w-4 h-4 shrink-0 text-[#5EEAD4]" aria-hidden="true" />
+            )}
+            <span>
+              {downloadingTarget === 'electron-zip'
+                ? `Downloading (${downloadPercent}%)`
+                : 'Electron Installer Kit (.zip)'}
             </span>
           </button>
         </div>
@@ -540,31 +618,67 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
         </div>
 
         {(hostLinkInfo || detectError) && (
-          <div className="rounded-lg border border-[#24303D] bg-[#0B0F14] px-3 py-2.5 text-[11px] space-y-1.5">
+          <div className="rounded-lg border border-[#24303D] bg-[#0B0F14] px-3 py-2.5 text-[11px] space-y-2.5">
             {detectError ? (
               <p className="text-amber-300">{detectError}</p>
-            ) : hostLinkInfo?.pairingUrls && hostLinkInfo.pairingUrls.length > 0 ? (
-              <div className="space-y-1.5">
-                <span className="font-mono text-[#5EEAD4]">
-                  Detected private / VPN URLs ({hostLinkInfo.hostname} · {hostLinkInfo.platform}):
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {hostLinkInfo.pairingUrls.map((url) => (
-                    <button
-                      key={url}
-                      type="button"
-                      onClick={() => void handleCopy(`url-${url}`, url)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[#14B8A6]/40 bg-[#0B2A27] font-mono text-[11px] text-[#5EEAD4] hover:text-white"
-                    >
-                      <span>{url}</span>
-                      {copiedKey === `url-${url}` ? (
-                        <Check className="w-3 h-3" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                    </button>
-                  ))}
+            ) : normalizedPairingEntries.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-[1fr_144px] gap-3 items-start">
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[#5EEAD4]">
+                      Detected Host Links ({hostLinkInfo?.hostname} · {hostLinkInfo?.platform})
+                    </span>
+                    <span className="px-2 py-0.5 rounded border border-[#14B8A6]/40 bg-[#0B2A27] text-[10px] font-mono text-[#5EEAD4]">
+                      Dual-Display Active · Local Screen Stays Live
+                    </span>
+                    {typeof hostLinkInfo?.companionCount === 'number' && hostLinkInfo.companionCount > 0 && (
+                      <span className="px-2 py-0.5 rounded border border-[#38BDF8]/40 bg-[#091826] text-[10px] font-mono text-[#38BDF8]">
+                        {hostLinkInfo.companionCount} Companion{hostLinkInfo.companionCount === 1 ? '' : 's'} Linked
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {normalizedPairingEntries.map((entry, idx) => (
+                      <div key={entry.url} className="inline-flex items-center gap-1 rounded border border-[#14B8A6]/40 bg-[#0B2A27] px-2 py-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPairIdx(idx)}
+                          className={`font-mono text-[11px] text-left ${
+                            idx === selectedPairIdx ? 'text-white font-semibold' : 'text-[#5EEAD4] hover:text-white'
+                          }`}
+                          title={entry.label}
+                        >
+                          <span className="text-[10px] text-slate-300 mr-1.5">{entry.label}:</span>
+                          <span>{entry.url}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Copy ${entry.url}`}
+                          onClick={() => void handleCopy(`url-${entry.url}`, entry.pairUrl)}
+                          className="p-1 text-[#5EEAD4] hover:text-white shrink-0"
+                        >
+                          {copiedKey === `url-${entry.url}` ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+                {activePairQrDataUrl && (
+                  <div className="rounded-lg border border-[#24303D] bg-white p-2 flex flex-col items-center gap-1 shrink-0 w-36">
+                    <img
+                      src={activePairQrDataUrl}
+                      alt="QR code to auto-pair PlatyPi Android companion"
+                      className="w-28 h-28 block"
+                    />
+                    <span className="text-[10px] font-mono text-slate-800 font-semibold text-center leading-tight">
+                      Scan for Dual Display
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-slate-300">

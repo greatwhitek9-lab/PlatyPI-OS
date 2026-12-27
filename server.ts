@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
+import https from 'node:https';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
@@ -16,7 +17,9 @@ import {
   clampPort,
   inferPi5Transport,
   isAllowedPi5LinkHost,
+  resolveHostLinkTargetKind,
   sanitizeSshUsername,
+  type HostLinkTargetKind,
 } from './src/utils/pi5SshLinkEngine.ts';
 import {
   generateClientSshConfig,
@@ -77,6 +80,53 @@ import {
   generateZeroPiOsStandaloneBakerSh,
   type BuiltPi5DirectImage,
 } from './src/utils/pi5DirectImageBuilder.ts';
+import {
+  buildLinuxBootableUsbImageSync,
+  buildLinuxUnifiedRunnerSh,
+  buildLinuxUsbKitZipSync,
+} from './src/utils/linuxUsbImageBuilder.ts';
+import {
+  DEFAULT_LINUX_USB_CONFIG,
+  generateLinuxWriteUsbSh,
+  normalizeLinuxUsbConfig,
+  SUPPORTED_HOST_SYSTEMS,
+  validateLinuxUsbConfig,
+  type LinuxUsbBuildConfig,
+} from './src/utils/linuxUsbImageLogic.ts';
+import {
+  buildOsDesktopBootConfigPayload,
+  normalizeDesktopSecurityConfig,
+  type DesktopSecurityConfig,
+} from './src/utils/desktopBootSecurity.ts';
+import {
+  buildWindowsUsbKitZipSync,
+  buildWindowsWritableUsbImageSync,
+} from './src/utils/windowsUsbImageBuilder.ts';
+import {
+  DEFAULT_WINDOWS_USB_CONFIG,
+  generateWindowsLiveLauncherBat,
+  generateWindowsWriteUsbPs1,
+  normalizeWindowsUsbConfig,
+  validateWindowsUsbConfig,
+  type WindowsUsbBuildConfig,
+} from './src/utils/windowsUsbImageLogic.ts';
+import { MANUAL_FILENAME } from './src/utils/userManualContent.ts';
+import { buildUserManualPdfBuffer } from './src/utils/userManualPdfBuilder.ts';
+import {
+  analyzeLiveHttpPosture,
+  isBlockedIpAddress,
+  parseSecurityTxt,
+  sanitizeSetCookieHeader,
+  validateLiveTargetUrl,
+  type LiveHttpSnapshot,
+  type LiveSecurityTxtSummary,
+} from './src/utils/bugBountyLiveCheck.ts';
+import {
+  calculateCidrTopology,
+  classifyGotchiToolKind,
+  resolveSafeProbeBinary,
+  type GotchiLiveToolExecutionResult,
+} from './src/utils/gotchiLiveExecutor.ts';
 import {
   type AiUsageEventSummary,
   type AiWalletBalanceState,
@@ -203,6 +253,7 @@ import {
   buildWindowsUninstallScript,
   normalizeWindowsAppConfig,
 } from './src/utils/windowsDesktopEngine.ts';
+import { buildStandaloneElectronInstallerKitFiles } from './src/utils/electronInstallerKit.ts';
 import {
   buildAndroidApkKitZip,
   buildCustomFlashDriveZipBufferSync,
@@ -2542,6 +2593,49 @@ async function startServer() {
     );
   });
 
+  // Direct download for the complete PlatyPi OS 1.1 PDF User Manual (supports chunked transfer & ?wrap=zip)
+  app.get('/api/manual/pdf', async (req, res) => {
+    try {
+      const staticCandidates = [
+        path.resolve(__dirname, 'public', MANUAL_FILENAME),
+        path.resolve(__dirname, 'dist', MANUAL_FILENAME),
+      ];
+      let pdfBuffer: Buffer | null = null;
+      for (const candidate of staticCandidates) {
+        if (fs.existsSync(candidate)) {
+          pdfBuffer = fs.readFileSync(candidate);
+          break;
+        }
+      }
+      if (!pdfBuffer) {
+        pdfBuffer = await buildUserManualPdfBuffer({ rootDir: __dirname });
+      }
+      if (pdfBuffer.length < 64 || pdfBuffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        return res.status(500).json({ error: 'Generated user manual PDF failed header integrity check.' });
+      }
+      if (String(req.query.wrap || '').toLowerCase() === 'zip') {
+        const zipFilename = 'PlatyPi-OS-1.1-User-Manual-PDF.zip';
+        const readme = [
+          'PlatyPi OS 1.1 — Complete User Manual (PDF Archive)',
+          '====================================================',
+          '',
+          `Extract ${MANUAL_FILENAME} and open it in any PDF viewer (Adobe, Chrome, Preview, Firefox).`,
+          `Verified PDF bytes: ${pdfBuffer.length}`,
+          '',
+        ].join('\n');
+        const zipBuf = buildZipArchive([
+          { path: MANUAL_FILENAME, content: pdfBuffer },
+          { path: 'README-MANUAL.txt', content: readme },
+        ]);
+        return sendBufferOrChunk(req, res, zipBuf, zipFilename, 'application/zip');
+      }
+      return sendBufferOrChunk(req, res, pdfBuffer, MANUAL_FILENAME, 'application/pdf');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(500).json({ error: `Failed to generate user manual PDF: ${message}` });
+    }
+  });
+
   // Direct download for the official PlatyPi Firmware Crest artwork with forced attachment headers
   app.get('/api/firmware-logo', (req, res) => {
     const logoPath = path.resolve(__dirname, 'src', 'assets', 'images', 'platypi_firmware_logo_1796663874803.jpg');
@@ -2620,9 +2714,26 @@ async function startServer() {
     return manifest;
   };
 
-  // Release manifest & direct pre-built release artifacts (always synced with latest dist/)
-  app.get('/api/release/manifest', (_req, res) => {
+  // Release manifest & direct pre-built release artifacts (never block dev startup with 592MB rebuilds)
+  app.get('/api/release/manifest', (req, res) => {
     try {
+      const forceRebuild = req.query.rebuild === '1';
+      if (!forceRebuild && hasPrebuiltReleaseArtifactsOnDisk()) {
+        const manifestPath = path.resolve(__dirname, 'releases', 'release-manifest.json');
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        return res.json({ ok: true, ...parsed });
+      }
+      if (!forceRebuild && process.env.NODE_ENV !== 'production') {
+        return res.json({
+          ok: true,
+          pendingBuild: true,
+          appName: 'PlatyPi',
+          versionName: PLATYPI_OS_VERSION,
+          versionCode: 0,
+          channel: 'stable',
+          artifacts: [],
+        });
+      }
       const manifest = getFreshReleaseManifest();
       return res.json({ ok: true, ...manifest });
     } catch (err: unknown) {
@@ -3850,12 +3961,16 @@ async function startServer() {
       const sshConfig = normalizePi5SshRemoteConfig(
         req.body?.sshConfig as Partial<Pi5SshRemoteConfig> | undefined
       );
+      const bootConfig = normalizeDesktopSecurityConfig(
+        req.body?.bootConfig as Partial<DesktopSecurityConfig> | undefined
+      );
 
       const built = buildPi5DirectFlashImageSync({
         config,
         versionName: manifest.versionName,
         rootDir: __dirname,
         sshConfig,
+        bootConfig,
         workspaceSnapshotJson,
         captureExports,
       });
@@ -3923,6 +4038,307 @@ async function startServer() {
       return res.status(500).json({ ok: false, error: msg });
     }
   });
+
+  // --------------------------------------------------------------------------
+  // Kali Linux & Parrot OS Bootable USB Drive Image Builder (/api/linux-usb/*)
+  // --------------------------------------------------------------------------
+  const parseLinuxUsbRequestPayload = (body: Record<string, unknown> | undefined) => {
+    const config = normalizeLinuxUsbConfig(
+      (body?.config ?? DEFAULT_LINUX_USB_CONFIG) as Partial<LinuxUsbBuildConfig>
+    );
+    const validation = validateLinuxUsbConfig(config);
+    const workspaceSnapshotJson =
+      config.includeWorkspaceSnapshot &&
+      typeof body?.workspaceSnapshotJson === 'string' &&
+      body.workspaceSnapshotJson.trim().length > 2 &&
+      body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+        ? body.workspaceSnapshotJson
+        : null;
+    const rawCaptures =
+      config.includeCapturesFolder && Array.isArray(body?.captureExports)
+        ? (body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+        : [];
+    const captureExports = rawCaptures
+      .slice(0, 50)
+      .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+      .map((c) => ({
+        filename: String(c.filename).slice(0, 120),
+        content: String(c.content).slice(0, 256 * 1024),
+      }));
+    return { config, validation, workspaceSnapshotJson, captureExports };
+  };
+
+  app.get('/api/linux-usb/status', (_req, res) => {
+    const manifest = ensureFreshReleaseFiles(__dirname);
+    return res.json({
+      ok: true,
+      product: 'PlatyPi OS',
+      imageType: 'writable-overlay-usb',
+      replacesHostOs: false,
+      versionName: manifest.versionName,
+      supportedHosts: SUPPORTED_HOST_SYSTEMS,
+      defaultConfig: DEFAULT_LINUX_USB_CONFIG,
+    });
+  });
+
+  app.post('/api/linux-usb/build-image', (req, res) => {
+    try {
+      const { config, validation, workspaceSnapshotJson, captureExports } =
+        parseLinuxUsbRequestPayload(req.body as Record<string, unknown> | undefined);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const bootConfig = normalizeDesktopSecurityConfig(
+        req.body?.bootConfig as Partial<DesktopSecurityConfig> | undefined
+      );
+      const built = buildLinuxBootableUsbImageSync({
+        config,
+        versionName: manifest.versionName,
+        rootDir: __dirname,
+        bootConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.downloadSize));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
+      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
+      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
+      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
+      return res.send(built.gzippedBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Kali/Parrot bootable USB image.';
+      console.error('Linux USB image build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/linux-usb/build-kit', (req, res) => {
+    try {
+      const { config, validation, workspaceSnapshotJson, captureExports } =
+        parseLinuxUsbRequestPayload(req.body as Record<string, unknown> | undefined);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const bootConfig = normalizeDesktopSecurityConfig(
+        req.body?.bootConfig as Partial<DesktopSecurityConfig> | undefined
+      );
+      const kit = buildLinuxUsbKitZipSync({
+        config,
+        versionName: manifest.versionName,
+        rootDir: __dirname,
+        bootConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${kit.filename}"`);
+      res.setHeader('Content-Length', String(kit.sizeBytes));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Download-Sha256', kit.sha256);
+      res.setHeader('X-PlatyPi-Files-Count', String(kit.fileCount));
+      return res.send(kit.zipBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Kali/Parrot USB kit archive.';
+      console.error('Linux USB kit build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/linux-usb/runner-script', (req, res) => {
+    try {
+      const { config, validation } = parseLinuxUsbRequestPayload(
+        req.body as Record<string, unknown> | undefined
+      );
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const runner = buildLinuxUnifiedRunnerSh({ config, versionName: manifest.versionName });
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${runner.filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(runner.content);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate Live/Install runner script.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/linux-usb/writer-script', (req, res) => {
+    try {
+      const { config, validation } = parseLinuxUsbRequestPayload(
+        req.body as Record<string, unknown> | undefined
+      );
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const script = generateLinuxWriteUsbSh(config, manifest.versionName);
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="write-platypi-usb.sh"');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(script);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate USB writer helper script.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // Windows 10/11 Writable USB Drive Image Builder (/api/windows-usb/*)
+  // --------------------------------------------------------------------------
+  const parseWindowsUsbRequestPayload = (body: Record<string, unknown> | undefined) => {
+    const config = normalizeWindowsUsbConfig(
+      (body?.config ?? DEFAULT_WINDOWS_USB_CONFIG) as Partial<WindowsUsbBuildConfig>
+    );
+    const validation = validateWindowsUsbConfig(config);
+    const workspaceSnapshotJson =
+      config.includeWorkspaceSnapshot &&
+      typeof body?.workspaceSnapshotJson === 'string' &&
+      body.workspaceSnapshotJson.trim().length > 2 &&
+      body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
+        ? body.workspaceSnapshotJson
+        : null;
+    const rawCaptures =
+      config.includeCapturesFolder && Array.isArray(body?.captureExports)
+        ? (body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
+        : [];
+    const captureExports = rawCaptures
+      .slice(0, 50)
+      .filter((c) => typeof c?.filename === 'string' && typeof c?.content === 'string')
+      .map((c) => ({
+        filename: String(c.filename).slice(0, 120),
+        content: String(c.content).slice(0, 256 * 1024),
+      }));
+    return { config, validation, workspaceSnapshotJson, captureExports };
+  };
+
+  app.post('/api/windows-usb/build-image', (req, res) => {
+    try {
+      const { config, validation, workspaceSnapshotJson, captureExports } =
+        parseWindowsUsbRequestPayload(req.body as Record<string, unknown> | undefined);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const bootConfig = normalizeDesktopSecurityConfig(
+        req.body?.bootConfig as Partial<DesktopSecurityConfig> | undefined
+      );
+      const built = buildWindowsWritableUsbImageSync({
+        config,
+        versionName: manifest.versionName,
+        rootDir: __dirname,
+        bootConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('Content-Length', String(built.downloadSize));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
+      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
+      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
+      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
+      return res.send(built.gzippedBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Windows writable USB image.';
+      console.error('Windows USB image build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/windows-usb/build-kit', (req, res) => {
+    try {
+      const { config, validation, workspaceSnapshotJson, captureExports } =
+        parseWindowsUsbRequestPayload(req.body as Record<string, unknown> | undefined);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const bootConfig = normalizeDesktopSecurityConfig(
+        req.body?.bootConfig as Partial<DesktopSecurityConfig> | undefined
+      );
+      const kit = buildWindowsUsbKitZipSync({
+        config,
+        versionName: manifest.versionName,
+        rootDir: __dirname,
+        bootConfig,
+        workspaceSnapshotJson,
+        captureExports,
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${kit.filename}"`);
+      res.setHeader('Content-Length', String(kit.sizeBytes));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-PlatyPi-Download-Sha256', kit.sha256);
+      res.setHeader('X-PlatyPi-Files-Count', String(kit.fileCount));
+      return res.send(kit.zipBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to build Windows USB kit archive.';
+      console.error('Windows USB kit build error:', msg);
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/windows-usb/launcher-bat', (req, res) => {
+    try {
+      const { config, validation } = parseWindowsUsbRequestPayload(
+        req.body as Record<string, unknown> | undefined
+      );
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const bat = generateWindowsLiveLauncherBat(config, manifest.versionName);
+      res.setHeader('Content-Type', 'application/x-msdos-program; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="RUN-PLATYPI-LIVE.bat"');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(bat);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate Windows USB launcher.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/windows-usb/writer-script', (req, res) => {
+    try {
+      const { config, validation } = parseWindowsUsbRequestPayload(
+        req.body as Record<string, unknown> | undefined
+      );
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.errors.join(' ') });
+      }
+      const manifest = ensureFreshReleaseFiles(__dirname);
+      const ps1 = generateWindowsWriteUsbPs1(config, manifest.versionName);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="Write-PlatyPi-USB.ps1"');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(ps1);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to generate Windows USB writer helper.';
+      return res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+
 
   // Pipe-safe bootstrapper for: curl -fsSL "<origin>/api/pi5-os/one-shot-install.sh" | bash
   app.get('/api/pi5-os/one-shot-install.sh', (req, res) => {
@@ -4207,6 +4623,39 @@ async function startServer() {
         'android-apk-auto-link',
       ],
       checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // PlatyPi OS Baked Boot Splash / Desktop Lock / Persistent Memory Config
+  app.get('/api/os/boot-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const candidatePaths = [
+      path.join(__dirname, 'platypi_os', 'desktop-boot.json'),
+      path.resolve(__dirname, '..', 'platypi_os', 'desktop-boot.json'),
+      path.resolve(__dirname, '..', 'platypi_win', 'desktop-boot.json'),
+      '/boot/firmware/platypi_os/desktop-boot.json',
+      '/opt/platypi/platypi_os/desktop-boot.json',
+    ];
+    for (const candidate of candidatePaths) {
+      try {
+        if (fs.existsSync(candidate)) {
+          const parsed = JSON.parse(
+            fs.readFileSync(candidate, 'utf8')
+          ) as Partial<DesktopSecurityConfig>;
+          return res.json({
+            ok: true,
+            source: candidate,
+            bootConfig: buildOsDesktopBootConfigPayload(parsed),
+          });
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    return res.json({
+      ok: true,
+      source: 'default',
+      bootConfig: buildOsDesktopBootConfigPayload(),
     });
   });
 
@@ -5321,13 +5770,15 @@ HOW TO USE:
 
       const targetUrl = mode === 'termux-local' ? 'http://127.0.0.1:3000' : normalizedHostedUrl;
       const entry = getCachedVariantApk(`${mode}|${targetUrl}`, targetUrl);
+      const outApkName = mode === 'hosted' ? 'PlatyPi-Online.apk' : 'PlatyPi.apk';
+      const outZipName = mode === 'hosted' ? 'PlatyPi-Online-APK.zip' : 'PlatyPi-APK.zip';
       if (wrapAsZip) {
         if (!entry.zipBuf) {
           entry.zipBuf = wrapApkBufferAsZip(entry.apkBuf);
         }
-        return sendBufferOrChunk(req, res, entry.zipBuf, 'PlatyPi-APK.zip', 'application/zip');
+        return sendBufferOrChunk(req, res, entry.zipBuf, outZipName, 'application/zip');
       }
-      return sendBufferOrChunk(req, res, entry.apkBuf, 'PlatyPi.apk', 'application/vnd.android.package-archive');
+      return sendBufferOrChunk(req, res, entry.apkBuf, outApkName, 'application/vnd.android.package-archive');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build Android APK.';
       console.error('Android APK error:', msg);
@@ -5481,6 +5932,68 @@ HOW TO USE:
     }
   });
 
+  // Ready-to-build standalone cross-platform Electron installer kit (Windows NSIS/Portable, macOS DMG/ZIP, Linux AppImage/DEB)
+  let cachedElectronKitZip: { key: string; buffer: Buffer } | null = null;
+  app.get('/api/electron-installer-kit', (req, res) => {
+    try {
+      const cfg = normalizeWindowsAppConfig({
+        appMode: req.query.appMode === 'browser-tab' ? 'browser-tab' : 'native-window',
+        launchFullscreen: req.query.fullscreen === '1' || req.query.fullscreen === 'true',
+        bindLan: req.query.bindLan === '1' || req.query.bindLan === 'true',
+        preferredPort: req.query.port ? Number(req.query.port) : 3000,
+        onlineServerOrigin: typeof req.query.onlineUrl === 'string' ? req.query.onlineUrl : '',
+      });
+      const cacheKey = JSON.stringify(cfg);
+      if (!cachedElectronKitZip || cachedElectronKitZip.key !== cacheKey) {
+        const kitFiles = buildStandaloneElectronInstallerKitFiles(cfg);
+        const entries: { path: string; content: string | Buffer | Uint8Array }[] = kitFiles.map(
+          (f) => ({ path: f.path, content: f.content })
+        );
+
+        const iconIcoPath = path.join(__dirname, 'public', 'platypi.ico');
+        entries.push({
+          path: 'build/icon.ico',
+          content: fs.existsSync(iconIcoPath)
+            ? fs.readFileSync(iconIcoPath)
+            : buildPlatyPiIcoBytes(),
+        });
+
+        const iconPngPath = path.join(__dirname, 'public', 'pwa-512x512.png');
+        if (fs.existsSync(iconPngPath)) {
+          entries.push({ path: 'build/icon.png', content: fs.readFileSync(iconPngPath) });
+        }
+
+        const iconIcnsPath = path.join(__dirname, 'public', 'platypi.icns');
+        if (fs.existsSync(iconIcnsPath)) {
+          entries.push({ path: 'build/icon.icns', content: fs.readFileSync(iconIcnsPath) });
+        }
+
+        // Bundle pre-built PlatyPi web UI & local Node runtime inside platypi_system/
+        const coreEntries = buildCorePortableEntries(false);
+        for (const item of coreEntries) {
+          entries.push({ path: item.path, content: item.content });
+        }
+
+        cachedElectronKitZip = {
+          key: cacheKey,
+          buffer: buildZipArchive(entries),
+        };
+      }
+
+      return sendBufferOrChunk(
+        req,
+        res,
+        cachedElectronKitZip.buffer,
+        'PlatyPi-Electron-Installer-Kit.zip',
+        'application/zip'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Electron installer kit.';
+      console.error('Electron installer kit error:', msg);
+      return res.status(500).json({ error: 'Unable to package Electron installer kit.' });
+    }
+  });
+
   // Cross-OS Pre-Built Flash Drive Bundle: root has PlatyPi.apk, PlatyPi.exe, macOS/Kali/Parrot/PiOS/Termux, Launch-PlatyPi.sh/.bat, + platypi_system/
   app.get('/api/portable-bundle', (req, res) => {
     try {
@@ -5620,8 +6133,76 @@ HOW TO USE:
       socket.once('error', () => done(false));
     });
 
+  interface PairedHostCompanion {
+    id: string;
+    deviceName: string;
+    clientKind: string;
+    targetKind: HostLinkTargetKind;
+    mode: string;
+    connectedAt: string;
+    lastSeenAt: string;
+  }
+
+  const pairedHostCompanions = new Map<WebSocket, PairedHostCompanion>();
+
+  const detectHostTargetKind = (): HostLinkTargetKind => {
+    if (process.platform === 'win32') return 'windows';
+    if (process.platform === 'linux') {
+      try {
+        const modelPath = '/proc/device-tree/model';
+        if (fs.existsSync(modelPath)) {
+          const model = fs.readFileSync(modelPath, 'utf8');
+          if (/raspberry pi/i.test(model)) return 'pi5';
+        }
+      } catch {
+        // Ignore read error
+      }
+      return 'linux';
+    }
+    return 'pi5';
+  };
+
+  const getHostCompanionSnapshot = (): PairedHostCompanion[] =>
+    Array.from(pairedHostCompanions.values()).slice(0, 10);
+
+  const broadcastHostLinkState = () => {
+    const companions = getHostCompanionSnapshot();
+    const payload = JSON.stringify({
+      type: 'host-link:state',
+      displayMode: 'dual-active',
+      hostDisplayActive: true,
+      hostname: os.hostname(),
+      detectedOs:
+        process.platform === 'win32'
+          ? 'windows'
+          : process.platform === 'linux'
+            ? 'linux'
+            : process.platform,
+      defaultTargetKind: detectHostTargetKind(),
+      companionCount: companions.length,
+      companions,
+      checkedAt: new Date().toISOString(),
+    });
+    for (const client of pairedHostCompanions.keys()) {
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(payload);
+        } catch {
+          // Ignore closing socket error
+        }
+      }
+    }
+  };
+
   app.get('/api/host-link/info', (req, res) => {
     const portNum = Number(process.env.PORT) || 3000;
+    const defaultTargetKind = detectHostTargetKind();
+    const detectedOs =
+      process.platform === 'win32'
+        ? 'windows'
+        : process.platform === 'linux'
+          ? 'linux'
+          : process.platform;
     const interfaces = os.networkInterfaces();
     const candidates: Array<{
       interfaceName: string;
@@ -5629,6 +6210,7 @@ HOW TO USE:
       kind: 'hotspot' | 'tailscale' | 'lan';
       label: string;
       url: string;
+      pairUrl: string;
     }> = [];
     const seen = new Set<string>();
     for (const [name, addrs] of Object.entries(interfaces)) {
@@ -5642,7 +6224,7 @@ HOW TO USE:
         let label = 'Local Wi-Fi / LAN';
         if (info.address === '192.168.137.1' || info.address === '10.42.0.1') {
           kind = 'hotspot';
-          label = info.address === '192.168.137.1' ? 'Windows Mobile Hotspot' : 'Pi 5 Wi-Fi Hotspot';
+          label = info.address === '192.168.137.1' ? 'Windows Mobile Hotspot' : 'Local Wi-Fi Hotspot';
         } else if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) {
           kind = 'tailscale';
           label = 'Tailscale / Mesh VPN';
@@ -5661,15 +6243,24 @@ HOW TO USE:
           kind,
           label,
           url: `http://${info.address}:${portNum}/?touch=1&kiosk=1`,
+          pairUrl: `http://${info.address}:${portNum}/?pair=1&host=${encodeURIComponent(info.address)}&port=${portNum}&kind=${defaultTargetKind}`,
         });
       }
     }
+    const companions = getHostCompanionSnapshot();
     res.json({
       ok: true,
       platform: process.platform,
+      detectedOs,
+      defaultTargetKind,
       hostname: os.hostname(),
       port: portNum,
       hostHeader: String(req.headers.host || ''),
+      displayMode: 'dual-active',
+      hostDisplayActive: true,
+      wsPath: '/ws/host-link',
+      companionCount: companions.length,
+      companions,
       pairingUrls: candidates,
       checkedAt: new Date().toISOString(),
     });
@@ -5678,8 +6269,13 @@ HOW TO USE:
   app.post('/api/pi5-os/ssh-probe', async (req, res) => {
     try {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-      const targetKind = body.targetKind === 'windows' ? 'windows' : 'pi5';
-      const defaultHost = targetKind === 'windows' ? '192.168.137.1' : '10.42.0.1';
+      const targetKind = resolveHostLinkTargetKind(body.targetKind);
+      const defaultHost =
+        targetKind === 'windows'
+          ? '192.168.137.1'
+          : targetKind === 'linux'
+            ? 'kali.local'
+            : '10.42.0.1';
       const rawHost = typeof body.host === 'string' ? body.host.trim().toLowerCase() : defaultHost;
       if (!isAllowedPi5LinkHost(rawHost)) {
         return res.status(400).json({
@@ -5689,7 +6285,12 @@ HOW TO USE:
       }
       const sshPort = clampPort(body.sshPort, 22);
       const httpPort = clampPort(body.httpPort, 3000);
-      const defaultUser = targetKind === 'windows' ? 'Administrator' : 'platypi';
+      const defaultUser =
+        targetKind === 'windows'
+          ? 'Administrator'
+          : targetKind === 'linux'
+            ? 'kali'
+            : 'platypi';
       const sshUser = sanitizeSshUsername(typeof body.sshUser === 'string' ? body.sshUser : defaultUser);
 
       const [sshResult, httpResult] = await Promise.all([
@@ -5714,6 +6315,7 @@ HOW TO USE:
         sshCommand: buildPi5SshCommand(rawHost, sshUser, sshPort),
         webUrl: buildPi5WebUrl(rawHost, httpPort),
         latencyMs,
+        displayMode: 'dual-active',
         checkedAt: new Date().toISOString(),
       });
     } catch (err: unknown) {
@@ -9903,6 +10505,767 @@ Rules:
     });
   });
 
+  // Rate limit map for passive live target posture checks (20 checks per IP per minute)
+  const liveCheckRateMap = new Map<string, number[]>();
+  const checkLiveCheckRateLimit = (ipKey: string): boolean => {
+    const now = Date.now();
+    const windowMs = 60_000;
+    const recent = (liveCheckRateMap.get(ipKey) ?? []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= 20) {
+      liveCheckRateMap.set(ipKey, recent);
+      return false;
+    }
+    recent.push(now);
+    liveCheckRateMap.set(ipKey, recent);
+    if (liveCheckRateMap.size > 500) {
+      for (const [key, timestamps] of liveCheckRateMap.entries()) {
+        if (timestamps.every((ts) => now - ts >= windowMs)) liveCheckRateMap.delete(key);
+      }
+    }
+    return true;
+  };
+
+  const resolvePublicTargetIps = async (hostname: string): Promise<{ ips: string[]; error?: string }> => {
+    if (net.isIP(hostname) !== 0) {
+      if (isBlockedIpAddress(hostname)) {
+        return { ips: [], error: 'Private, loopback, and reserved IP addresses are blocked.' };
+      }
+      return { ips: [hostname] };
+    }
+    try {
+      const records = await dns.lookup(hostname, { all: true, verbatim: true });
+      if (!records || records.length === 0) {
+        return { ips: [], error: `Could not resolve DNS for "${hostname}".` };
+      }
+      const blocked = records.find((r) => isBlockedIpAddress(r.address));
+      if (blocked) {
+        return {
+          ips: [],
+          error: `Domain "${hostname}" resolves to a private or reserved network address and was blocked.`,
+        };
+      }
+      return { ips: Array.from(new Set(records.map((r) => r.address))) };
+    } catch {
+      return { ips: [], error: `DNS lookup failed for "${hostname}".` };
+    }
+  };
+
+  interface PinnedHttpResponse {
+    statusCode: number;
+    statusText: string;
+    headers: Record<string, string>;
+    rawSetCookies: string[];
+    bodyText: string;
+  }
+
+  const executePinnedPassiveGet = async (
+    targetUrl: string,
+    pinnedIp: string,
+    readBodyMaxBytes: number,
+    timeoutMs: number
+  ): Promise<PinnedHttpResponse> => {
+    const parsed = new URL(targetUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const ipFamily = net.isIP(pinnedIp) === 6 ? 6 : 4;
+    const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+    const requestPath = `${parsed.pathname || '/'}${parsed.search || ''}`;
+
+    return new Promise<PinnedHttpResponse>((resolve, reject) => {
+      const transport = isHttps ? https : http;
+      const req = transport.request(
+        {
+          hostname: parsed.hostname,
+          port,
+          path: requestPath,
+          method: 'GET',
+          headers: {
+            Host: parsed.host,
+            'User-Agent': 'PlatyPi-Security-Posture-Check/1.1',
+            Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
+            'Accept-Encoding': 'identity',
+            Connection: 'close',
+          },
+          timeout: timeoutMs,
+          lookup: (_host, opts, callback) => {
+            if (typeof opts === 'object' && opts !== null && opts.all) {
+              callback(null, [{ address: pinnedIp, family: ipFamily }]);
+            } else {
+              callback(null, pinnedIp, ipFamily);
+            }
+          },
+          ...(isHttps ? { servername: net.isIP(parsed.hostname) === 0 ? parsed.hostname : undefined } : {}),
+        },
+        (res) => {
+          const flatHeaders: Record<string, string> = {};
+          const rawSetCookies: string[] = [];
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined) continue;
+            if (k.toLowerCase() === 'set-cookie') {
+              if (Array.isArray(v)) rawSetCookies.push(...v);
+              else rawSetCookies.push(String(v));
+              continue;
+            }
+            flatHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
+          }
+
+          if (readBodyMaxBytes <= 0) {
+            res.destroy();
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              statusText: res.statusMessage ?? '',
+              headers: flatHeaders,
+              rawSetCookies,
+              bodyText: '',
+            });
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              statusText: res.statusMessage ?? '',
+              headers: flatHeaders,
+              rawSetCookies,
+              bodyText: Buffer.concat(chunks).toString('utf8'),
+            });
+          };
+
+          res.on('data', (chunk: Buffer) => {
+            const remaining = readBodyMaxBytes - totalBytes;
+            if (remaining <= 0) {
+              res.destroy();
+              finish();
+              return;
+            }
+            if (chunk.length > remaining) {
+              chunks.push(chunk.subarray(0, remaining));
+              totalBytes += remaining;
+              res.destroy();
+              finish();
+            } else {
+              chunks.push(chunk);
+              totalBytes += chunk.length;
+            }
+          });
+          res.on('end', finish);
+          res.on('close', finish);
+          res.on('error', () => finish());
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(new Error('Target request timed out.'));
+      });
+      req.on('error', (err) => reject(err));
+      req.end();
+    });
+  };
+
+  app.post('/api/bug-bounty/live-check', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (!checkLiveCheckRateLimit(ipKey)) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Rate limit reached (20 live posture checks per minute). Wait a moment and retry.',
+      });
+    }
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const authorizedConfirmed = req.body?.authorizedConfirmed === true;
+    const checkSecurityTxt = req.body?.checkSecurityTxt !== false;
+
+    if (!authorizedConfirmed) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Confirm that you have permission to run a passive header check on this target.',
+      });
+    }
+
+    const initialCheck = validateLiveTargetUrl(rawUrl);
+    if (!initialCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        error: initialCheck.reason || 'Invalid target URL.',
+      });
+    }
+
+    const startedAt = Date.now();
+    const redirectChain: string[] = [];
+    let currentUrl = initialCheck.normalizedUrl;
+    let finalResponse: PinnedHttpResponse | null = null;
+    let finalIps: string[] = [];
+
+    try {
+      for (let hop = 0; hop <= 3; hop++) {
+        const hopValidation = validateLiveTargetUrl(currentUrl);
+        if (!hopValidation.valid) {
+          return res.status(400).json({
+            ok: false,
+            error: hopValidation.reason || 'Redirect target blocked.',
+          });
+        }
+
+        const resolved = await resolvePublicTargetIps(hopValidation.hostname);
+        if (resolved.error || resolved.ips.length === 0) {
+          return res.status(400).json({
+            ok: false,
+            error: resolved.error || 'Target host could not be resolved safely.',
+          });
+        }
+
+        const resp = await executePinnedPassiveGet(
+          hopValidation.normalizedUrl,
+          resolved.ips[0],
+          0,
+          6000
+        );
+        finalIps = resolved.ips;
+        currentUrl = hopValidation.normalizedUrl;
+
+        const isRedirect =
+          resp.statusCode === 301 ||
+          resp.statusCode === 302 ||
+          resp.statusCode === 303 ||
+          resp.statusCode === 307 ||
+          resp.statusCode === 308;
+        const location = resp.headers['location'];
+
+        if (isRedirect && location && hop < 3) {
+          const nextUrl = new URL(location, currentUrl).toString();
+          redirectChain.push(`${resp.statusCode} ${currentUrl} -> ${nextUrl}`);
+          currentUrl = nextUrl;
+          continue;
+        }
+
+        finalResponse = resp;
+        break;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach target URL.';
+      const status = msg.toLowerCase().includes('timed out') ? 504 : 502;
+      return res.status(status).json({
+        ok: false,
+        error: `Live check failed: ${msg}`,
+      });
+    }
+
+    if (!finalResponse) {
+      return res.status(502).json({
+        ok: false,
+        error: 'Target redirected too many times without returning a final response.',
+      });
+    }
+
+    const finalParsed = new URL(currentUrl);
+    const securityTxtUrl = `${finalParsed.origin}/.well-known/security.txt`;
+    let securityTxt: LiveSecurityTxtSummary = {
+      checked: false,
+      found: false,
+      url: securityTxtUrl,
+      statusCode: null,
+      contacts: [],
+      expires: null,
+      policyUrl: null,
+      preview: '',
+    };
+
+    if (checkSecurityTxt) {
+      try {
+        const secCheck = validateLiveTargetUrl(securityTxtUrl);
+        if (secCheck.valid) {
+          const secIps = await resolvePublicTargetIps(secCheck.hostname);
+          if (!secIps.error && secIps.ips.length > 0) {
+            const secResp = await executePinnedPassiveGet(
+              secCheck.normalizedUrl,
+              secIps.ips[0],
+              16384,
+              4500
+            );
+            const contentType = (secResp.headers['content-type'] || '').toLowerCase();
+            const isTextLike =
+              !contentType ||
+              contentType.includes('text/plain') ||
+              contentType.includes('application/octet-stream');
+            const looksValid =
+              secResp.statusCode >= 200 &&
+              secResp.statusCode < 300 &&
+              isTextLike &&
+              /contact\s*:/i.test(secResp.bodyText);
+            const parsedTxt = looksValid
+              ? parseSecurityTxt(secResp.bodyText)
+              : { contacts: [], expires: null, policyUrl: null, preview: '' };
+            securityTxt = {
+              checked: true,
+              found: looksValid,
+              url: secCheck.normalizedUrl,
+              statusCode: secResp.statusCode,
+              ...parsedTxt,
+            };
+          }
+        }
+      } catch {
+        securityTxt = {
+          checked: true,
+          found: false,
+          url: securityTxtUrl,
+          statusCode: null,
+          contacts: [],
+          expires: null,
+          policyUrl: null,
+          preview: '',
+        };
+      }
+    }
+
+    const snapshot: LiveHttpSnapshot = {
+      requestedUrl: initialCheck.normalizedUrl,
+      finalUrl: currentUrl,
+      hostname: finalParsed.hostname.toLowerCase(),
+      resolvedIps: finalIps,
+      statusCode: finalResponse.statusCode,
+      statusText: finalResponse.statusText,
+      latencyMs: Date.now() - startedAt,
+      redirectChain,
+      headers: finalResponse.headers,
+      sanitizedSetCookies: finalResponse.rawSetCookies.map((c) => sanitizeSetCookieHeader(c)).filter(Boolean),
+      securityTxt,
+      checkedAt: new Date().toISOString(),
+    };
+
+    const report = analyzeLiveHttpPosture(snapshot);
+    return res.json({ ok: true, report });
+  });
+
+  // Safe PATH lookup helper — zero subprocess shell spawning
+  const findExecutableOnPath = (binaryName: string): string | null => {
+    const safeName = binaryName.trim();
+    if (!safeName || safeName.includes('/') || safeName.includes('\\') || safeName.includes('..')) {
+      return null;
+    }
+    const pathEnv = process.env.PATH || '';
+    const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+    const exts =
+      process.platform === 'win32'
+        ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean)
+        : [''];
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, `${safeName}${ext}`);
+        try {
+          fs.accessSync(candidate, fs.constants.X_OK);
+          return candidate;
+        } catch {
+          // Continue scanning PATH
+        }
+      }
+    }
+    return null;
+  };
+
+  app.post('/api/gotchi/execute-tool', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipKey = req.ip || 'unknown';
+    if (!checkLiveCheckRateLimit(ipKey)) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Rate limit reached (20 live checks per minute). Wait a moment and retry.',
+      });
+    }
+
+    const toolName =
+      typeof req.body?.toolName === 'string' ? req.body.toolName.trim().slice(0, 120) : 'Gotchi Live Check';
+    const mcpCommand =
+      typeof req.body?.mcpCommand === 'string' ? req.body.mcpCommand.trim().slice(0, 120) : '';
+    const category =
+      typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 48) : undefined;
+    const rawTarget =
+      typeof req.body?.target === 'string' ? req.body.target.trim().slice(0, 512) : '';
+    const requestedKind =
+      typeof req.body?.kind === 'string' ? req.body.kind.trim() : '';
+
+    const allowedKinds = new Set([
+      'http-posture',
+      'dns-rdap',
+      'cidr-topology',
+      'host-wireless',
+      'host-packet',
+      'binary-check',
+    ]);
+    const kind = allowedKinds.has(requestedKind)
+      ? (requestedKind as GotchiLiveToolExecutionResult['kind'])
+      : classifyGotchiToolKind(toolName, mcpCommand, category);
+
+    const startedAt = Date.now();
+    const executedAt = new Date().toISOString();
+
+    const finish = (payload: Omit<GotchiLiveToolExecutionResult, 'latencyMs' | 'executedAt' | 'kind' | 'toolName' | 'mcpCommand' | 'target'>) => {
+      const result: GotchiLiveToolExecutionResult = {
+        ...payload,
+        kind,
+        toolName,
+        mcpCommand,
+        target: rawTarget,
+        latencyMs: Date.now() - startedAt,
+        executedAt,
+      };
+      return res.json({ ok: result.ok, result });
+    };
+
+    try {
+      // 1. Real CIDR Subnet Topology Math
+      if (kind === 'cidr-topology') {
+        const calc = calculateCidrTopology(rawTarget || '192.168.1.0/24');
+        if (!calc.valid) {
+          return finish({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `Invalid CIDR target "${rawTarget}".\n${calc.error || ''}`.trim(),
+            summary: calc.error || 'Enter a valid IPv4 CIDR.',
+          });
+        }
+        const stdoutLines = [
+          `[LIVE CIDR CALC] ${calc.cidr}`,
+          `Netmask:           ${calc.netmask} (/${calc.prefix})`,
+          `Network Address:   ${calc.networkAddress}`,
+          `Broadcast Address: ${calc.broadcastAddress}`,
+          `Usable Range:      ${calc.firstUsable} – ${calc.lastUsable}`,
+          `Total Addresses:   ${calc.totalAddresses.toLocaleString()}`,
+          `Usable Hosts:      ${calc.usableHosts.toLocaleString()}`,
+          `RFC1918 Private:   ${calc.isPrivate ? 'Yes (LAN / Private)' : 'No (Public IP Space)'}`,
+          `Fits Subnets:      ${calc.recommendedSubnets.toLocaleString()} ${calc.prefix <= 24 ? '/24 segments' : 'segments'}`,
+        ];
+        return finish({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: stdoutLines.join('\n'),
+          summary: `${calc.cidr}: ${calc.usableHosts.toLocaleString()} usable hosts (${calc.firstUsable} – ${calc.lastUsable}).`,
+          data: calc as unknown as Record<string, unknown>,
+        });
+      }
+
+      // 2. Real Live Passive HTTP Posture Check
+      if (kind === 'http-posture') {
+        const urlCheck = validateLiveTargetUrl(rawTarget);
+        if (!urlCheck.valid) {
+          const probeBin = resolveSafeProbeBinary(mcpCommand, toolName);
+          const binPath = probeBin ? findExecutableOnPath(probeBin) : null;
+          return finish({
+            ok: false,
+            mode: 'unavailable',
+            exitCode: null,
+            stdout: [
+              `Target "${rawTarget || '(empty)'}" cannot be reached directly from the outbound server checker.`,
+              `Reason: ${urlCheck.reason}`,
+              probeBin
+                ? `Local binary check (${probeBin}): ${binPath ? `Installed at ${binPath}` : 'Not installed on this host'}`
+                : 'Enter a public https:// domain to run a real passive HTTP header & security.txt check.',
+            ].join('\n'),
+            summary: urlCheck.reason,
+            unavailableReason: urlCheck.reason,
+            binaryStatus: probeBin ? { binary: probeBin, installed: Boolean(binPath), path: binPath } : undefined,
+          });
+        }
+
+        let currentUrl = urlCheck.normalizedUrl;
+        const redirectChain: string[] = [];
+        let finalIps: string[] = [];
+        let finalResp: PinnedHttpResponse | null = null;
+
+        for (let hop = 0; hop <= 3; hop++) {
+          const hopCheck = validateLiveTargetUrl(currentUrl);
+          if (!hopCheck.valid) {
+            return finish({
+              ok: false,
+              mode: 'error',
+              exitCode: 1,
+              stdout: `Redirect blocked: ${hopCheck.reason}`,
+              summary: hopCheck.reason,
+            });
+          }
+          const resolved = await resolvePublicTargetIps(hopCheck.hostname);
+          if (resolved.error || resolved.ips.length === 0) {
+            return finish({
+              ok: false,
+              mode: 'error',
+              exitCode: 1,
+              stdout: `DNS resolution failed for ${hopCheck.hostname}: ${resolved.error || 'no public IPs'}`,
+              summary: resolved.error || 'Host could not be resolved safely.',
+            });
+          }
+          const resp = await executePinnedPassiveGet(hopCheck.normalizedUrl, resolved.ips[0], 0, 6000);
+          finalIps = resolved.ips;
+          currentUrl = hopCheck.normalizedUrl;
+          const isRedir = [301, 302, 303, 307, 308].includes(resp.statusCode);
+          if (isRedir && resp.headers['location'] && hop < 3) {
+            const nextUrl = new URL(resp.headers['location'], currentUrl).toString();
+            redirectChain.push(`${resp.statusCode} ${currentUrl} -> ${nextUrl}`);
+            currentUrl = nextUrl;
+            continue;
+          }
+          finalResp = resp;
+          break;
+        }
+
+        if (!finalResp) {
+          return finish({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: 'Target redirected too many times without returning a final HTTP response.',
+            summary: 'Too many redirects.',
+          });
+        }
+
+        const finalParsed = new URL(currentUrl);
+        const secUrl = `${finalParsed.origin}/.well-known/security.txt`;
+        let securityTxt: LiveSecurityTxtSummary = {
+          checked: false,
+          found: false,
+          url: secUrl,
+          statusCode: null,
+          contacts: [],
+          expires: null,
+          policyUrl: null,
+          preview: '',
+        };
+        try {
+          const secCheck = validateLiveTargetUrl(secUrl);
+          if (secCheck.valid) {
+            const secIps = await resolvePublicTargetIps(secCheck.hostname);
+            if (!secIps.error && secIps.ips.length > 0) {
+              const secResp = await executePinnedPassiveGet(secCheck.normalizedUrl, secIps.ips[0], 16384, 4000);
+              const ct = (secResp.headers['content-type'] || '').toLowerCase();
+              const isText = !ct || ct.includes('text/plain') || ct.includes('application/octet-stream');
+              const found = secResp.statusCode >= 200 && secResp.statusCode < 300 && isText && /contact\s*:/i.test(secResp.bodyText);
+              securityTxt = {
+                checked: true,
+                found,
+                url: secCheck.normalizedUrl,
+                statusCode: secResp.statusCode,
+                ...(found ? parseSecurityTxt(secResp.bodyText) : { contacts: [], expires: null, policyUrl: null, preview: '' }),
+              };
+            }
+          }
+        } catch {
+          securityTxt.checked = true;
+        }
+
+        const snapshot: LiveHttpSnapshot = {
+          requestedUrl: urlCheck.normalizedUrl,
+          finalUrl: currentUrl,
+          hostname: finalParsed.hostname.toLowerCase(),
+          resolvedIps: finalIps,
+          statusCode: finalResp.statusCode,
+          statusText: finalResp.statusText,
+          latencyMs: Date.now() - startedAt,
+          redirectChain,
+          headers: finalResp.headers,
+          sanitizedSetCookies: finalResp.rawSetCookies.map((c) => sanitizeSetCookieHeader(c)).filter(Boolean),
+          securityTxt,
+          checkedAt: new Date().toISOString(),
+        };
+        const report = analyzeLiveHttpPosture(snapshot);
+        const headerLines = Object.entries(snapshot.headers)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, 18)
+          .map(([k, v]) => `  ${k}: ${v}`);
+        const findingLines =
+          report.findings.length > 0
+            ? report.findings.map((f) => `  - [${f.severity}] ${f.title}: ${f.observedEvidence}`)
+            : ['  - None (all checked defensive headers passed)'];
+
+        return finish({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: [
+            `[LIVE HTTP CHECK] GET ${snapshot.finalUrl}`,
+            `Status: HTTP ${snapshot.statusCode} ${snapshot.statusText} (${snapshot.latencyMs}ms)`,
+            `Resolved IP(s): ${snapshot.resolvedIps.join(', ')}`,
+            `Grade: ${report.grade} (${report.score}/100) · ${report.findings.length} gap(s) · ${report.passedChecks.length} passed`,
+            `security.txt: ${securityTxt.found ? `Found (${securityTxt.url})` : `Not found (HTTP ${securityTxt.statusCode ?? 'n/a'})`}`,
+            '',
+            'Observed Findings:',
+            ...findingLines,
+            '',
+            'Live Response Headers:',
+            ...headerLines,
+          ].join('\n'),
+          summary: `HTTP ${snapshot.statusCode} on ${snapshot.hostname} — Grade ${report.grade} (${report.score}/100), ${report.findings.length} real finding(s).`,
+          data: { report },
+        });
+      }
+
+      // 3. Real Live DNS / SPF / DMARC / MX / NS Lookup
+      if (kind === 'dns-rdap') {
+        const cleanedHost = rawTarget
+          .trim()
+          .replace(/^https?:\/\//i, '')
+          .split('/')[0]
+          .split(':')[0]
+          .toLowerCase();
+        if (!cleanedHost || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]+)+$/.test(cleanedHost)) {
+          return finish({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `Enter a valid public domain name for live DNS/SPF/DMARC lookup (received: "${rawTarget || '(empty)'}").`,
+            summary: 'Invalid domain name for live DNS lookup.',
+          });
+        }
+        if (cleanedHost.endsWith('.local') || cleanedHost.endsWith('.internal')) {
+          return finish({
+            ok: false,
+            mode: 'unavailable',
+            exitCode: null,
+            stdout: `Domain "${cleanedHost}" is local/internal and has no public DNS records.`,
+            summary: 'Local domains cannot be resolved via public DNS.',
+            unavailableReason: 'Local/internal domain.',
+          });
+        }
+
+        const [aRecs, aaaaRecs, mxRecs, nsRecs, txtRecs, dmarcRecs] = await Promise.all([
+          dns.resolve4(cleanedHost).catch(() => [] as string[]),
+          dns.resolve6(cleanedHost).catch(() => [] as string[]),
+          dns.resolveMx(cleanedHost).catch(() => [] as Array<{ exchange: string; priority: number }>),
+          dns.resolveNs(cleanedHost).catch(() => [] as string[]),
+          dns.resolveTxt(cleanedHost).catch(() => [] as string[][]),
+          dns.resolveTxt(`_dmarc.${cleanedHost}`).catch(() => [] as string[][]),
+        ]);
+
+        const flatTxt = txtRecs.map((chunks) => chunks.join(''));
+        const spf = flatTxt.find((t) => t.toLowerCase().startsWith('v=spf1')) || null;
+        const dmarc = dmarcRecs.map((chunks) => chunks.join('')).find((t) => t.toLowerCase().startsWith('v=dmarc1')) || null;
+
+        const out = [
+          `[LIVE DNS RECON] ${cleanedHost}`,
+          `A Records:    ${aRecs.length ? aRecs.join(', ') : '(none)'}`,
+          `AAAA Records: ${aaaaRecs.length ? aaaaRecs.join(', ') : '(none)'}`,
+          `NS Records:   ${nsRecs.length ? nsRecs.join(', ') : '(none)'}`,
+          `MX Records:   ${mxRecs.length ? mxRecs.sort((a, b) => a.priority - b.priority).map((m) => `${m.priority} ${m.exchange}`).join(', ') : '(none)'}`,
+          `SPF Policy:   ${spf || '(missing)'}`,
+          `DMARC Policy: ${dmarc || '(missing)'}`,
+        ];
+        const totalRecords = aRecs.length + aaaaRecs.length + mxRecs.length + nsRecs.length + flatTxt.length + (dmarc ? 1 : 0);
+        return finish({
+          ok: totalRecords > 0,
+          mode: totalRecords > 0 ? 'live' : 'unavailable',
+          exitCode: totalRecords > 0 ? 0 : 1,
+          stdout: out.join('\n'),
+          summary:
+            totalRecords > 0
+              ? `Live DNS resolved ${aRecs.length} A, ${mxRecs.length} MX, ${nsRecs.length} NS records for ${cleanedHost} (SPF: ${spf ? 'Yes' : 'Missing'}, DMARC: ${dmarc ? 'Yes' : 'Missing'}).`
+              : `No public DNS records returned for ${cleanedHost}.`,
+          data: { host: cleanedHost, aRecs, aaaaRecs, mxRecs, nsRecs, spf, dmarc },
+        });
+      }
+
+      // 4. Real Host Wireless / Packet / Interface Inspection
+      if (kind === 'host-wireless' || kind === 'host-packet') {
+        const interfaces = os.networkInterfaces();
+        const ifaceLines: string[] = [];
+        for (const [name, list] of Object.entries(interfaces)) {
+          if (!list) continue;
+          const ipv4s = list.filter((entry) => entry.family === 'IPv4').map((e) => `${e.address}/${e.netmask}`);
+          const mac = list.find((e) => e.mac && e.mac !== '00:00:00:00:00:00')?.mac || 'n/a';
+          ifaceLines.push(`  - ${name} (MAC: ${mac}) ${ipv4s.join(', ') || '(no IPv4)'}`);
+        }
+        const binariesToProbe =
+          kind === 'host-wireless'
+            ? ['iw', 'nmcli', 'aircrack-ng', 'kismet', 'bluetoothctl', 'btmon', 'rtl_433', 'ubertooth-rx']
+            : ['tshark', 'tcpdump', 'wireshark', 'suricata', 'zeek'];
+        const binResults = binariesToProbe.map((bin) => {
+          const foundPath = findExecutableOnPath(bin);
+          return { bin, installed: Boolean(foundPath), path: foundPath };
+        });
+        const installedCount = binResults.filter((b) => b.installed).length;
+        return finish({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: [
+            `[LIVE HOST ${kind === 'host-wireless' ? 'WIRELESS/RF' : 'PACKET'} INVENTORY] ${os.hostname()} (${os.platform()}/${os.arch()})`,
+            'Active Network Interfaces:',
+            ...(ifaceLines.length ? ifaceLines : ['  (no network interfaces reported)']),
+            '',
+            'Installed Host CLI Tools:',
+            ...binResults.map((b) => `  - ${b.bin}: ${b.installed ? `AVAILABLE (${b.path})` : 'not installed on this host'}`),
+          ].join('\n'),
+          summary: `Scanned ${ifaceLines.length} real host interface(s) on ${os.hostname()}; ${installedCount}/${binariesToProbe.length} CLI tools installed.`,
+          data: { hostname: os.hostname(), platform: os.platform(), interfaces: ifaceLines, tools: binResults },
+        });
+      }
+
+      // 5. Real Allowlisted Host Binary Presence Check
+      const probeBin = resolveSafeProbeBinary(mcpCommand, toolName);
+      if (!probeBin) {
+        return finish({
+          ok: false,
+          mode: 'unavailable',
+          exitCode: null,
+          stdout: [
+            `Tool "${toolName}" (${mcpCommand || 'custom'}) has no safe built-in remote runner on this server.`,
+            'To execute external CLI tools directly, connect PlatyPi on your Raspberry Pi 5 / Kali / Parrot machine and run them in the Kali Terminal tab.',
+          ].join('\n'),
+          summary: `${toolName} requires a local Linux/Pi 5 environment or external MCP daemon.`,
+          unavailableReason: 'Not available in remote server sandbox.',
+        });
+      }
+
+      const binPath = findExecutableOnPath(probeBin);
+      if (!binPath) {
+        return finish({
+          ok: false,
+          mode: 'unavailable',
+          exitCode: null,
+          stdout: [
+            `[LIVE BINARY CHECK] ${probeBin}`,
+            `Host: ${os.hostname()} (${os.platform()}/${os.arch()})`,
+            `Status: NOT INSTALLED on this host PATH.`,
+            `Install hint (Debian/Kali/Pi 5): sudo apt-get install -y ${probeBin}`,
+            'Zero simulated output was produced.',
+          ].join('\n'),
+          summary: `${probeBin} is not installed on ${os.hostname()}. Install it locally to run live captures/scans.`,
+          unavailableReason: `${probeBin} is not installed on this host.`,
+          binaryStatus: { binary: probeBin, installed: false, path: null },
+        });
+      }
+
+      return finish({
+        ok: true,
+        mode: 'live',
+        exitCode: 0,
+        stdout: [
+          `[LIVE BINARY CHECK] ${probeBin}`,
+          `Host: ${os.hostname()} (${os.platform()}/${os.arch()})`,
+          `Status: INSTALLED`,
+          `Path: ${binPath}`,
+          `Target noted: ${rawTarget || '(none)'}`,
+          'Run authorized CLI flags directly in the Kali Terminal tab.',
+        ].join('\n'),
+        summary: `Verified ${probeBin} is installed at ${binPath} on ${os.hostname()}.`,
+        binaryStatus: { binary: probeBin, installed: true, path: binPath },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Live execution failed.';
+      return finish({
+        ok: false,
+        mode: 'error',
+        exitCode: 1,
+        stdout: `Live tool execution error: ${msg}`,
+        summary: msg,
+      });
+    }
+  });
+
   app.post('/api/cloud-sync/generate', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const ipKey = req.ip || 'unknown';
@@ -10023,11 +11386,100 @@ Rules:
 
   const httpServer = http.createServer(app);
 
-  // Real-Time 1v1-6v6 Multiplayer WebSocket Server on same port (3000), isolated path
+  // Real-Time 1v1-6v6 Multiplayer + Host-Companion WebSocket Servers on same port (3000)
   const cyberRangeWss = new WebSocketServer({
-    server: httpServer,
-    path: '/ws/cyber-range',
+    noServer: true,
     maxPayload: 16 * 1024,
+  });
+
+  const hostLinkWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 8 * 1024,
+  });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname === '/ws/cyber-range') {
+      cyberRangeWss.handleUpgrade(request, socket, head, (ws) => {
+        cyberRangeWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    if (pathname === '/ws/host-link') {
+      hostLinkWss.handleUpgrade(request, socket, head, (ws) => {
+        hostLinkWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    if (process.env.DISABLE_HMR === 'true') {
+      socket.destroy();
+    }
+  });
+
+  hostLinkWss.on('connection', (ws) => {
+    const defaultId = `comp-${crypto.randomBytes(4).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+    if (pairedHostCompanions.size < 10) {
+      pairedHostCompanions.set(ws, {
+        id: defaultId,
+        deviceName: 'Android Companion',
+        clientKind: 'companion',
+        targetKind: detectHostTargetKind(),
+        mode: 'dual-active',
+        connectedAt: nowIso,
+        lastSeenAt: nowIso,
+      });
+    }
+    broadcastHostLinkState();
+
+    ws.on('message', (rawBuf) => {
+      let msg: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(rawBuf.toString('utf8'));
+        if (!parsed || typeof parsed !== 'object') return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = String(msg.type ?? '');
+      if (type === 'ping') {
+        const existing = pairedHostCompanions.get(ws);
+        if (existing) existing.lastSeenAt = new Date().toISOString();
+        sendWsJson(ws, { type: 'pong', ts: Date.now(), displayMode: 'dual-active' });
+        return;
+      }
+      if (type === 'companion:hello' || type === 'companion:heartbeat') {
+        const existing = pairedHostCompanions.get(ws);
+        if (existing) {
+          if (typeof msg.deviceName === 'string' && msg.deviceName.trim()) {
+            existing.deviceName = msg.deviceName.trim().slice(0, 48);
+          }
+          if (typeof msg.clientKind === 'string' && msg.clientKind.trim()) {
+            existing.clientKind = msg.clientKind.trim().slice(0, 24);
+          }
+          if (typeof msg.targetKind === 'string') {
+            existing.targetKind = resolveHostLinkTargetKind(msg.targetKind);
+          }
+          if (typeof msg.mode === 'string' && msg.mode.trim()) {
+            existing.mode = msg.mode.trim().slice(0, 24);
+          }
+          existing.lastSeenAt = new Date().toISOString();
+          broadcastHostLinkState();
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      if (pairedHostCompanions.delete(ws)) {
+        broadcastHostLinkState();
+      }
+    });
   });
 
   cyberRangeWss.on('connection', (ws) => {
@@ -10331,7 +11783,7 @@ Rules:
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PlatyPi server running at http://localhost:${PORT}`);
-    if (!hasPrebuiltReleaseArtifactsOnDisk()) {
+    if (process.env.PLATYPI_PREBUILD_RELEASES === '1' && !hasPrebuiltReleaseArtifactsOnDisk()) {
       setImmediate(() => {
         try {
           ensureFreshReleaseFiles(__dirname);
@@ -10345,6 +11797,7 @@ Rules:
   const handleShutdown = () => {
     clearInterval(cyberRangeTicker);
     cyberRangeWss.close();
+    hostLinkWss.close();
     httpServer.close(() => {
       process.exit(0);
     });

@@ -209,6 +209,15 @@ export const HARDWARE_INVENTORY_CATEGORIES: HardwareCategoryGroup[] = [
         recommendedLabTab: 'radar',
         recommendedLabLabel: 'Radar Skymap & Spectrum Analyzer',
       },
+      {
+        id: 'sdr-pandwarf',
+        name: 'PandwaRF (Classic / Rogue / Marauder)',
+        chipset: 'TI CC1111 + BLE',
+        category: 'sdr',
+        description: 'Pocket Sub-1 GHz RF analysis transceiver (300–348, 391–464, 782–928 MHz) with USB + BLE control for authorized ASK/OOK/FSK/MSK signal inspection and posture auditing.',
+        recommendedLabTab: 'drivers',
+        recommendedLabLabel: 'Driver Manager & Sub-GHz Setup',
+      },
     ],
   },
   {
@@ -414,7 +423,10 @@ export function derivePhysicalAdaptersFromInventory(
       bleItems.length > 0);
   const sdrHackRfConnected =
     Boolean(enabled.sdr) &&
-    (Boolean(owned['sdr-hackrf']) || Boolean(owned['sdr-rtlsdr']) || Boolean(owned['sdr-flipper']));
+    (Boolean(owned['sdr-hackrf']) ||
+      Boolean(owned['sdr-rtlsdr']) ||
+      Boolean(owned['sdr-flipper']) ||
+      Boolean(owned['sdr-pandwarf']));
   const loraNodeConnected =
     Boolean(enabled.sdr) && Boolean(owned['sdr-heltect114']);
   const pi5Connected = Boolean(enabled.mcu) && (Boolean(owned['mcu-pi5']) || mcuItems.length > 0);
@@ -589,28 +601,34 @@ export function computeSuggestedActions(state: SavedHardwareInventoryState): Sug
         triggeredByHardwareName: 'Heltec T114',
       });
     }
-    if (owned['sdr-rtlsdr'] || owned['sdr-hackrf'] || owned['sdr-flipper']) {
+    if (owned['sdr-rtlsdr'] || owned['sdr-hackrf'] || owned['sdr-flipper'] || owned['sdr-pandwarf']) {
       suggestions.push({
         id: 'sug-radar',
         title: 'Launch Radar Skymap & Sub-GHz Spectrum Sweep',
         description:
-          'SDR/RF hardware available. Scan local 433/915 MHz ISM telemetry, decode rtl_433 signals, or track live 1090 MHz ADS-B flights.',
+          owned['sdr-pandwarf'] && !owned['sdr-rtlsdr'] && !owned['sdr-hackrf']
+            ? 'PandwaRF Sub-1 GHz hardware registered. Configure USB udev rules (1d50:60ff / 0451:4715) and BLE host link for authorized 315/433/868/915 MHz signal inspection and timing audits.'
+            : 'SDR/RF hardware available. Scan local 433/915 MHz ISM telemetry, decode rtl_433 signals, or track live 1090 MHz ADS-B flights.',
         priority: 'high',
         targetTab: 'radar',
         targetLabel: 'Radar Skymap',
         triggeredByHardwareName: owned['sdr-hackrf']
           ? 'HackRF One'
+          : owned['sdr-pandwarf']
+          ? 'PandwaRF (CC1111)'
           : owned['sdr-rtlsdr']
           ? 'RTL-SDR V3/V4'
           : 'Flipper Zero',
-        recommendedCliCommand: 'rtl_433 -V || hackrf_info',
+        recommendedCliCommand: owned['sdr-pandwarf']
+          ? 'lsusb | grep -iE "1d50:(60ff|605b|6048|6047)|0451:4715"'
+          : 'rtl_433 -V || hackrf_info',
       });
     } else if (!owned['sdr-heltect114']) {
       suggestions.push({
         id: 'sug-cat-sdr',
         title: 'Select SDR or LoRa Model in Supported Dropdown',
         description:
-          'SDR & Sub-GHz marked Yes. Pick your RTL-SDR, HackRF, Flipper, or Heltec node to unlock targeted spectrum workflows.',
+          'SDR & Sub-GHz marked Yes. Pick your RTL-SDR, HackRF, PandwaRF, Flipper, or Heltec node to unlock targeted spectrum workflows.',
         priority: 'medium',
         targetTab: 'radar',
         targetLabel: 'Radar Skymap',

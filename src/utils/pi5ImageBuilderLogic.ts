@@ -710,7 +710,7 @@ export function generatePi5FirstBootSh(
     'python3',
   ];
   if (config.displayMode !== 'headless') {
-    aptPkgs.push('wlr-randr', 'squeekboard');
+    aptPkgs.push('wlr-randr', 'squeekboard', 'plymouth');
   }
   if (config.includeWifiMonitorTools) {
     aptPkgs.push('wireless-tools', 'iw', 'tshark', 'nmap', 'aircrack-ng');
@@ -799,7 +799,7 @@ mkdir -p /etc/ssh/sshd_config.d /etc/avahi/services /etc/profile.d /etc/xdg/auto
 [ -f "$BOOT_DIR/platypi_os/avahi-platypi-web.service" ] && cp -f "$BOOT_DIR/platypi_os/avahi-platypi-web.service" /etc/avahi/services/platypi-web.service
 [ -f "$BOOT_DIR/platypi_os/99-platypi-motd.sh" ] && cp -f "$BOOT_DIR/platypi_os/99-platypi-motd.sh" /etc/profile.d/
 [ -f "$BOOT_DIR/platypi_os/platypi-kiosk.desktop" ] && cp -f "$BOOT_DIR/platypi_os/platypi-kiosk.desktop" /etc/xdg/autostart/
-for bin_name in platypi-pi5-network.sh platypi-launch.sh platypi-resize-rootfs.sh platypi-firewall-port80.sh platypi-ctl platypi-t114-flash platypi-touch2-setup.sh platypi-kiosk.sh; do
+for bin_name in platypi-pi5-network.sh platypi-launch.sh platypi-resize-rootfs.sh platypi-firewall-port80.sh platypi-ctl platypi-t114-flash platypi-touch2-setup.sh platypi-kiosk.sh platypi-boot-setup.sh; do
   if [ -f "$BOOT_DIR/platypi_os/$bin_name" ]; then
     cp -f "$BOOT_DIR/platypi_os/$bin_name" "/usr/local/bin/$bin_name"
     chmod +x "/usr/local/bin/$bin_name"
@@ -879,6 +879,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${aptPkgs.join(' ')} || tr
 ssh-keygen -A 2>/dev/null || true
 
 # 8. Enable & start SSH, Firewall/Port-80 redirect, mDNS, Hotspot/USB-C & free-standing PlatyPiOS
+[ -x /usr/local/bin/platypi-boot-setup.sh ] && /usr/local/bin/platypi-boot-setup.sh || true
 [ -x /usr/local/bin/platypi-firewall-port80.sh ] && /usr/local/bin/platypi-firewall-port80.sh || true
 systemctl daemon-reload
 systemctl enable ssh.service bluetooth.service avahi-daemon.service platypi-resize-rootfs.service platypi.service platypi-pi5-network.service || true

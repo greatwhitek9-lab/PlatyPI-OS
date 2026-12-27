@@ -18,6 +18,7 @@ import {
   type HexStrikeToolDefinition,
 } from '../utils/hexstrikeArsenalEngine';
 import { evaluateDisciplineRank } from '../utils/cyberBondEngine';
+import type { GotchiLiveToolExecutionResult } from '../utils/gotchiLiveExecutor';
 
 interface HexStrikeAiHubPanelProps {
   profile: CompanionProfile;
@@ -31,7 +32,9 @@ interface ToolExecutionLog {
   toolName: string;
   target: string;
   timestamp: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'live' | 'unavailable' | 'failed';
+  exitCode?: number | null;
+  latencyMs?: number;
   stdout: string;
   aiSynthesis: string;
 }
@@ -42,9 +45,10 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
   onDispatchToStudio,
   companionRanks = { red: 100, blue: 100, ethical: 100 },
 }) => {
-  const [mcpEndpoint, setMcpEndpoint] = useState('http://localhost:8000/mcp');
-  const [apiKey, setApiKey] = useState('hx_live_99a48b112cde');
-  const [connectionStatus, setConnectionStatus] = useState<'standby' | 'connected' | 'error'>('connected');
+  const [mcpEndpoint, setMcpEndpoint] = useState('/api/gotchi/execute-tool');
+  const [apiKey, setApiKey] = useState('');
+  const [connectionStatus, setConnectionStatus] = useState<'standby' | 'connected' | 'error'>('standby');
+  const [connectionNote, setConnectionNote] = useState<string>('');
   
   const unlockedTools = useMemo(
     () => getToolsForCompanionAndRank(activeCompanion, companionRanks),
@@ -92,15 +96,28 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
     return list;
   }, [activeCategory, searchQuery]);
 
-  const handleTestConnection = () => {
+  const handleTestConnection = async () => {
     setConnectionStatus('standby');
+    setConnectionNote('Checking live backend...');
     playSoundCue('skill-phase-ready');
-    window.setTimeout(() => {
-      setConnectionStatus('connected');
-    }, 900);
+    try {
+      const started = performance.now();
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      const latency = Math.round(performance.now() - started);
+      if (res.ok) {
+        setConnectionStatus('connected');
+        setConnectionNote(`Live PlatyPi runner reachable (${latency}ms)`);
+      } else {
+        setConnectionStatus('error');
+        setConnectionNote(`Backend returned HTTP ${res.status}`);
+      }
+    } catch {
+      setConnectionStatus('error');
+      setConnectionNote('Live backend unreachable');
+    }
   };
 
-  const handleExecuteMcpTool = (e: React.FormEvent) => {
+  const handleExecuteMcpTool = async (e: React.FormEvent) => {
     e.preventDefault();
     if (executing || !targetInput.trim() || !isToolUnlocked) return;
 
@@ -109,36 +126,132 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
 
     const runId = `hex-${Date.now()}`;
     const timestamp = new Date().toLocaleTimeString();
+    const cleanedTarget = targetInput.trim();
     const newLog: ToolExecutionLog = {
       id: runId,
       toolName: activeTool.name,
-      target: targetInput.trim(),
+      target: cleanedTarget,
       timestamp,
       status: 'running',
-      stdout: `[MCP Agent] Dispatched ${activeTool.mcpCommand} (${activeTool.mitreOrOwasp}) to ${mcpEndpoint}\nTarget: ${targetInput.trim()}\nCompanion Affinity: ${profile.name}\n`,
-      aiSynthesis: `${profile.name} is supervising execution...`,
+      stdout: `Running live check for ${activeTool.name} (${activeTool.mcpCommand}) against ${cleanedTarget}...\nCompanion Lead: ${profile.name}\n`,
+      aiSynthesis: `${profile.name} is waiting for live runner output...`,
     };
 
     setLogs((prev) => [newLog, ...prev]);
 
-    window.setTimeout(() => {
-      const mockStdout = `[HexStrike MCP Engine v2.4] Executed ${activeTool.mcpCommand}\nTarget: ${targetInput.trim()}\nStatus: SUCCESS (Exit Code 0)\nFindings: 3 telemetry vectors analyzed against sector benchmarks.\nLogs written to secure workspace /captures/hexstrike/`;
-      const mockSynthesis = `${profile.name} (${activeTool.sector} specialist): Successfully completed ${activeTool.name}. Target telemetry verified against ${activeTool.mitreOrOwasp}.`;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey.trim()) {
+        headers.Authorization = `Bearer ${apiKey.trim()}`;
+      }
+      const res = await fetch('/api/gotchi/execute-tool', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          toolName: activeTool.name,
+          mcpCommand: activeTool.mcpCommand,
+          category: activeTool.category,
+          target: cleanedTarget,
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        result?: GotchiLiveToolExecutionResult;
+      } | null;
+
+      if (!payload?.result) {
+        setConnectionStatus('error');
+        setLogs((prev) =>
+          prev.map((l) =>
+            l.id === runId
+              ? {
+                  ...l,
+                  status: 'failed',
+                  stdout: payload?.error || `Live runner request failed (HTTP ${res.status}).`,
+                  aiSynthesis: `${profile.name}: No simulated output generated because the live runner returned an error.`,
+                }
+              : l
+          )
+        );
+        return;
+      }
+
+      const result = payload.result;
+      setConnectionStatus('connected');
+      setConnectionNote(`Last run: ${result.mode} (${result.latencyMs}ms)`);
+
+      let synthesis = `${profile.name}: ${result.summary}`;
+      if (result.mode === 'live') {
+        try {
+          const aiCtrl = new AbortController();
+          const timer = window.setTimeout(() => aiCtrl.abort(), 3500);
+          try {
+            const aiRes = await fetch('/api/assistant', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: aiCtrl.signal,
+              body: JSON.stringify({
+                companion: activeCompanion,
+                targetLanguage: 'Auto',
+                routingMode: 'auto',
+                prompt: `Give a 2-sentence defensive summary of this real live output from ${activeTool.name} on ${cleanedTarget}. Cite only observed facts:\n${result.stdout.slice(0, 1200)}`,
+              }),
+            });
+            if (aiRes.ok) {
+              const aiData = (await aiRes.json()) as {
+                explanation?: string;
+                routeInfo?: { destination?: string };
+              };
+              if (aiData?.explanation && aiData.routeInfo?.destination !== 'offline-fallback') {
+                synthesis = `${profile.name}: ${aiData.explanation}`;
+              }
+            }
+          } finally {
+            window.clearTimeout(timer);
+          }
+        } catch {
+          // Keep factual live result summary when AI endpoint is unavailable
+        }
+      }
 
       setLogs((prev) =>
         prev.map((l) =>
           l.id === runId
             ? {
                 ...l,
-                status: 'completed',
-                stdout: mockStdout,
-                aiSynthesis: mockSynthesis,
+                status:
+                  result.mode === 'live'
+                    ? 'live'
+                    : result.mode === 'unavailable'
+                      ? 'unavailable'
+                      : 'failed',
+                exitCode: result.exitCode,
+                latencyMs: result.latencyMs,
+                stdout: result.stdout,
+                aiSynthesis: synthesis,
               }
             : l
         )
       );
+    } catch (err) {
+      setConnectionStatus('error');
+      const message = err instanceof Error ? err.message : 'Unable to reach live backend.';
+      setLogs((prev) =>
+        prev.map((l) =>
+          l.id === runId
+            ? {
+                ...l,
+                status: 'failed',
+                stdout: `Live execution request failed: ${message}`,
+                aiSynthesis: `${profile.name}: Zero simulated data logged.`,
+              }
+            : l
+        )
+      );
+    } finally {
       setExecuting(false);
-    }, 1600);
+    }
   };
 
   return (
@@ -208,8 +321,12 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
+            placeholder="Optional bearer token for external MCP server"
             className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#11161D] border border-[#2C3A4B] text-[#F8FAFC] focus:outline-none focus:border-[#14B8A6]"
           />
+          {connectionNote && (
+            <p className="text-[11px] font-mono text-[#94A3B8]">{connectionNote}</p>
+          )}
         </div>
       </div>
 
@@ -371,9 +488,15 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
                     key={log.id}
                     className="rounded-xl bg-[#0B0F14] border border-[#222D3A] p-4 space-y-3 text-xs"
                   >
-                    <div className="flex items-center justify-between font-semibold text-[#F8FAFC]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[#F8FAFC]">
                       <span>{log.toolName}</span>
-                      <span className="font-mono text-[11px] text-[#8A9DB2]">{log.timestamp}</span>
+                      <span className="font-mono text-[11px] text-[#8A9DB2] tabular-nums">
+                        {log.status.toUpperCase()}
+                        {typeof log.exitCode === 'number' ? ` · exit ${log.exitCode}` : ''}
+                        {typeof log.latencyMs === 'number' ? ` · ${log.latencyMs}ms` : ''}
+                        {' · '}
+                        {log.timestamp}
+                      </span>
                     </div>
                     <pre className="p-3 rounded-lg bg-[#05080C] border border-[#1E293B] text-[#5EEAD4] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
                       {log.stdout}

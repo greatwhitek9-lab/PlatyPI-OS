@@ -7,6 +7,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   HardDrive,
   Laptop,
   ShieldCheck,
@@ -233,6 +234,8 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
   const [isDownloadingApkKit, setIsDownloadingApkKit] = useState(false);
   const [isDownloadingApk, setIsDownloadingApk] = useState(false);
   const [isDownloadingApkZip, setIsDownloadingApkZip] = useState(false);
+  const [isDownloadingManual, setIsDownloadingManual] = useState(false);
+  const [manualStatus, setManualStatus] = useState('');
   const [readyApkDownload, setReadyApkDownload] = useState<VerifiedDownloadItem | null>(
     () =>
       getVerifiedDownloads().find(
@@ -249,6 +252,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
   }, []);
 
   const androidApkPath = '/api/android-apk?mode=offline-static';
+  const androidOnlineApkPath = '/api/android-apk?mode=hosted';
   const androidKitPath = '/api/android-apk-kit?mode=offline-static';
 
   const visibleButtons = useMemo(
@@ -335,7 +339,64 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
     }
   };
 
+  const handleDownloadOnlineApk = async () => {
+    setIsDownloadingApk(true);
+    setApkStatus('Packaging PlatyPi-Online.apk (launches directly online over cell data / Wi-Fi)...');
+    const result = await downloadFromEndpoint(androidOnlineApkPath, 'PlatyPi-Online.apk', {
+      onProgress: ({ loadedBytes, totalBytes, percent }) => {
+        setApkStatus(
+          `Downloading PlatyPi-Online.apk: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`
+        );
+      },
+    });
+    setIsDownloadingApk(false);
+    if (result.ok) {
+      const sizeLabel = formatDownloadSize(result.bytes);
+      setApkStatus(
+        `Verified online APK ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Install it over your old APK to launch straight into Online Mode over phone data or Wi-Fi.`
+      );
+    } else {
+      setApkStatus(result.error);
+    }
+  };
+
   const FIRMWARE_LOGO_URL = '/src/assets/images/platypi_firmware_logo_1796663874803.jpg';
+
+  const handleDownloadManualPdf = async () => {
+    setIsDownloadingManual(true);
+    setManualStatus('Downloading PlatyPi-OS-1.1-User-Manual.pdf...');
+    const res = await downloadFromEndpoint(
+      '/api/manual/pdf',
+      'PlatyPi-OS-1.1-User-Manual.pdf'
+    );
+    setIsDownloadingManual(false);
+    if (res.ok) {
+      const sizeLabel = formatDownloadSize(res.bytes);
+      setManualStatus(
+        `Verified PDF ${res.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. If your viewer blocks direct PDF blobs, use Save Manual (.zip) or Open PDF.`
+      );
+    } else {
+      setManualStatus(`${res.error} Try Save Manual (.zip) or Open PDF.`);
+    }
+  };
+
+  const handleDownloadManualZip = async () => {
+    setIsDownloadingManual(true);
+    setManualStatus('Packaging PlatyPi-OS-1.1-User-Manual-PDF.zip...');
+    const res = await downloadFromEndpoint(
+      '/api/manual/pdf?wrap=zip',
+      'PlatyPi-OS-1.1-User-Manual-PDF.zip'
+    );
+    setIsDownloadingManual(false);
+    if (res.ok) {
+      const sizeLabel = formatDownloadSize(res.bytes);
+      setManualStatus(
+        `Downloaded ${res.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Unzip it to open PlatyPi-OS-1.1-User-Manual.pdf cleanly in any viewer.`
+      );
+    } else {
+      setManualStatus(res.error);
+    }
+  };
 
   return (
     <section aria-label="PlatyPi OS Architecture, Windows and Pi 5 Installation Guide" className="space-y-7">
@@ -343,24 +404,59 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
       <div className="border-b border-[#222D3A] pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <p className="text-xs font-mono text-[#14B8A6]">
-            6 Workspaces · 19 Tabs · 8 Evolving Companions · Online Cloud Sync + Offline Hybrid
+            6 Workspaces · 20 Views · 8 Evolving Companions · 64 Tools · 26 Drivers
           </p>
           <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#F8FAFC]">
             PlatyPi OS Field Manual — Architecture, Features &amp; Setup
           </h1>
           <p className="text-sm text-[#9FB0C3] max-w-3xl leading-relaxed">
-            PlatyPi OS is a passive, receive-only cybersecurity &amp; RF inspection workspace that runs online or offline across <strong className="text-[#EDF2F7]">Windows 11/10 (PlatyPi.exe)</strong>, <strong className="text-[#EDF2F7]">Raspberry Pi 5 OS</strong>, and <strong className="text-[#EDF2F7]">Android (PlatyPi.apk)</strong>—with cross-device <strong className="text-[#5EEAD4]">Cloud Sync</strong>.
+            PlatyPi OS is a passive, receive-only cybersecurity &amp; RF inspection workspace that runs online or offline across <strong className="text-[#EDF2F7]">Windows 11/10 (USB &amp; PlatyPi.exe)</strong>, <strong className="text-[#EDF2F7]">Kali &amp; Parrot Linux (USB overlay)</strong>, <strong className="text-[#EDF2F7]">Raspberry Pi 5 OS (SSD)</strong>, and <strong className="text-[#EDF2F7]">Android standalone (PlatyPi.apk + USB OTG)</strong>—with cross-device <strong className="text-[#5EEAD4]">Cloud Sync</strong>.
           </p>
+          {manualStatus && (
+            <p className="text-xs font-mono text-[#5EEAD4] pt-1">{manualStatus}</p>
+          )}
         </div>
-        {onNavigateTab && (
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
           <button
             type="button"
-            onClick={() => onNavigateTab('flash-drive')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] font-semibold text-xs hover:opacity-90 transition-opacity whitespace-nowrap self-start md:self-auto shrink-0 shadow-md"
+            disabled={isDownloadingManual}
+            data-testid="download-user-manual-pdf"
+            onClick={handleDownloadManualPdf}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#E65C2E] hover:bg-[#cf5127] text-white font-semibold text-xs transition-colors whitespace-nowrap shrink-0 shadow-md disabled:opacity-60"
           >
-            Open Pi 5 OS &amp; Windows Studio &rarr;
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{isDownloadingManual ? 'Preparing...' : 'Download Manual (PDF)'}</span>
           </button>
-        )}
+          <button
+            type="button"
+            disabled={isDownloadingManual}
+            data-testid="download-user-manual-zip"
+            onClick={handleDownloadManualZip}
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#334155] bg-[#131B26] hover:bg-[#1B2635] text-[#E2E8F0] font-semibold text-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Save Manual (.zip)</span>
+          </button>
+          <a
+            href="/PlatyPi-OS-1.1-User-Manual.pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="open-user-manual-pdf"
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#334155] bg-[#0F151D] hover:bg-[#1A2431] text-[#CBD5E1] font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Open PDF</span>
+          </a>
+          {onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('flash-drive')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] font-semibold text-xs hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 shadow-md"
+            >
+              Open Device &amp; OS Studio &rarr;
+            </button>
+          )}
+        </div>
       </div>
 
       {/* What Is PlatyPi OS + 6-Workspace & Cloud Sync Overview */}
@@ -708,10 +804,21 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             disabled={isDownloadingApk}
             data-testid="guide-download-android-apk"
             onClick={handleDownloadDirectApk}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] transition-colors disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{isDownloadingApk ? 'Packaging PlatyPi.apk...' : 'Download PlatyPi.apk (Universal)'}</span>
+            <span>{isDownloadingApk ? 'Packaging...' : 'Download PlatyPi.apk (Standalone)'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isDownloadingApk}
+            data-testid="guide-download-android-online-apk"
+            onClick={handleDownloadOnlineApk}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#0284C7] hover:bg-[#0369A1] text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Download PlatyPi-Online.apk (Cell / Wi-Fi)</span>
           </button>
 
           {onOpenPi5SshLinkPopup && (
@@ -719,7 +826,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
               type="button"
               data-testid="guide-preview-pi5-ssh-popup"
               onClick={() => onOpenPi5SshLinkPopup(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#14B8A6]/45 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] transition-colors"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#14B8A6]/45 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0"
             >
               <Wifi className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -735,7 +842,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             disabled={isDownloadingApkZip}
             data-testid="guide-download-android-apk-zip"
             onClick={handleDownloadWrappedApkZip}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-[#E2E8F0] transition-colors disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-[#E2E8F0] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{isDownloadingApkZip ? 'Zipping...' : 'Save PlatyPi-APK.zip (Preview-Safe)'}</span>
@@ -746,7 +853,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             disabled={isDownloadingApkKit}
             data-testid="guide-download-android-kit"
             onClick={handleDownloadAndroidKit}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#0B0F14] hover:bg-[#161E28] text-[#CBD5E1] transition-colors disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#0B0F14] hover:bg-[#161E28] text-[#CBD5E1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{isDownloadingApkKit ? 'Packaging Kit...' : 'Android Studio Source Kit (.zip)'}</span>
@@ -756,11 +863,29 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             <a
               href={readyApkDownload.objectUrl}
               download={readyApkDownload.filename}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono text-[#5EEAD4] border border-[#14B8A6]/40 bg-[#0B1C1B]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono text-[#5EEAD4] border border-[#14B8A6]/40 bg-[#0B1C1B] whitespace-nowrap shrink-0"
             >
               Re-save {readyApkDownload.filename}
             </a>
           )}
+        </div>
+
+        {/* How to launch in Online Mode over phone data or Wi-Fi */}
+        <div className="p-3.5 rounded-lg border border-[#1E3A4C] bg-[#0A1319] text-xs text-[#CBD5E1] space-y-1.5 leading-relaxed">
+          <div className="font-semibold text-[#5EEAD4]">
+            How to Launch in Online Mode (Phone Data or Wi-Fi)
+          </div>
+          <ol className="list-decimal list-inside space-y-1 text-[11px]">
+            <li>
+              <strong className="text-white">Reinstall the newly built APK:</strong> Download either <span className="font-mono text-[#5EEAD4]">PlatyPi.apk (Standalone)</span> (auto-switches online over cell/Wi-Fi with zero server needed) or <span className="font-mono text-[#38BDF8]">PlatyPi-Online.apk</span> (loads the live web server directly on launch) and install it over any older version.
+            </li>
+            <li>
+              <strong className="text-white">Confirm phone internet &amp; permissions:</strong> Turn off Airplane Mode so mobile data or Wi-Fi is active; allow Network access when prompted.
+            </li>
+            <li>
+              <strong className="text-white">Check live status inside the app:</strong> Tap the top-right <strong className="text-white">Online / Cloud</strong> icon to see live OSINT, ADS-B airspace, and ISS status—or paste your hosted server URL for Gemini AI and Cloud Sync.
+            </li>
+          </ol>
         </div>
 
         {apkStatus && (

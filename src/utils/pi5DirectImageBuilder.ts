@@ -56,6 +56,18 @@ import {
   normalizePi5SshRemoteConfig,
   type Pi5SshRemoteConfig,
 } from './pi5StandaloneOsAssets.ts';
+import {
+  normalizeDesktopSecurityConfig,
+  type DesktopSecurityConfig,
+} from './desktopBootSecurity.ts';
+import {
+  generateLinuxDesktopBootSetupSh,
+  generateOsDesktopBootJson,
+  generatePlymouthThemeManifest,
+  generatePlymouthThemeScript,
+  PLATYPI_BOOTSPLASH_ASSET_RELATIVE_PATH,
+  PLATYPI_PLYMOUTH_THEME_NAME,
+} from './osBootSplashAssets.ts';
 
 export const PI5_SECTOR_SIZE = 512;
 export const PI5_BOOTFS_START_LBA = 2048; // 1 MiB aligned
@@ -962,11 +974,13 @@ export function buildPi5DirectFlashImageSync(options: {
   versionName: string;
   rootDir?: string;
   sshConfig?: Partial<Pi5SshRemoteConfig>;
+  bootConfig?: Partial<DesktopSecurityConfig>;
   extraEntries?: readonly DiskImageFileEntry[];
   workspaceSnapshotJson?: string | null;
   captureExports?: ReadonlyArray<{ filename: string; content: string }>;
 }): BuiltPi5DirectImage {
   const { config, versionName, rootDir } = options;
+  const bootCfg = normalizeDesktopSecurityConfig(options.bootConfig);
   const sshCfg = normalizePi5SshRemoteConfig(options.sshConfig ?? DEFAULT_PI5_SSH_REMOTE_CONFIG);
   const diskSig = computePi5DiskSignature(config);
   const diskSignatureHex = diskSig.toString(16).padStart(8, '0');
@@ -1098,10 +1112,30 @@ export function buildPi5DirectFlashImageSync(options: {
     { path: 'platypi_os/platypi-touch2-setup.sh', content: PLATYPI_TOUCH2_SETUP_SH },
     { path: 'platypi_os/build-platypi-standalone-os.sh', content: standaloneBakerSh },
     { path: 'platypi_os/build-platypi-standalone-os.yml', content: ghWorkflowYml },
+    { path: 'platypi_os/desktop-boot.json', content: generateOsDesktopBootJson(bootCfg) },
+    {
+      path: `platypi_os/${PLATYPI_PLYMOUTH_THEME_NAME}.plymouth`,
+      content: generatePlymouthThemeManifest(),
+    },
+    {
+      path: `platypi_os/${PLATYPI_PLYMOUTH_THEME_NAME}.script`,
+      content: generatePlymouthThemeScript(bootCfg),
+    },
+    { path: 'platypi_os/platypi-boot-setup.sh', content: generateLinuxDesktopBootSetupSh(bootCfg) },
   ];
 
   if (rootDir) {
     const resolvedRoot = path.resolve(rootDir);
+    const splashFullPath = path.resolve(resolvedRoot, PLATYPI_BOOTSPLASH_ASSET_RELATIVE_PATH);
+    if (
+      splashFullPath.startsWith(resolvedRoot + path.sep) &&
+      fs.existsSync(splashFullPath)
+    ) {
+      entries.push({
+        path: 'platypi_os/gotchi-bootsplash.jpg',
+        content: fs.readFileSync(splashFullPath),
+      });
+    }
     for (const relFile of ['portable-server.mjs', 'platypi_router.py', '.env.example', 'metadata.json']) {
       const fullPath = path.resolve(resolvedRoot, relFile);
       if (fullPath.startsWith(resolvedRoot + path.sep) && fs.existsSync(fullPath)) {

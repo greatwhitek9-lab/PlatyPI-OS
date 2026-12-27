@@ -583,7 +583,7 @@ export function FlashDriveBuilderPanel({
       );
       if (res.ok) {
         setApkDownloadStatus(
-          `Ready: ${res.filename} (${formatDownloadSize(res.bytes)}). Offline standalone Android companion with automatic Pi 5 SSH linking.`
+          `Ready: ${res.filename} (${formatDownloadSize(res.bytes)}). Standalone Online + Offline Android companion — uses phone Wi-Fi / cell data automatically plus Pi 5 SSH linking.`
         );
       } else {
         setApkDownloadStatus(`Error: ${res.error}`);

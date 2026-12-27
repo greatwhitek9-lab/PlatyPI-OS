@@ -6,10 +6,14 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Cpu,
+  Database,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
   FolderInput,
   HardDrive,
+  KeyRound,
   Lock,
   RefreshCw,
   RotateCcw,
@@ -18,9 +22,11 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unlock,
   Wrench,
 } from 'lucide-react';
-import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownload';
+import { downloadFromEndpoint, downloadTextFile, formatDownloadSize } from '../utils/browserDownload';
+import { parseWorkspaceBackup, type WorkspaceBackupState } from '../utils/workbenchLogic';
 import {
   PLATYPI_OS_EDITION,
   PLATYPI_OS_VERSION,
@@ -59,6 +65,17 @@ import {
   type LocalTaskKind,
   type PrivacyPreference,
 } from '../utils/usefulAiLogic';
+import {
+  DEFAULT_DESKTOP_SECURITY_CONFIG,
+  decryptWorkspaceSnapshot,
+  encryptWorkspaceSnapshot,
+  hashDesktopPassphrase,
+  validateNewPassphrase,
+  verifyDesktopPassphrase,
+  type AutoLockMinutes,
+  type BootSplashTheme,
+  type DesktopSecurityConfig,
+} from '../utils/desktopBootSecurity';
 import { ActionConfirmModal, type PendingActionConfirmation } from './ActionConfirmModal';
 
 type ControlCenterSubTab =
@@ -148,6 +165,15 @@ interface SystemControlCenterProps {
   onVerificationUpdate?: (report: InstallationVerificationReport) => void;
   onOpenToolsHub?: (tab?: 'tools' | 'accessibility') => void;
   onEnableFullToolAccess?: () => void;
+  desktopSecurity?: DesktopSecurityConfig;
+  persistentMemoryActive?: boolean;
+  onUpdateDesktopSecurity?: (next: DesktopSecurityConfig) => void;
+  onToggleSessionPersistentMemory?: (nextPersistent: boolean) => void;
+  onReplayBootSplash?: () => void;
+  onLockDesktopNow?: () => void;
+  onWipePersistentMemory?: () => void;
+  onGetWorkspaceSnapshotJson?: () => string;
+  onApplyWorkspaceSnapshot?: (snapshot: WorkspaceBackupState) => void;
 }
 
 function formatGb(bytes: number): string {
@@ -181,6 +207,15 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   onVerificationUpdate,
   onOpenToolsHub,
   onEnableFullToolAccess,
+  desktopSecurity = DEFAULT_DESKTOP_SECURITY_CONFIG,
+  persistentMemoryActive = true,
+  onUpdateDesktopSecurity,
+  onToggleSessionPersistentMemory,
+  onReplayBootSplash,
+  onLockDesktopNow,
+  onWipePersistentMemory,
+  onGetWorkspaceSnapshotJson,
+  onApplyWorkspaceSnapshot,
 }) => {
   const [subTab, setSubTab] = useState<ControlCenterSubTab>('health');
   const [health, setHealth] = useState<HostHealthSnapshot | null>(null);
@@ -261,13 +296,41 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   const [evConfidence, setEvConfidence] = useState<'high' | 'medium' | 'low'>('high');
   const [evUserNote, setEvUserNote] = useState('');
 
+  // Gotchi Boot Splash, Desktop Passphrase Lock & Persistent Memory state
+  const [currentPassphrase, setCurrentPassphrase] = useState('');
+  const [newPassphrase, setNewPassphrase] = useState('');
+  const [confirmPassphrase, setConfirmPassphrase] = useState('');
+  const [draftHint, setDraftHint] = useState(desktopSecurity.passwordHint || '');
+  const [showPassFields, setShowPassFields] = useState(false);
+  const [passSaving, setPassSaving] = useState(false);
+  const [bootSecurityMsg, setBootSecurityMsg] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [confirmWipeSavedArmed, setConfirmWipeSavedArmed] = useState(false);
+
+  // Offline-first passphrase-encrypted snapshot state
+  const [snapshotPassphrase, setSnapshotPassphrase] = useState('');
+  const [showSnapshotPassphrase, setShowSnapshotPassphrase] = useState(false);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [snapshotFileText, setSnapshotFileText] = useState<string | null>(null);
+  const [snapshotFileName, setSnapshotFileName] = useState<string>('');
+  const [snapshotMsg, setSnapshotMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
   useEffect(() => {
+    setDraftHint(desktopSecurity.passwordHint || '');
+  }, [desktopSecurity.passwordHint]);
+
+  const canSaveEvidence = Boolean(desktopSecurity.persistentMemoryEnabled && persistentMemoryActive);
+
+  useEffect(() => {
+    if (!canSaveEvidence) return;
     try {
       localStorage.setItem(PLATYPI_EVIDENCE_STORAGE_KEY, JSON.stringify(evidenceNotes));
     } catch {
       // ignore storage quota errors
     }
-  }, [evidenceNotes]);
+  }, [evidenceNotes, canSaveEvidence]);
 
   const appendLog = useCallback((message: string) => {
     const time = new Date().toLocaleTimeString([], { hour12: false });
@@ -1687,6 +1750,647 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
       {/* ==================== TAB 4: SECURITY, PERMISSIONS & SAFE MODE ==================== */}
       {subTab === 'security' && (
         <div className="space-y-4">
+          {/* Gotchi Boot Splash, Desktop Lock & Persistent Memory Card */}
+          <div
+            data-testid="desktop-boot-security-settings-card"
+            className="rounded-xl border border-[#1E293B] bg-[#0F141B] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="font-mono text-[11px] uppercase tracking-wider text-[#5EEAD4]">
+                  PlatyPi OS Desktop Startup &amp; Lock
+                </div>
+                <h2 className="text-sm font-semibold text-white mt-0.5">
+                  Gotchi Boot Splash, Passphrase Lock &amp; Persistent Memory
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  Control the animated Platygotchi boot screen, optional PBKDF2 passphrase lock,
+                  auto-lock idle timer, and whether workspace data persists across reboots.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onReplayBootSplash && (
+                  <button
+                    type="button"
+                    onClick={onReplayBootSplash}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#24303D] bg-[#161E28] hover:bg-[#1F2B39] text-xs font-semibold text-[#5EEAD4] whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Replay Boot Splash</span>
+                  </button>
+                )}
+                {desktopSecurity.passwordProtectEnabled && onLockDesktopNow && (
+                  <button
+                    type="button"
+                    onClick={onLockDesktopNow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14B8A6] hover:opacity-90 text-xs font-semibold text-[#042F2E] whitespace-nowrap shrink-0"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Lock Desktop Now</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Boot Splash & Persistent Memory Toggles */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-[#1E293B] bg-[#090D12] p-3.5 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={desktopSecurity.bootSplashEnabled}
+                    onChange={(e) =>
+                      onUpdateDesktopSecurity?.({
+                        ...desktopSecurity,
+                        bootSplashEnabled: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 accent-[#14B8A6]"
+                  />
+                  <div>
+                    <div className="font-semibold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      <span>Animated Gotchi Boot Splash on Startup</span>
+                    </div>
+                    <div className="text-slate-400 mt-0.5">
+                      Displays the animated anime cyberpunk Platygotchi boot loader when booting
+                      PlatyPi OS.
+                    </div>
+                  </div>
+                </label>
+
+                {desktopSecurity.bootSplashEnabled && (
+                  <div className="space-y-2 pt-2 border-t border-[#1E293B]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-400 mr-1">Theme:</span>
+                      {(
+                        [
+                          ['cyber-rain', 'Cyber Rain'],
+                          ['holo-bill', 'Holo Bill'],
+                          ['arcade-grid', 'Arcade Grid'],
+                        ] as Array<[BootSplashTheme, string]>
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateDesktopSecurity?.({ ...desktopSecurity, bootSplashTheme: id })
+                          }
+                          className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            desktopSecurity.bootSplashTheme === id
+                              ? 'bg-[#14B8A6] text-[#042F2E]'
+                              : 'bg-[#11161D] border border-[#24303D] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-400 mr-1">Duration:</span>
+                      {(
+                        [
+                          [1600, 'Quick (1.6s)'],
+                          [2800, 'Standard (2.8s)'],
+                          [4500, 'Extended (4.5s)'],
+                        ] as Array<[number, string]>
+                      ).map(([ms, label]) => (
+                        <button
+                          key={ms}
+                          type="button"
+                          onClick={() =>
+                            onUpdateDesktopSecurity?.({
+                              ...desktopSecurity,
+                              bootSplashDurationMs: ms,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            Math.abs(desktopSecurity.bootSplashDurationMs - ms) < 400
+                              ? 'bg-[#1E293B] text-[#5EEAD4] border border-[#14B8A6]/60'
+                              : 'bg-[#11161D] border border-[#24303D] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[#1E293B] bg-[#090D12] p-3.5 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={desktopSecurity.persistentMemoryEnabled}
+                    onChange={(e) => {
+                      const nextVal = e.target.checked;
+                      if (onToggleSessionPersistentMemory) {
+                        onToggleSessionPersistentMemory(nextVal);
+                      } else {
+                        onUpdateDesktopSecurity?.({
+                          ...desktopSecurity,
+                          persistentMemoryEnabled: nextVal,
+                        });
+                      }
+                      setBootSecurityMsg({
+                        tone: 'ok',
+                        text: nextVal
+                          ? 'Persistent Memory enabled: workspace state, captures, and companion progress will save locally.'
+                          : 'Ephemeral RAM Mode active: new edits remain strictly in memory until wiped on exit.',
+                      });
+                    }}
+                    className="mt-0.5 accent-[#14B8A6]"
+                  />
+                  <div>
+                    <div className="font-semibold text-white flex items-center gap-1.5">
+                      <Database className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      <span>
+                        Persistent Memory:{' '}
+                        {desktopSecurity.persistentMemoryEnabled
+                          ? 'ON (Save Locally)'
+                          : 'OFF (Ephemeral RAM)'}
+                      </span>
+                    </div>
+                    <div className="text-slate-400 mt-0.5">
+                      Turn off for volatile field sessions where captures, Gotchi XP, and notes
+                      must not be written to persistent browser storage.
+                    </div>
+                  </div>
+                </label>
+
+                {onWipePersistentMemory && (
+                  <div className="pt-2 border-t border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-slate-400">
+                      Purge saved browser workspace &amp; caches:
+                    </span>
+                    {confirmWipeSavedArmed ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onWipePersistentMemory();
+                            setConfirmWipeSavedArmed(false);
+                            setBootSecurityMsg({
+                              tone: 'ok',
+                              text: 'Wiped all saved workspace data and reset PlatyPi OS memory.',
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold whitespace-nowrap"
+                        >
+                          Confirm Wipe Data
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmWipeSavedArmed(false)}
+                          className="px-2 py-1 rounded border border-slate-700 text-slate-300 hover:text-white whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmWipeSavedArmed(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-rose-500/40 text-rose-200 hover:bg-rose-950/40 font-medium whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Wipe Saved Data</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Passphrase Lock Configuration */}
+            <div className="rounded-lg border border-[#1E293B] bg-[#090D12] p-3.5 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-white flex items-center gap-1.5">
+                  {desktopSecurity.passwordProtectEnabled ? (
+                    <Lock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Unlock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  )}
+                  <span>
+                    Optional Desktop Passphrase Lock:{' '}
+                    {desktopSecurity.passwordProtectEnabled
+                      ? 'ARMED (PBKDF2-SHA256)'
+                      : 'DISABLED (Direct Boot)'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-slate-400">Auto-lock idle:</span>
+                  {([0, 5, 15, 30] as AutoLockMinutes[]).map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() =>
+                        onUpdateDesktopSecurity?.({ ...desktopSecurity, autoLockMinutes: mins })
+                      }
+                      className={`px-2 py-1 rounded font-mono text-[11px] transition-colors whitespace-nowrap ${
+                        desktopSecurity.autoLockMinutes === mins
+                          ? 'bg-[#14B8A6] text-[#042F2E] font-semibold'
+                          : 'bg-[#11161D] border border-[#24303D] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {mins === 0 ? 'Never' : `${mins}m`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                {desktopSecurity.passwordProtectEnabled && (
+                  <div className="md:col-span-3 relative">
+                    <input
+                      type={showPassFields ? 'text' : 'password'}
+                      value={currentPassphrase}
+                      onChange={(e) => setCurrentPassphrase(e.target.value)}
+                      placeholder="Current passphrase..."
+                      aria-label="Current desktop passphrase"
+                      className="w-full bg-[#11161D] border border-[#24303D] rounded-lg px-3 py-2 text-slate-100 placeholder:text-slate-500"
+                    />
+                  </div>
+                )}
+                <div
+                  className={`${desktopSecurity.passwordProtectEnabled ? 'md:col-span-3' : 'md:col-span-4'} relative`}
+                >
+                  <input
+                    type={showPassFields ? 'text' : 'password'}
+                    value={newPassphrase}
+                    onChange={(e) => setNewPassphrase(e.target.value)}
+                    placeholder="New passphrase (min 6 chars)..."
+                    aria-label="New desktop passphrase"
+                    className="w-full bg-[#11161D] border border-[#24303D] rounded-lg px-3 py-2 pr-8 text-slate-100 placeholder:text-slate-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassFields((v) => !v)}
+                    aria-label={showPassFields ? 'Hide passphrase' : 'Show passphrase'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    {showPassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className={desktopSecurity.passwordProtectEnabled ? 'md:col-span-3' : 'md:col-span-4'}>
+                  <input
+                    type={showPassFields ? 'text' : 'password'}
+                    value={confirmPassphrase}
+                    onChange={(e) => setConfirmPassphrase(e.target.value)}
+                    placeholder="Confirm passphrase..."
+                    aria-label="Confirm desktop passphrase"
+                    className="w-full bg-[#11161D] border border-[#24303D] rounded-lg px-3 py-2 text-slate-100 placeholder:text-slate-500"
+                  />
+                </div>
+                <div className={desktopSecurity.passwordProtectEnabled ? 'md:col-span-3' : 'md:col-span-4'}>
+                  <input
+                    type="text"
+                    value={draftHint}
+                    onChange={(e) => setDraftHint(e.target.value)}
+                    placeholder="Hint (optional, non-sensitive)"
+                    aria-label="Passphrase hint"
+                    className="w-full bg-[#11161D] border border-[#24303D] rounded-lg px-3 py-2 text-slate-100 placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={passSaving || newPassphrase.length === 0}
+                    onClick={async () => {
+                      setBootSecurityMsg(null);
+                      if (desktopSecurity.passwordProtectEnabled) {
+                        const verified = await verifyDesktopPassphrase(
+                          currentPassphrase,
+                          desktopSecurity
+                        );
+                        if (!verified) {
+                          setBootSecurityMsg({
+                            tone: 'err',
+                            text: 'Current passphrase did not match.',
+                          });
+                          return;
+                        }
+                      }
+                      const check = validateNewPassphrase(newPassphrase);
+                      if (!check.valid) {
+                        setBootSecurityMsg({
+                          tone: 'err',
+                          text: check.error || 'Invalid passphrase.',
+                        });
+                        return;
+                      }
+                      if (newPassphrase !== confirmPassphrase) {
+                        setBootSecurityMsg({
+                          tone: 'err',
+                          text: 'New passphrase and confirmation do not match.',
+                        });
+                        return;
+                      }
+                      setPassSaving(true);
+                      try {
+                        const { hashHex, saltHex, iterations } =
+                          await hashDesktopPassphrase(newPassphrase);
+                        onUpdateDesktopSecurity?.({
+                          ...desktopSecurity,
+                          passwordProtectEnabled: true,
+                          passwordHashHex: hashHex,
+                          passwordSaltHex: saltHex,
+                          passwordIterations: iterations,
+                          passwordHint: draftHint.trim(),
+                        });
+                        setCurrentPassphrase('');
+                        setNewPassphrase('');
+                        setConfirmPassphrase('');
+                        setBootSecurityMsg({
+                          tone: 'ok',
+                          text: 'Desktop passphrase lock updated using salted PBKDF2-HMAC-SHA256.',
+                        });
+                      } finally {
+                        setPassSaving(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#17202B] hover:bg-[#1E293B] border border-[#24303D] font-semibold text-[#5EEAD4] disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {passSaving
+                        ? 'Securing...'
+                        : desktopSecurity.passwordProtectEnabled
+                          ? 'Update Passphrase Lock'
+                          : 'Enable Passphrase Lock'}
+                    </span>
+                  </button>
+
+                  {desktopSecurity.passwordProtectEnabled && (
+                    <button
+                      type="button"
+                      disabled={passSaving}
+                      onClick={async () => {
+                        setBootSecurityMsg(null);
+                        const verified = await verifyDesktopPassphrase(
+                          currentPassphrase,
+                          desktopSecurity
+                        );
+                        if (!verified) {
+                          setBootSecurityMsg({
+                            tone: 'err',
+                            text: 'Enter your current passphrase above before removing the lock.',
+                          });
+                          return;
+                        }
+                        onUpdateDesktopSecurity?.({
+                          ...desktopSecurity,
+                          passwordProtectEnabled: false,
+                          passwordHashHex: null,
+                          passwordSaltHex: null,
+                          passwordHint: '',
+                        });
+                        setCurrentPassphrase('');
+                        setNewPassphrase('');
+                        setConfirmPassphrase('');
+                        setDraftHint('');
+                        setBootSecurityMsg({
+                          tone: 'ok',
+                          text: 'Desktop passphrase lock removed. PlatyPi OS will boot directly to desktop.',
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-200 hover:bg-rose-950/40 font-semibold whitespace-nowrap"
+                    >
+                      Remove Lock
+                    </button>
+                  )}
+                </div>
+
+                {bootSecurityMsg && (
+                  <span
+                    className={`flex items-center gap-1.5 text-[11px] ${
+                      bootSecurityMsg.tone === 'ok' ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {bootSecurityMsg.tone === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{bootSecurityMsg.text}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Offline-First Passphrase-Encrypted Local Snapshot Card */}
+          <div
+            data-testid="encrypted-snapshot-card"
+            className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Database className="w-4 h-4 text-teal-300" aria-hidden="true" />
+                  <span>Encrypted Offline Workspace Snapshots</span>
+                </h4>
+                <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+                  Export your entire PlatyPi workspace (companions, vitals, captures, CTF progress, and themes) as a locally encrypted <code className="text-teal-300">.platypi.enc.json</code> file sealed with AES-256-GCM. No cloud account required.
+                </p>
+              </div>
+              <span className="font-mono text-[11px] text-teal-300">
+                AES-256-GCM · PBKDF2 100k
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-5 relative">
+                <label
+                  htmlFor="encrypted-snapshot-passphrase"
+                  className="block text-[11px] text-slate-300 mb-1"
+                >
+                  Snapshot Passphrase (min 6 chars)
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="encrypted-snapshot-passphrase"
+                    data-testid="encrypted-snapshot-passphrase-input"
+                    type={showSnapshotPassphrase ? 'text' : 'password'}
+                    value={snapshotPassphrase}
+                    onChange={(e) => {
+                      setSnapshotPassphrase(e.target.value);
+                      if (snapshotMsg) setSnapshotMsg(null);
+                    }}
+                    placeholder="Enter passphrase to seal or unlock snapshot"
+                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-lg px-3 py-2 pr-10 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-touch-exempt="true"
+                    onClick={() => setShowSnapshotPassphrase((v) => !v)}
+                    aria-label={showSnapshotPassphrase ? 'Hide snapshot passphrase' : 'Show snapshot passphrase'}
+                    className="absolute right-2 p-1.5 text-slate-400 hover:text-white"
+                  >
+                    {showSnapshotPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-4">
+                <label
+                  htmlFor="encrypted-snapshot-file"
+                  className="block text-[11px] text-slate-300 mb-1"
+                >
+                  Restore File (.platypi.enc.json)
+                </label>
+                <label
+                  htmlFor="encrypted-snapshot-file"
+                  className="flex items-center gap-2 min-h-[44px] px-3 py-2 rounded-lg border border-slate-700 hover:border-teal-400/70 bg-slate-950 text-xs text-slate-300 cursor-pointer truncate"
+                >
+                  <FolderInput className="w-4 h-4 text-teal-300 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {snapshotFileName || 'Choose encrypted snapshot...'}
+                  </span>
+                </label>
+                <input
+                  id="encrypted-snapshot-file"
+                  type="file"
+                  accept=".json,.enc.json"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const text = await file.text();
+                      setSnapshotFileText(text);
+                      setSnapshotFileName(file.name);
+                      setSnapshotMsg({
+                        tone: 'ok',
+                        text: `Loaded "${file.name}". Enter its passphrase and click Restore.`,
+                      });
+                    } catch {
+                      setSnapshotMsg({
+                        tone: 'err',
+                        text: 'Could not read the selected snapshot file.',
+                      });
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="md:col-span-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="btn-export-encrypted-snapshot"
+                  disabled={snapshotBusy || !onGetWorkspaceSnapshotJson}
+                  onClick={async () => {
+                    setSnapshotMsg(null);
+                    const check = validateNewPassphrase(snapshotPassphrase);
+                    if (!check.valid) {
+                      setSnapshotMsg({
+                        tone: 'err',
+                        text: check.error || 'Enter a passphrase (at least 6 characters).',
+                      });
+                      return;
+                    }
+                    if (!onGetWorkspaceSnapshotJson) return;
+                    setSnapshotBusy(true);
+                    try {
+                      const rawJson = onGetWorkspaceSnapshotJson();
+                      const envelope = await encryptWorkspaceSnapshot(rawJson, snapshotPassphrase);
+                      const dateStamp = new Date().toISOString().slice(0, 10);
+                      const fileName = `platypi-snapshot-${dateStamp}.platypi.enc.json`;
+                      downloadTextFile(
+                        JSON.stringify(envelope, null, 2),
+                        fileName,
+                        'application/json;charset=utf-8'
+                      );
+                      setSnapshotMsg({
+                        tone: 'ok',
+                        text: `Encrypted snapshot saved as ${fileName}. Store it somewhere safe offline.`,
+                      });
+                    } catch (err) {
+                      setSnapshotMsg({
+                        tone: 'err',
+                        text:
+                          err instanceof Error
+                            ? err.message
+                            : 'Failed to encrypt workspace snapshot.',
+                      });
+                    } finally {
+                      setSnapshotBusy(false);
+                    }
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-semibold text-xs disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{snapshotBusy ? 'Working...' : 'Export'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="btn-restore-encrypted-snapshot"
+                  disabled={snapshotBusy || !snapshotFileText || !onApplyWorkspaceSnapshot}
+                  onClick={async () => {
+                    setSnapshotMsg(null);
+                    if (!snapshotFileText || !onApplyWorkspaceSnapshot) return;
+                    if (snapshotPassphrase.length === 0) {
+                      setSnapshotMsg({
+                        tone: 'err',
+                        text: 'Enter the passphrase used to encrypt this snapshot file.',
+                      });
+                      return;
+                    }
+                    setSnapshotBusy(true);
+                    try {
+                      const dec = await decryptWorkspaceSnapshot(snapshotFileText, snapshotPassphrase);
+                      if (!dec.ok) {
+                        setSnapshotMsg({ tone: 'err', text: dec.error });
+                        return;
+                      }
+                      const parsed = parseWorkspaceBackup(dec.plaintextJson);
+                      if (!parsed.ok) {
+                        setSnapshotMsg({
+                          tone: 'err',
+                          text: `Decrypted, but backup structure was invalid: ${parsed.error}`,
+                        });
+                        return;
+                      }
+                      onApplyWorkspaceSnapshot(parsed.data);
+                      setSnapshotPassphrase('');
+                      setSnapshotFileText(null);
+                      setSnapshotFileName('');
+                      setSnapshotMsg({
+                        tone: 'ok',
+                        text: 'Encrypted snapshot verified and restored into your workspace.',
+                      });
+                    } finally {
+                      setSnapshotBusy(false);
+                    }
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-semibold text-xs disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Unlock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Restore</span>
+                </button>
+              </div>
+            </div>
+
+            {snapshotMsg && (
+              <div
+                role={snapshotMsg.tone === 'err' ? 'alert' : 'status'}
+                className={`flex items-center gap-2 text-xs rounded-lg px-3 py-2 border ${
+                  snapshotMsg.tone === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+                }`}
+              >
+                {snapshotMsg.tone === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>{snapshotMsg.text}</span>
+              </div>
+            )}
+          </div>
+
           {/* Safe / Recovery Mode Card */}
           <div
             className={`rounded-xl border p-4 ${

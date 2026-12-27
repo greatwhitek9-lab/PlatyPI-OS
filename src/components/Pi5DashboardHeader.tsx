@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Accessibility,
   Activity,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Cpu,
   Download,
@@ -33,6 +35,11 @@ import {
 import { deriveCompanionMood, type CompanionVitals } from '../utils/tamagotchiEngine';
 import { getEvolutionStage } from '../utils/workbenchLogic';
 import { downloadFromEndpoint, formatDownloadSize } from '../utils/browserDownload';
+import {
+  ALL_ROSTER_COMPANION_IDS,
+  getCompanionToolsetProfile,
+  stepRosterCompanion,
+} from '../utils/portableDashboardEngine';
 import { DynamicGotchiAvatar } from './DynamicGotchiAvatar';
 
 export interface Pi5DashboardHeaderProps {
@@ -85,6 +92,7 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [downloadNotice, setDownloadNotice] = useState<string>('');
   const [downloadingTarget, setDownloadingTarget] = useState<'exe' | 'kit' | null>(null);
+  const carouselTrackRef = useRef<HTMLDivElement | null>(null);
 
   const profileSpec = PI5_RUNTIME_PROFILES[pi5ProfileId];
 
@@ -460,91 +468,198 @@ export const Pi5DashboardHeader: React.FC<Pi5DashboardHeaderProps> = ({
         </div>
       </div>
 
-      {/* Dynamic Gotchi Avatar Roster Strip (All 7 Companions Live) */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-[#E2E8F0]">
-            Dynamic Gotchi Avatar Roster
-          </span>
-          <span className="font-mono text-[11px] text-[#8A9DB2]">
-            Click any Gotchi to focus live stage · SVG XP rings &amp; dynamic mood expressions
-          </span>
-        </div>
+      {/* All 8 Gotchis Animated Companion Carousel */}
+      {(() => {
+        const orderedRoster = ALL_ROSTER_COMPANION_IDS.map((id) =>
+          COMPANION_PROFILES.find((p) => p.id === id)
+        ).filter((p): p is NonNullable<typeof p> => Boolean(p));
 
-        <div
-          role="tablist"
-          aria-label="Select active companion"
-          data-testid="gotchi-selector-tablist"
-          onKeyDown={(e) => {
-            const ids = COMPANION_PROFILES.map((c) => c.id);
-            const currentIdx = ids.indexOf(activeCompanion);
-            if (currentIdx === -1) return;
-            let nextIdx: number | null = null;
-            if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % ids.length;
-            else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + ids.length) % ids.length;
-            else if (e.key === 'Home') nextIdx = 0;
-            else if (e.key === 'End') nextIdx = ids.length - 1;
-            if (nextIdx !== null) {
-              e.preventDefault();
-              const nextId = ids[nextIdx];
-              onSelectCompanion(nextId);
-              const nextBtn = e.currentTarget.querySelector<HTMLButtonElement>(
-                `[data-testid="select-gotchi-${nextId}"]`
-              );
-              nextBtn?.focus();
-            }
-          }}
-          className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5"
-        >
-          {COMPANION_PROFILES.map((item) => {
-            const selected = item.id === activeCompanion;
-            const itemXp = companionXp[item.id] ?? 0;
-            const itemUnlocked = unlockedStages[item.id] ?? 1;
-            const itemEvolution = getEvolutionStage(item, itemXp, itemUnlocked);
-            const itemVitals = vitals[item.id];
-            const itemMood = deriveCompanionMood(itemVitals);
-            const itemAppearance = appearances[item.id];
-            const itemAction: LivingActionState = selected ? activeMotionState : 'idle';
+        const visibleIds = orderedRoster.map((c) => c.id);
+        const activeIndex = Math.max(0, visibleIds.indexOf(activeCompanion));
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                data-testid={`select-gotchi-${item.id}`}
-                aria-selected={selected}
-                title={`${item.name} — ${item.role} (Stage ${itemEvolution.current.stage})`}
-                onClick={() => onSelectCompanion(item.id)}
-                className={`text-left p-2.5 rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6] ${
-                  selected
-                    ? 'bg-[#161F2A] border-[#E65C2E]'
-                    : 'bg-[#11161D] border-[#24303D] hover:bg-[#151D27] hover:border-[#35465A]'
-                }`}
-              >
-                <DynamicGotchiAvatar
-                  companionId={item.id}
-                  name={item.name}
-                  imageSrc={itemEvolution.activeImage}
-                  imageFilter={itemAppearance ? buildGotchiImageFilter(itemAppearance) : undefined}
-                  mood={itemMood}
-                  action={itemAction}
-                  energy={itemVitals.energy}
-                  happiness={itemVitals.happiness}
-                  bond={itemVitals.bond}
-                  stage={itemEvolution.current.stage}
-                  xp={itemXp}
-                  currentStageMinXp={itemEvolution.current.minXp}
-                  nextStageMinXp={itemEvolution.next?.minXp ?? null}
-                  cpuTempC={telemetry?.cpuTempC ?? null}
-                  profileId={pi5ProfileId}
-                  selected={selected}
-                  size="sm"
-                />
-              </button>
+        const selectAndScrollCompanion = (id: CompanionId) => {
+          onSelectCompanion(id);
+          const track = carouselTrackRef.current;
+          if (!track) return;
+          window.requestAnimationFrame(() => {
+            const card = track.querySelector<HTMLElement>(
+              `[data-testid="select-gotchi-${id}"]`
             );
-          })}
-        </div>
-      </div>
+            card?.scrollIntoView({
+              behavior: reducedMotion ? 'auto' : 'smooth',
+              inline: 'nearest',
+              block: 'nearest',
+            });
+          });
+        };
+
+        return (
+          <div className="space-y-3" data-testid="portable-companion-carousel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-display font-semibold text-[#F8FAFC]">
+                  Companion Carousel · All {orderedRoster.length} Gotchis
+                </h2>
+                <p className="text-xs text-[#8A9DB2]">
+                  Platygotchi, Koalagotchi &amp; Gatorgotchi plus all 5 specialists — swipe or step through every animated avatar
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  className="text-xs font-mono tabular-nums text-[#9FB0C3] px-2"
+                  data-testid="carousel-position-readout"
+                >
+                  {activeIndex + 1} / {orderedRoster.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="carousel-prev-companion"
+                  aria-label="Previous companion"
+                  onClick={() =>
+                    selectAndScrollCompanion(
+                      stepRosterCompanion(activeCompanion, 'prev', visibleIds)
+                    )
+                  }
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#11161D] hover:bg-[#17202B] border border-[#24303D] text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="carousel-next-companion"
+                  aria-label="Next companion"
+                  onClick={() =>
+                    selectAndScrollCompanion(
+                      stepRosterCompanion(activeCompanion, 'next', visibleIds)
+                    )
+                  }
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#11161D] hover:bg-[#17202B] border border-[#24303D] text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={carouselTrackRef}
+              role="tablist"
+              aria-label="Select active companion from 8-Gotchi carousel"
+              data-testid="gotchi-selector-tablist"
+              onKeyDown={(e) => {
+                const currentIdx = visibleIds.indexOf(activeCompanion);
+                if (currentIdx === -1) return;
+                let nextIdx: number | null = null;
+                if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % visibleIds.length;
+                else if (e.key === 'ArrowLeft')
+                  nextIdx = (currentIdx - 1 + visibleIds.length) % visibleIds.length;
+                else if (e.key === 'Home') nextIdx = 0;
+                else if (e.key === 'End') nextIdx = visibleIds.length - 1;
+                if (nextIdx !== null) {
+                  e.preventDefault();
+                  const nextId = visibleIds[nextIdx];
+                  selectAndScrollCompanion(nextId);
+                  const nextBtn = e.currentTarget.querySelector<HTMLButtonElement>(
+                    `[data-testid="select-gotchi-${nextId}"]`
+                  );
+                  nextBtn?.focus();
+                }
+              }}
+              className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2"
+            >
+              {orderedRoster.map((item) => {
+                const selected = item.id === activeCompanion;
+                const itemXp = companionXp[item.id] ?? 0;
+                const itemUnlocked = unlockedStages[item.id] ?? 1;
+                const itemEvolution = getEvolutionStage(item, itemXp, itemUnlocked);
+                const itemVitals = vitals[item.id];
+                const itemMood = deriveCompanionMood(itemVitals);
+                const itemAppearance = appearances[item.id];
+                const itemAction: LivingActionState = selected ? activeMotionState : 'idle';
+                const toolProfile = getCompanionToolsetProfile(item.id, item.defaultTab);
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    data-testid={`select-gotchi-${item.id}`}
+                    aria-selected={selected}
+                    title={`${item.name} — ${item.role} (Stage ${itemEvolution.current.stage})`}
+                    onClick={() => selectAndScrollCompanion(item.id)}
+                    className={`w-[84%] sm:w-[48%] lg:w-[calc((100%-1.5rem)/3)] shrink-0 snap-start text-left p-3.5 rounded-xl border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6] space-y-2.5 ${
+                      selected
+                        ? 'bg-[#161F2A] border-[#E65C2E]'
+                        : 'bg-[#11161D] border-[#24303D] hover:bg-[#151D27] hover:border-[#35465A]'
+                    }`}
+                  >
+                    <DynamicGotchiAvatar
+                      companionId={item.id}
+                      name={item.name}
+                      imageSrc={itemEvolution.activeImage}
+                      imageFilter={itemAppearance ? buildGotchiImageFilter(itemAppearance) : undefined}
+                      mood={itemMood}
+                      action={itemAction}
+                      energy={itemVitals.energy}
+                      happiness={itemVitals.happiness}
+                      bond={itemVitals.bond}
+                      stage={itemEvolution.current.stage}
+                      xp={itemXp}
+                      currentStageMinXp={itemEvolution.current.minXp}
+                      nextStageMinXp={itemEvolution.next?.minXp ?? null}
+                      cpuTempC={telemetry?.cpuTempC ?? null}
+                      profileId={pi5ProfileId}
+                      selected={selected}
+                      size="md"
+                    />
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1E2936] text-[11px] font-mono tabular-nums">
+                      <span className="text-[#9FB0C3] truncate">
+                        {toolProfile.domainTitle}
+                      </span>
+                      <span
+                        className={`shrink-0 ${
+                          selected ? 'text-[#FDBA74] font-semibold' : 'text-[#5EEAD4]'
+                        }`}
+                      >
+                        {selected ? 'Active' : `${itemXp} XP`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 8-Gotchi Quick-Jump Strip */}
+            <div
+              className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5"
+              data-testid="carousel-quick-jump-bar"
+            >
+              {orderedRoster.map((item, idx) => {
+                const selected = item.id === activeCompanion;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`carousel-jump-${item.id}`}
+                    onClick={() => selectAndScrollCompanion(item.id)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer whitespace-nowrap truncate text-xs font-mono ${
+                      selected
+                        ? 'bg-[#161F2A] border-[#E65C2E] text-[#F8FAFC] font-semibold'
+                        : 'bg-[#0E131A] border-[#222D3A] text-[#9FB0C3] hover:text-white hover:border-[#35465A]'
+                    }`}
+                  >
+                    <span className="text-[10px] text-[#64748B] mr-1 tabular-nums">
+                      {idx + 1}.
+                    </span>
+                    {item.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

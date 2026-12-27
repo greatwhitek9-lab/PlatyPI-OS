@@ -122,7 +122,7 @@ export const PLATYPI_SUPPORTED_HARDWARE: string[] = [
   'Raspberry Pi Touch Display 2 (5" & 7" DSI) + Micro-HDMI Desktop + Headless Appliance Mode',
   'Built-in Pi 5 Wi-Fi Hotspot (10.42.0.1:3000) & USB-C Ethernet Gadget (10.55.0.1:3000) for any laptop/phone browser',
   'Android 10+ Companion App (PlatyPi.apk — Standalone Offline & Pi 5 Paired Modes)',
-  'External USB Wi-Fi (MT7612U / RTL8812AU / AR9271), BLE 5.x, HackRF One, RTL-SDR, GPS/GNSS, Heltec T114 v2',
+  'External USB Wi-Fi (MT7612U / RTL8812AU / AR9271), BLE 5.x, HackRF One, RTL-SDR, PandwaRF (Classic / Rogue / Marauder), GPS/GNSS, Heltec T114 v2',
 ];
 
 /**

@@ -1393,6 +1393,12 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
       ret: 'Ljava/io/File;',
       params: ['Ljava/lang/String;'],
     },
+    {
+      cls: 'Landroid/content/Context;',
+      name: 'getExternalFilesDir',
+      ret: 'Ljava/io/File;',
+      params: ['Ljava/lang/String;'],
+    },
     { cls: 'Ljava/io/File;', name: 'mkdirs', ret: 'Z', params: [] },
     {
       cls: 'Ljava/io/File;',
@@ -3159,7 +3165,50 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']),
     [2, 1]
   );
+  beginSaveAsm.goto16('begin_write_ok');
 
+  // Android 10–15 Scoped Storage fallback: app-scoped external Download dir (always writable, zero permissions)
+  beginSaveAsm.label('begin_public_catch');
+  beginSaveAsm.tryEndJumpHandler('begin_public_catch');
+  beginSaveAsm.moveException(0);
+  beginSaveAsm.tryStart();
+  beginSaveAsm.igetObject(0, 5, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
+  beginSaveAsm.constString(1, S('Download'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/Context;', 'getExternalFilesDir', ['Ljava/lang/String;']),
+    [0, 1]
+  );
+  beginSaveAsm.moveResultObject(0);
+  beginSaveAsm.ifNez(0, 'begin_scoped_have_dir');
+  beginSaveAsm.igetObject(0, 5, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
+  beginSaveAsm.invokeVirtual(M('Landroid/content/Context;', 'getFilesDir', []), [0]);
+  beginSaveAsm.moveResultObject(0);
+
+  beginSaveAsm.label('begin_scoped_have_dir');
+  beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'mkdirs', []), [0]);
+  beginSaveAsm.moveResult(1);
+  beginSaveAsm.newInstance(1, T('Ljava/io/File;'));
+  beginSaveAsm.invokeDirect(
+    M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']),
+    [1, 0, 6]
+  );
+  beginSaveAsm.newInstance(2, T('Ljava/io/FileOutputStream;'));
+  beginSaveAsm.invokeDirect(
+    M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']),
+    [2, 1]
+  );
+  beginSaveAsm.goto16('begin_write_ok');
+
+  beginSaveAsm.label('begin_save_catch');
+  beginSaveAsm.tryEndJumpHandler('begin_save_catch');
+  beginSaveAsm.moveException(0);
+  beginSaveAsm.invokeVirtual(M('Ljava/lang/Throwable;', 'getMessage', []), [0]);
+  beginSaveAsm.moveResultObject(0);
+  beginSaveAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [5, 0]);
+  beginSaveAsm.moveResultObject(0);
+  beginSaveAsm.returnObject(0);
+
+  beginSaveAsm.label('begin_write_ok');
   beginSaveAsm.iputObject(2, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
   beginSaveAsm.iputObject(1, 5, F(bridgeDesc, 'activeSaveFile', 'Ljava/io/File;'));
   beginSaveAsm.const4(3, 0);
@@ -3183,15 +3232,6 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   );
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.invokeVirtual(M('Lorg/json/JSONObject;', 'toString', []), [3]);
-  beginSaveAsm.moveResultObject(0);
-  beginSaveAsm.returnObject(0);
-
-  beginSaveAsm.label('begin_save_catch');
-  beginSaveAsm.tryEndJumpHandler('begin_save_catch');
-  beginSaveAsm.moveException(0);
-  beginSaveAsm.invokeVirtual(M('Ljava/lang/Throwable;', 'getMessage', []), [0]);
-  beginSaveAsm.moveResultObject(0);
-  beginSaveAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [5, 0]);
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.returnObject(0);
 

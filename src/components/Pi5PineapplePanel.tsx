@@ -22,6 +22,7 @@ import {
   BookOpen,
   Database,
   ExternalLink,
+  Router,
 } from 'lucide-react';
 import {
   DEFAULT_PINEAPPLE_CONFIG,
@@ -30,6 +31,7 @@ import {
   generateAllPineappleAssets,
 } from '../utils/pi5PineappleEngine';
 import { SEC_LISTS_DATABASE } from '../utils/wordlistsDatabase';
+import { OpenWrtTravelRouterPanel } from './OpenWrtTravelRouterPanel';
 
 interface Pi5PineapplePanelProps {
   activeCompanionName?: string;
@@ -40,6 +42,7 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
   activeCompanionName = 'CassoGotchi',
   onOpenKaliCli,
 }) => {
+  const [activeSection, setActiveSection] = useState<'ap-lab' | 'travel-router'>('ap-lab');
   const [config, setConfig] = useState<PineappleConfigOptions>(DEFAULT_PINEAPPLE_CONFIG);
   const [activeAssetTab, setActiveAssetTab] = useState<
     'setup' | 'hostapd' | 'dnsmasq' | 'network' | 'firewall' | 'karma' | 'wordlists'
@@ -98,28 +101,62 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => handleDownload('setup_platypi_openwrt.sh', assets.setupScriptSh)}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold tracking-wide transition shadow-lg shadow-[#0284C7]/25"
-            >
-              <Download className="w-4 h-4" />
-              Download All Scripts (.sh)
-            </button>
-            {onOpenKaliCli && (
-              <button
-                onClick={() => onOpenKaliCli('bash /tmp/setup_platypi_openwrt.sh')}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1E293B] hover:bg-[#334155] text-[#38BDF8] border border-[#0284C7]/40 text-xs font-semibold transition"
-              >
-                <Terminal className="w-4 h-4" />
-                Run in Kali CLI
-              </button>
+            {activeSection === 'ap-lab' && (
+              <>
+                <button
+                  onClick={() => handleDownload('setup_platypi_openwrt.sh', assets.setupScriptSh)}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold tracking-wide transition shadow-lg shadow-[#0284C7]/25"
+                >
+                  <Download className="w-4 h-4" />
+                  Download All Scripts (.sh)
+                </button>
+                {onOpenKaliCli && (
+                  <button
+                    onClick={() => onOpenKaliCli('bash /tmp/setup_platypi_openwrt.sh')}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1E293B] hover:bg-[#334155] text-[#38BDF8] border border-[#0284C7]/40 text-xs font-semibold transition"
+                  >
+                    <Terminal className="w-4 h-4" />
+                    Run in Kali CLI
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
       </div>
 
-      {/* Main Grid: Config Controls & Script Inspection */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Section Switcher */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1E293B] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveSection('ap-lab')}
+          className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition border ${
+            activeSection === 'ap-lab'
+              ? 'bg-[#0284C7]/20 border-[#0284C7] text-white'
+              : 'bg-[#0B1320] border-[#1E293B] text-[#94A3B8] hover:text-white hover:border-[#334155]'
+          }`}
+        >
+          <Radio className="w-4 h-4" />
+          AP &amp; Pineapple Lab
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('travel-router')}
+          className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition border ${
+            activeSection === 'travel-router'
+              ? 'bg-[#0284C7]/20 border-[#0284C7] text-white'
+              : 'bg-[#0B1320] border-[#1E293B] text-[#94A3B8] hover:text-white hover:border-[#334155]'
+          }`}
+        >
+          <Router className="w-4 h-4" />
+          Travel Router Setup
+        </button>
+      </div>
+
+      {activeSection === 'travel-router' ? (
+        <OpenWrtTravelRouterPanel onOpenKaliCli={onOpenKaliCli} />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Interactive Parameters (5 cols) */}
         <div className="lg:col-span-5 space-y-5">
           {/* Mode Selector Card */}
@@ -464,7 +501,8 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
             </div>
           )}
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

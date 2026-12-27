@@ -1,0 +1,47 @@
+name: Build PlatyPi OS Writable USB Image
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-platypi-writable-usb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout PlatyPi
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies and build PlatyPi
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Generate PlatyPi OS Writable USB image and kit
+        run: |
+          npx tsx -e "
+            import fs from 'node:fs';
+            import path from 'node:path';
+            import { buildLinuxBootableUsbImageSync, buildLinuxUsbKitZipSync } from './src/utils/linuxUsbImageBuilder.ts';
+            import { DEFAULT_LINUX_USB_CONFIG } from './src/utils/linuxUsbImageLogic.ts';
+            fs.mkdirSync('out', { recursive: true });
+            const img = buildLinuxBootableUsbImageSync({ config: DEFAULT_LINUX_USB_CONFIG, versionName: '1.1.0', rootDir: process.cwd() });
+            fs.writeFileSync(path.join('out', img.filename), img.gzippedBuffer);
+            const kit = buildLinuxUsbKitZipSync({ config: DEFAULT_LINUX_USB_CONFIG, versionName: '1.1.0', rootDir: process.cwd() });
+            fs.writeFileSync(path.join('out', kit.filename), kit.zipBuffer);
+          "
+          ls -lh out/
+
+      - name: Upload PlatyPi OS Writable USB Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlatyPi-OS-Writable-USB
+          if-no-files-found: error
+          path: out/*

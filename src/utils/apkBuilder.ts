@@ -536,6 +536,36 @@ export function buildAndroidManifestAxml(options: {
   pushEndTag('uses-permission');
 
   pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.CHANGE_NETWORK_STATE' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.CHANGE_WIFI_STATE' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.ACCESS_COARSE_LOCATION' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.ACCESS_FINE_LOCATION' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.BLUETOOTH_SCAN' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
+    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.BLUETOOTH_CONNECT' },
+  ]);
+  pushEndTag('uses-permission');
+
+  pushStartTag('uses-permission', [
     { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.READ_EXTERNAL_STORAGE' },
     { ns: ANDROID_NS, name: 'maxSdkVersion', type: 'int', value: 32 },
   ]);
@@ -678,6 +708,7 @@ export function buildUsbDeviceFilterXmlAxml(): Buffer {
   };
 
   const deviceRules: AxmlAttrSpec[][] = [
+    // USB Mass Storage (microSD / NVMe OTG readers)
     [{ ns: null, name: 'class', type: 'string', value: '8' }],
     // Ubertooth One operational (0x1D50:0x6002) & DFU (0x1D50:0x6003)
     [
@@ -688,12 +719,33 @@ export function buildUsbDeviceFilterXmlAxml(): Buffer {
       { ns: null, name: 'vendor-id', type: 'string', value: '7504' },
       { ns: null, name: 'product-id', type: 'string', value: '24579' },
     ],
-    // Heltec T114 v2 (0x239A)
+    // HackRF One (0x1D50:0x6089) & GreatFET / Yard Stick One (0x1D50:0xCC15)
+    [
+      { ns: null, name: 'vendor-id', type: 'string', value: '7504' },
+      { ns: null, name: 'product-id', type: 'string', value: '24713' },
+    ],
+    [
+      { ns: null, name: 'vendor-id', type: 'string', value: '7504' },
+      { ns: null, name: 'product-id', type: 'string', value: '52245' },
+    ],
+    // Realtek USB Wi-Fi adapters & RTL-SDR dongles (0x0BDA)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '3034' }],
+    // Qualcomm Atheros AR9271 / AR7015 USB Wi-Fi (0x0CF3)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '3315' }],
+    // MediaTek MT7612U / MT7961 / MT7921AU USB Wi-Fi (0x0E8D)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '3725' }],
+    // Ralink RT5370 / RT3070 / RT5572 USB Wi-Fi (0x148F)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '5263' }],
+    // Heltec T114 v2 / Adafruit nRF52840 (0x239A) & Nordic nRF52840 (0x1915)
     [{ ns: null, name: 'vendor-id', type: 'string', value: '9114' }],
-    // Biscuit & Biscuit Pro ESP32-S3 (0x303A) & USB-UART bridges (SiLabs 0x10C4, WCH 0x1A86)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '6421' }],
+    // Biscuit & Biscuit Pro ESP32-S3 (0x303A) & USB-UART bridges (SiLabs 0x10C4, WCH 0x1A86, FTDI 0x0403)
     [{ ns: null, name: 'vendor-id', type: 'string', value: '12346' }],
     [{ ns: null, name: 'vendor-id', type: 'string', value: '4292' }],
     [{ ns: null, name: 'vendor-id', type: 'string', value: '6790' }],
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '1027' }],
+    // u-blox GNSS/GPS receivers (0x1546)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '5446' }],
   ];
 
   pushStartTag('resources', []);

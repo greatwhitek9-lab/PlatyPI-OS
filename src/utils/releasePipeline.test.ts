@@ -524,5 +524,23 @@ describe('releasePipeline', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('includes bundled PDF manual and updated live host/download handlers in offline APK WebView assets', () => {
+    const repoRoot = process.cwd();
+    const assets = buildOfflineWebViewAssetsSync(repoRoot, {
+      versionName: '1.1.0-test',
+      versionCode: 99,
+      sourceFingerprint: 'test-fp',
+    });
+    const paths = assets.map((a) => a.path);
+    assert.ok(paths.includes('assets/www/PlatyPi-OS-1.1-User-Manual.pdf'));
+    const htmlEntry = assets.find((a) => a.path === 'assets/www/index.html');
+    assert.ok(htmlEntry);
+    const htmlStr = String(htmlEntry.content);
+    assert.match(htmlStr, /\/api\/manual\/pdf/);
+    assert.match(htmlStr, /\/api\/bug-bounty\/live-check/);
+    assert.match(htmlStr, /\/api\/host-link\/info/);
+    assert.match(htmlStr, /\/api\/electron-installer-kit/);
+  });
 });
 

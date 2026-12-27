@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   BookOpen,
   Bot,
   Check,
@@ -48,6 +49,13 @@ import {
   parseOllamaOverridesJson,
   PLATYPI_OLLAMA_OVERRIDES_STORAGE_KEY,
 } from '../utils/hybridRouterLogic';
+import { BugBountyLiveCheckPanel } from './BugBountyLiveCheckPanel';
+import {
+  buildBugBountyRecordFromLiveFinding,
+  buildLiveHeaderEvidenceText,
+  type LivePostureReport,
+  validateLiveTargetUrl,
+} from '../utils/bugBountyLiveCheck';
 
 interface BugBountyLabProps {
   activeCompanion: CompanionId;
@@ -65,7 +73,7 @@ interface BugBountyLabProps {
   onOpenLabTab?: (tab: 'guide' | 'defense' | 'assistant') => void;
 }
 
-type BountySectionView = 'workbench' | 'vault' | 'resources';
+type BountySectionView = 'workbench' | 'live' | 'vault' | 'resources';
 
 const AUTONOMOUS_PROMPT_PRESETS: Array<{
   label: string;
@@ -74,22 +82,22 @@ const AUTONOMOUS_PROMPT_PRESETS: Array<{
   asset: string;
 }> = [
   {
-    label: 'CORS Credentials Audit',
-    prompt: 'Analyze our authorized API endpoint CORS response headers and publish a remediation report.',
+    label: 'Live HTTPS Headers & CORS Audit',
+    prompt: 'Send a live passive GET request to inspect real HSTS, CSP, framing guards, cookie flags, and CORS headers.',
+    artifact: '',
+    asset: '',
+  },
+  {
+    label: 'Live Endpoint & security.txt Check',
+    prompt: 'Inspect RFC 9116 /.well-known/security.txt, HTTP redirect chain, and server header disclosure on an authorized public URL.',
+    artifact: '',
+    asset: '',
+  },
+  {
+    label: 'Triage Pasted HTTP Headers (Local)',
+    prompt: 'Analyze pasted HTTP response headers for unsafe CORS or missing security protections.',
     artifact: 'HTTP/1.1 200 OK\nAccess-Control-Allow-Origin: *\nAccess-Control-Allow-Credentials: true',
-    asset: 'https://api.platypi.local/v1/profile',
-  },
-  {
-    label: 'Missing Security Headers',
-    prompt: 'Inspect response headers for missing HSTS, CSP, or clickjacking protections and log finding.',
-    artifact: 'HTTP/1.1 200 OK\nContent-Type: application/json\nX-Powered-By: Express',
-    asset: 'https://staging.platypi.local/login',
-  },
-  {
-    label: 'BOLA / IDOR Check',
-    prompt: 'Triage cross-account resource ID access between owned Test Account A and Test Account B.',
-    artifact: 'GET /api/v1/invoices/1042 -> 200 OK returned under Test Account B token',
-    asset: 'https://app.platypi.local/api/v1/invoices/{id}',
+    asset: '',
   },
 ];
 
@@ -221,10 +229,10 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(BOUNTY_VULN_PLAYBOOKS[0].id);
 
   // Manual scope & report form
-  const [scopeTestCandidate, setScopeTestCandidate] = useState('https://api.platypi.local/v1/health');
+  const [scopeTestCandidate, setScopeTestCandidate] = useState('');
   const [cvssMetrics, setCvssMetrics] = useState<Cvss31Metrics>(DEFAULT_CVSS_METRICS);
   const [manualTitle, setManualTitle] = useState('');
-  const [manualAsset, setManualAsset] = useState('https://api.platypi.local/v1/items');
+  const [manualAsset, setManualAsset] = useState('');
   const [manualPlatform, setManualPlatform] = useState<BugBountyRecord['platform']>('HackerOne');
   const [manualCwe, setManualCwe] = useState('CWE-639');
   const [manualOwasp, setManualOwasp] = useState('OWASP API1:2023 · Broken Object Level Authorization');
@@ -345,6 +353,86 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
 
     setAutoRunning(true);
     try {
+      // If a public URL was supplied, run a real live passive HTTP check instead of scripted templates
+      const urlCheck = validateLiveTargetUrl(autoTargetAsset);
+      if (urlCheck.valid) {
+        const liveRes = await fetch('/api/bug-bounty/live-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: urlCheck.normalizedUrl,
+            authorizedConfirmed: true,
+            checkSecurityTxt: true,
+          }),
+        });
+        const liveJson = (await liveRes.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          report?: LivePostureReport;
+        } | null;
+
+        if (!liveRes.ok || !liveJson?.ok || !liveJson.report) {
+          setAutoError(liveJson?.error || `Live target check failed (HTTP ${liveRes.status}).`);
+          setAutoPipelineLog([
+            `1. Live target check attempted on ${urlCheck.normalizedUrl}`,
+            `2. Request failed: ${liveJson?.error || `HTTP ${liveRes.status}`}`,
+            '3. Zero fabricated findings were logged.',
+          ]);
+          return;
+        }
+
+        const report = liveJson.report;
+        setAutoArtifact(buildLiveHeaderEvidenceText(report.snapshot));
+        const liveRecords = report.findings.map((finding) =>
+          buildBugBountyRecordFromLiveFinding(report, finding, {
+            programName: workspace.scopeProgramName || report.snapshot.hostname,
+            platform: autoPlatform,
+            publishImmediately: autoPublishDirectly,
+          })
+        );
+
+        if (liveRecords.length > 0) {
+          setWorkspace((prev) => ({
+            ...prev,
+            bounties: [...liveRecords, ...prev.bounties],
+          }));
+        }
+
+        setAutoPipelineLog([
+          `1. Live GET -> ${report.snapshot.finalUrl} (HTTP ${report.snapshot.statusCode} ${report.snapshot.statusText}, ${report.snapshot.latencyMs}ms)`,
+          `2. Resolved IP(s) -> ${report.snapshot.resolvedIps.join(', ') || 'n/a'}`,
+          `3. security.txt -> ${report.snapshot.securityTxt.found ? 'Found' : `Not found (HTTP ${report.snapshot.securityTxt.statusCode ?? 'unreachable'})`}`,
+          `4. Posture Grade -> ${report.grade} (${report.score}/100) · ${report.findings.length} observed gap(s), ${report.passedChecks.length} passed check(s)`,
+          liveRecords.length > 0
+            ? `5. Logged ${liveRecords.length} live finding(s) into Bounty Vault`
+            : '5. Clean response — zero findings fabricated or logged',
+        ]);
+        setAutoStatusNote(
+          liveRecords.length > 0
+            ? `Live check completed on ${report.snapshot.hostname}: Grade ${report.grade} (${report.score}/100). Logged ${liveRecords.length} real observed gap(s).`
+            : `Live check completed on ${report.snapshot.hostname}: Grade ${report.grade} (${report.score}/100). All checked headers passed — no findings created.`
+        );
+        onEarnGuardedXp(
+          'tassiegotchi',
+          `bounty-live-${report.snapshot.hostname}`,
+          25,
+          'cooldown',
+          `Live target check (${report.snapshot.hostname})`,
+          20_000
+        );
+        return;
+      }
+
+      // Non-public target / pasted headers only: run local triage explicitly labeled as pasted-evidence analysis
+      if (!autoArtifact.trim()) {
+        setAutoError(
+          autoTargetAsset.trim() && !urlCheck.valid
+            ? `${urlCheck.reason} Alternatively, paste real HTTP response headers below to analyze them locally.`
+            : 'Enter a public http:// or https:// URL for a live scan, or paste actual response headers below to analyze locally (no scripted findings generated).'
+        );
+        return;
+      }
+
       const analysis = runAutonomousBountyAnalysis({
         prompt: autoPrompt,
         artifactText: autoArtifact,
@@ -405,7 +493,10 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
         ...prev,
         bounties: [finalRecord, ...prev.bounties],
       }));
-      setAutoPipelineLog(analysis.pipelineSteps);
+      setAutoPipelineLog([
+        '0. Mode -> Local pasted-evidence analysis (not a live network scan)',
+        ...analysis.pipelineSteps,
+      ]);
       setAutoStatusNote(analysis.tassieSummary);
 
       onEarnGuardedXp(
@@ -413,7 +504,7 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
         `bounty-auto-${finalRecord.cweId}`,
         25,
         'cooldown',
-        `Automated Bug Bounty triage (${finalRecord.cweId})`,
+        `Authorized evidence triage (${finalRecord.cweId})`,
         20_000
       );
     } finally {
@@ -450,7 +541,7 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
       activePlaybook.verificationSignals.map((s, idx) => `${idx + 1}. ${s}`).join('\n')
     );
     setManualImpact(
-      `${activePlaybook.owaspCategory} (${activePlaybook.cweId}) confirmed under controlled synthetic test accounts.`
+      `${activePlaybook.owaspCategory} (${activePlaybook.cweId}) verified using isolated authorized test accounts.`
     );
     setManualRemediation(activePlaybook.remediationSnippet);
     setManualStatus('Collected');
@@ -663,6 +754,21 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={sectionView === 'live'}
+              onClick={() => setSectionView('live')}
+              data-testid="bounty-live-tab"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sectionView === 'live'
+                  ? 'bg-[#0F766E] text-white border border-[#14B8A6]'
+                  : 'text-[#5EEAD4] hover:text-white'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+              Live Target Check
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={sectionView === 'vault'}
               onClick={() => setSectionView('vault')}
               data-testid="bounty-vault-tab"
@@ -815,14 +921,14 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
 
                 <div>
                   <label htmlFor="auto-target-asset" className="block text-xs text-[#94A3B8] mb-1">
-                    In-Scope Asset / Endpoint
+                    Live Public Target URL (runs real HTTP GET via backend)
                   </label>
                   <input
                     id="auto-target-asset"
                     type="text"
                     value={autoTargetAsset}
                     onChange={(e) => setAutoTargetAsset(e.target.value)}
-                    placeholder="https://api.authorized-program.local/v1/..."
+                    placeholder="https://example.com"
                     className="w-full px-3 py-2 rounded-lg bg-[#0B0F14] border border-[#2A3746] text-xs font-mono text-[#F8FAFC]"
                   />
                 </div>
@@ -836,21 +942,21 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
                     rows={3}
                     value={autoPrompt}
                     onChange={(e) => setAutoPrompt(e.target.value)}
-                    placeholder="Example: Check CORS headers and missing HSTS/CSP on our authorized staging endpoint..."
+                    placeholder="Example: Run a live passive header & CORS audit against our public endpoint..."
                     className="w-full px-3 py-2 rounded-lg bg-[#0B0F14] border border-[#2A3746] text-xs text-[#F8FAFC] leading-relaxed"
                   />
                 </div>
 
                 <div>
                   <label htmlFor="auto-artifact-input" className="block text-xs text-[#94A3B8] mb-1">
-                    Optional Response Headers / Config Excerpt (Analyzed Locally)
+                    Optional Pasted HTTP Headers (populated automatically from live scans, or paste manually)
                   </label>
                   <textarea
                     id="auto-artifact-input"
                     rows={3}
                     value={autoArtifact}
                     onChange={(e) => setAutoArtifact(e.target.value)}
-                    placeholder="Paste HTTP headers, redacted JSON response, or route notes..."
+                    placeholder="Leave blank when running a live target URL scan above..."
                     className="w-full px-3 py-2 rounded-lg bg-[#0B0F14] border border-[#2A3746] text-xs font-mono text-[#CBD5E1]"
                   />
                 </div>
@@ -1206,7 +1312,7 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
                       type="text"
                       value={scopeTestCandidate}
                       onChange={(e) => setScopeTestCandidate(e.target.value)}
-                      placeholder="https://api.platypi.local/v1/users"
+                      placeholder="https://api.example.com/v1/users"
                       className="w-full px-3 py-2 rounded-lg bg-[#0B0F14] border border-[#2A3746] text-xs font-mono text-[#F8FAFC]"
                     />
                   </div>
@@ -1763,6 +1869,21 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
             </span>
           </div>
         </section>
+      )}
+
+      {/* SECTION 4: LIVE PASSIVE TARGET CHECK */}
+      {sectionView === 'live' && (
+        <BugBountyLiveCheckPanel
+          programName={workspace.scopeProgramName}
+          defaultPlatform={autoPlatform}
+          onLogRecords={(records) => {
+            setWorkspace((prev) => ({
+              ...prev,
+              bounties: [...records, ...prev.bounties],
+            }));
+          }}
+          onOpenVault={() => setSectionView('vault')}
+        />
       )}
     </div>
   );

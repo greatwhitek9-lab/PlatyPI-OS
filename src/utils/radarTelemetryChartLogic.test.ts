@@ -101,17 +101,18 @@ test('computeTelemetrySample tracks live RF detections and capture density withi
   assert.ok(livePoint.peakStrengthDbm >= livePoint.signalStrengthDbm);
   assert.equal(livePoint.dominantFrequencyMhz, 5180);
 
-  const burstPoint = computeTelemetrySample({
+  const idlePoint = computeTelemetrySample({
     timestampMs: 1_765_590_001_000,
     tickIndex: 6,
     bandFilter: 'all',
-    fusedDetections: [SAMPLE_LIVE_DETECTION],
+    fusedDetections: [],
     areaAircraft: [],
-    captures: SAMPLE_CAPTURES,
+    captures: [],
     continuousSweepCount: 2,
     burstBoost: 0.9,
   });
-  assert.ok(burstPoint.packetDensityPps > livePoint.packetDensityPps, 'Burst sweep should visibly increase packet density');
+  assert.equal(idlePoint.packetDensityPps, 0, 'Idle receiver with zero signals must report 0 PPS');
+  assert.equal(idlePoint.signalStrengthDbm, idlePoint.noiseFloorDbm, 'Idle receiver must stay at noise floor');
 });
 
 test('rolling window enforcement, summary aggregation, and band distribution stay consistent', () => {

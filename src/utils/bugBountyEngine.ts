@@ -553,36 +553,7 @@ Please let us know when a fix is ready for retest verification.`,
   },
 ];
 
-export const INITIAL_BUG_BOUNTIES: BugBountyRecord[] = [
-  {
-    id: 'bounty-seed-local-1',
-    title: 'Review CORS & Security Header Hardening on Local Lab API',
-    programName: 'PlatyPi Local Study Range',
-    platform: 'Private VDP / Lab',
-    targetAsset: 'http://localhost:3000/api/pi5-runtime/telemetry',
-    cweId: 'CWE-693',
-    owaspCategory: 'OWASP A05:2021 · Security Misconfiguration',
-    cvssVector: 'CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N',
-    cvssScore: 3.1,
-    severity: 'Low',
-    status: 'Collected',
-    modeCreated: 'guided',
-    summary:
-      'Baseline audit checklist entry verifying that local Raspberry Pi 5 runtime endpoints send X-Content-Type-Options: nosniff, Referrer-Policy, and restrictive Permissions-Policy.',
-    reproductionSteps: [
-      'Run `curl -sI http://127.0.0.1:3000/api/health` on the local PlatyPi host.',
-      'Confirm security headers `X-Content-Type-Options: nosniff` and `Referrer-Policy` are present.',
-      'Verify sensitive LAN/SSH helpers are gated behind explicit local host checks.',
-    ],
-    impactSummary:
-      'Ensures local Pi 5 companion routes cannot be MIME-sniffed or abused from untrusted browser contexts.',
-    remediationAdvice:
-      'Keep Express middleware setting `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and strict localhost/LAN binding.',
-    estimatedRewardUsd: 150,
-    createdAt: '2026-12-16T08:00:00.000Z',
-    updatedAt: '2026-12-16T08:00:00.000Z',
-  },
-];
+export const INITIAL_BUG_BOUNTIES: BugBountyRecord[] = [];
 
 export interface AutonomousAnalysisInput {
   prompt: string;
@@ -793,9 +764,9 @@ export function formatBountyMarkdownReport(bounty: BugBountyRecord): string {
 export function createInitialBountyWorkspaceState(): BugBountyWorkspaceState {
   return {
     preferredMode: 'guided',
-    scopeProgramName: 'PlatyPi Local Study Range',
-    inScopeRulesText: 'localhost\n127.0.0.1\n*.platypi.local',
-    outOfScopeRulesText: 'prod-payments.example.com\n*.thirdparty-cdn.net',
+    scopeProgramName: 'Authorized Bug Bounty Scope',
+    inScopeRulesText: 'example.com\n*.example.com',
+    outOfScopeRulesText: '',
     bounties: [...INITIAL_BUG_BOUNTIES],
     completedGuideSteps: [],
     activeGuidePhase: 1,

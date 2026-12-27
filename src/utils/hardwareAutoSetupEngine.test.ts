@@ -147,3 +147,28 @@ test('scanAllHostAttachedHardware returns array of results on host bus scan with
   const results = await scanAllHostAttachedHardware({ targetOs: 'pi-os' });
   assert.ok(Array.isArray(results));
 });
+
+test('sdr-pandwarf profile matches CC1111 USB IDs and defaults to passive Sub-1 GHz inspection', () => {
+  const profile = resolveSetupProfileForItem('sdr-pandwarf');
+  assert.equal(profile.itemId, 'sdr-pandwarf');
+  assert.equal(profile.driverId, 'pandwarf-cc1111');
+  assert.equal(profile.category, 'sdr');
+  assert.equal(profile.defaultMode, 'subghz-rx-audit');
+
+  const hit = matchProfileInBusLines(
+    profile,
+    ['Bus 001 Device 007: ID 1d50:60ff OpenMoko, Inc. PandwaRF'],
+    []
+  );
+  assert.equal(hit.detected, true);
+  assert.equal(hit.via, 'usb');
+
+  const fallback = resolveSetupProfileForItem({
+    id: 'custom-pandwarf',
+    name: 'PandwaRF Marauder',
+    chipset: 'TI CC1111',
+    category: 'sdr',
+  });
+  assert.equal(fallback.driverId, 'pandwarf-cc1111');
+});
+

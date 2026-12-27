@@ -30,6 +30,7 @@ import {
 } from '../utils/driverManagerEngine';
 import { downloadTextFile } from '../utils/browserDownload';
 import { T114Uf2WebFlasherPanel } from './T114Uf2WebFlasherPanel';
+import { AndroidOtgHardwarePanel } from './AndroidOtgHardwarePanel';
 
 export interface DriverManagerLabProps {
   onOpenBleAudioTab?: () => void;
@@ -940,6 +941,15 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
           )}
         </aside>
       </div>
+
+      {/* Android Standalone Online + USB-C OTG Hardware Adapter Panel */}
+      <AndroidOtgHardwarePanel
+        onSelectMatchedDriver={(driverId) => {
+          handleSelectDriver(driverId);
+          setCategory('all');
+          setWindowsOnlyFilter(false);
+        }}
+      />
     </div>
   );
 };

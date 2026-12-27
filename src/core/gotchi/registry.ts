@@ -23,6 +23,7 @@ import {
   type Cvss31Metrics,
   type Cvss31Result,
 } from '../../utils/bugBountyEngine';
+import { calculateCidrTopology } from '../../utils/gotchiLiveExecutor';
 
 export interface GeneralSdrSpecialty {
   classifyBand: (frequencyLabel: string) => ProtocolCategory;
@@ -279,8 +280,12 @@ export const cassogotchiModule: GotchiAgentModule<NetworkPentestSpecialty> = {
     ],
   },
   specialty: {
-    auditSubnetTopology(_cidr: string) {
-      return { subnets: 4, usableHosts: 254 };
+    auditSubnetTopology(cidr: string) {
+      const calc = calculateCidrTopology(cidr);
+      return {
+        subnets: calc.valid ? calc.recommendedSubnets : 0,
+        usableHosts: calc.valid ? calc.usableHosts : 0,
+      };
     },
     lintRouterConfig(config: string) {
       const issues: string[] = [];
@@ -306,8 +311,12 @@ export const netgotchiModule: GotchiAgentModule<NetworkPentestSpecialty> = {
     ],
   },
   specialty: {
-    auditSubnetTopology(_cidr: string) {
-      return { subnets: 4, usableHosts: 254 };
+    auditSubnetTopology(cidr: string) {
+      const calc = calculateCidrTopology(cidr);
+      return {
+        subnets: calc.valid ? calc.recommendedSubnets : 0,
+        usableHosts: calc.valid ? calc.usableHosts : 0,
+      };
     },
     lintRouterConfig(config: string) {
       const issues: string[] = [];

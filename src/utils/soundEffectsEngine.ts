@@ -17,7 +17,9 @@ export type SoundCueId =
   | 'drill-complete'
   | 'radar-sweep-contact'
   | 'radar-warning-elevated'
-  | 'radar-warning-critical';
+  | 'radar-warning-critical'
+  | 'os-boot-chime'
+  | 'os-unlock-chime';
 
 export interface SoundEffectsPreferences {
   enabled: boolean;
@@ -273,6 +275,28 @@ export const SOUND_CUE_PRESETS: Record<SoundCueId, SoundCuePreset> = {
       { offsetSec: 0, durationSec: 0.095, freqHz: 1120, type: 'sawtooth', peakGain: 0.11, filterCutoffHz: 2400 },
       { offsetSec: 0.135, durationSec: 0.095, freqHz: 840, type: 'sawtooth', peakGain: 0.105, filterCutoffHz: 2100 },
       { offsetSec: 0.27, durationSec: 0.15, freqHz: 1180, type: 'sawtooth', peakGain: 0.12, filterCutoffHz: 2600 },
+    ],
+  },
+  'os-boot-chime': {
+    id: 'os-boot-chime',
+    category: 'companion-care',
+    label: 'PlatyPi OS Boot Startup Chime',
+    notes: [
+      { offsetSec: 0, durationSec: 0.22, freqHz: 261.63, type: 'triangle', peakGain: 0.11, filterCutoffHz: 1600 },
+      { offsetSec: 0.09, durationSec: 0.22, freqHz: 392.0, type: 'triangle', peakGain: 0.11, filterCutoffHz: 1850 },
+      { offsetSec: 0.2, durationSec: 0.26, freqHz: 523.25, type: 'sine', peakGain: 0.12 },
+      { offsetSec: 0.34, durationSec: 0.32, freqHz: 659.25, type: 'triangle', peakGain: 0.11, filterCutoffHz: 2400 },
+      { offsetSec: 0.46, durationSec: 0.55, freqHz: 783.99, endFreqHz: 1046.5, type: 'sine', peakGain: 0.125 },
+    ],
+  },
+  'os-unlock-chime': {
+    id: 'os-unlock-chime',
+    category: 'companion-care',
+    label: 'PlatyPi Desktop Unlock Chime',
+    notes: [
+      { offsetSec: 0, durationSec: 0.09, freqHz: 523.25, type: 'triangle', peakGain: 0.1, filterCutoffHz: 2200 },
+      { offsetSec: 0.08, durationSec: 0.1, freqHz: 659.25, type: 'triangle', peakGain: 0.105, filterCutoffHz: 2400 },
+      { offsetSec: 0.16, durationSec: 0.24, freqHz: 987.77, type: 'sine', peakGain: 0.12 },
     ],
   },
 };

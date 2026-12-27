@@ -25,7 +25,9 @@ import {
 } from 'lucide-react';
 import {
   buildPi5ConnectionStatusSummary,
+  DEFAULT_LINUX_LINK_HOST,
   DEFAULT_WINDOWS_LINK_HOST,
+  resolveHostLinkTargetKind,
   type HostLinkTargetKind,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
@@ -33,12 +35,15 @@ import {
 } from '../utils/pi5SshLinkEngine';
 import {
   buildHeadlessPi5Commands,
+  buildLinuxOnTheGoCommands,
   buildTermuxHeadlessSetupScript,
   buildWindowsOnTheGoCommands,
   HEADLESS_LAB_SHORTCUTS,
+  HEADLESS_LINUX_CHECKLIST,
   HEADLESS_PI5_CHECKLIST,
   HEADLESS_TRANSPORT_PRESETS,
   HEADLESS_WINDOWS_CHECKLIST,
+  LINUX_TRANSPORT_PRESETS,
   PHONE_DISPLAY_PROFILES,
   resolveLivePi5ScreenAvailability,
   WINDOWS_TRANSPORT_PRESETS,
@@ -88,10 +93,16 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
   targetKind,
 }) => {
   const isWin = targetKind === 'windows';
-  const isFirst = isWin ? activeHost === '192.168.137.1' : activeHost === '10.55.0.1';
-  const isSecond = isWin
-    ? activeHost.startsWith('100.') || activeHost.endsWith('.ts.net')
-    : activeHost === '10.42.0.1';
+  const isLinux = targetKind === 'linux';
+  const isFirst = isWin
+    ? activeHost === '192.168.137.1'
+    : isLinux
+      ? activeHost === 'kali.local'
+      : activeHost === '10.55.0.1';
+  const isSecond =
+    isWin || isLinux
+      ? activeHost.startsWith('100.') || activeHost.endsWith('.ts.net')
+      : activeHost === '10.42.0.1';
   const isThird = !isFirst && !isSecond;
 
   return (
@@ -104,37 +115,39 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
         role="img"
         aria-label={
           isWin
-            ? 'Connection diagram showing Windows PC running PlatyPi OS linked to Android phone via Mobile Hotspot, Tailscale VPN, or LAN Wi-Fi'
-            : 'Visual wiring diagram showing power to Raspberry Pi 5 and phone link over USB-C Direct, Wi-Fi Hotspot, or LAN'
+            ? 'Dual-display diagram showing Windows PC monitor active alongside paired Android phone touchscreen'
+            : isLinux
+              ? 'Dual-display diagram showing Linux workstation monitor active alongside paired Android phone touchscreen'
+              : 'Dual-display diagram showing Pi 5 local touchscreen or headless host linked to Android phone touchscreen'
         }
         className="w-full h-auto block"
       >
-        {/* Left Node: Power (Pi 5) or Internet/VPN (Windows) */}
+        {/* Left Node: Local Monitor/Touchscreen (Dual Display Always Active) */}
         <rect x="8" y="34" width="84" height="48" rx="8" fill="#11161D" stroke="#334155" strokeWidth="1.5" />
-        <text x="50" y="54" textAnchor="middle" fill="#F8FAFC" fontSize="10" fontWeight="700" fontFamily="monospace">
-          {isWin ? '4G / 5G' : 'USB-C PD'}
+        <text x="50" y="54" textAnchor="middle" fill="#F8FAFC" fontSize="9.5" fontWeight="700" fontFamily="monospace">
+          {isWin ? 'PC Monitor' : isLinux ? 'Linux Screen' : 'Pi 5 Screen'}
         </text>
-        <text x="50" y="69" textAnchor="middle" fill={isWin ? '#38BDF8' : '#F59E0B'} fontSize="9" fontFamily="monospace">
-          {isWin ? 'On the Go' : '5V / 5A'}
+        <text x="50" y="69" textAnchor="middle" fill="#5EEAD4" fontSize="8.5" fontFamily="monospace">
+          Stays Active
         </text>
 
-        <line x1="92" y1="58" x2="128" y2="58" stroke={isWin ? '#38BDF8' : '#F59E0B'} strokeWidth="2" strokeDasharray="4 3" />
-        <polygon points="128,54 136,58 128,62" fill={isWin ? '#38BDF8' : '#F59E0B'} />
+        <line x1="92" y1="58" x2="128" y2="58" stroke="#5EEAD4" strokeWidth="2" strokeDasharray="4 3" />
+        <polygon points="128,54 136,58 128,62" fill="#5EEAD4" />
 
         {/* Center Host Box */}
         <rect x="136" y="18" width="128" height="80" rx="10" fill="#0D191B" stroke="#14B8A6" strokeWidth="1.8" />
         <text x="200" y="42" textAnchor="middle" fill="#5EEAD4" fontSize="11" fontWeight="700" fontFamily="monospace">
-          {isWin ? 'Windows PC' : 'Raspberry Pi 5'}
+          {isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Raspberry Pi 5'}
         </text>
         <text x="200" y="57" textAnchor="middle" fill="#CBD5E1" fontSize="9" fontFamily="monospace">
-          {isWin ? 'PlatyPi.exe · :3000' : 'PlatyPi OS · SSH :22'}
+          {isWin ? 'PlatyPi.exe · :3000' : isLinux ? 'Kali/Parrot · :3000' : 'PlatyPi OS · SSH :22'}
         </text>
         <text x="200" y="72" textAnchor="middle" fill="#94A3B8" fontSize="8.5" fontFamily="monospace">
-          {isWin ? 'LAN Access ON' : 'No HDMI Needed'}
+          Dual-Display Bridge
         </text>
         <rect x="164" y="80" width="72" height="12" rx="4" fill="#11161D" stroke="#24303D" />
         <text x="200" y="89" textAnchor="middle" fill="#38BDF8" fontSize="7.5" fontFamily="monospace">
-          {isWin ? 'Win 10 / 11 x64' : 'microSD / NVMe'}
+          {isWin ? 'Win 10 / 11 x64' : isLinux ? 'Linux x64 / ARM' : 'HDMI / DSI + App'}
         </text>
 
         {/* 3 Link Paths with generous spacing */}
@@ -147,7 +160,7 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
           strokeWidth={isFirst ? 2.8 : 1.3}
         />
         <text x="322" y="27" textAnchor="middle" fill={isFirst ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isFirst ? '700' : '400'} fontFamily="monospace">
-          {isWin ? 'Hotspot .137.1' : 'USB-C 10.55.0.1'}
+          {isWin ? 'Hotspot .137.1' : isLinux ? 'LAN kali.local' : 'USB-C 10.55.0.1'}
         </text>
 
         <line
@@ -160,7 +173,7 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
           strokeDasharray="4 3"
         />
         <text x="322" y="51" textAnchor="middle" fill={isSecond ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isSecond ? '700' : '400'} fontFamily="monospace">
-          {isWin ? 'Tailscale 100.x' : 'Wi-Fi 10.42.0.1'}
+          {isWin || isLinux ? 'Tailscale 100.x' : 'Wi-Fi 10.42.0.1'}
         </text>
 
         <line
@@ -173,7 +186,7 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
           strokeDasharray="2 3"
         />
         <text x="322" y="96" textAnchor="middle" fill={isThird ? '#5EEAD4' : '#64748B'} fontSize="8" fontWeight={isThird ? '700' : '400'} fontFamily="monospace">
-          {isWin ? 'LAN desktop.local' : 'LAN platypi.local'}
+          {isWin ? 'LAN desktop.local' : isLinux ? 'Hotspot 10.42.0.1' : 'LAN platypi.local'}
         </text>
 
         {/* Android Phone Touchscreen */}
@@ -183,7 +196,7 @@ const HeadlessWiringDiagram: React.FC<{ activeHost: string; targetKind: HostLink
           Android Phone
         </text>
         <text x="431" y="66" textAnchor="middle" fill="#CBD5E1" fontSize="8" fontFamily="monospace">
-          {isWin ? 'On-the-Go UI' : 'Touch Display'}
+          2nd Touch Screen
         </text>
         <circle cx="431" cy="89" r="2.2" fill="#64748B" />
       </svg>
@@ -233,10 +246,11 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
 
   if (!open) return null;
 
-  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  const targetKind: HostLinkTargetKind = resolveHostLinkTargetKind(config.targetKind);
   const isWin = targetKind === 'windows';
-  const deviceLabel = isWin ? 'Windows PC' : 'Raspberry Pi 5';
-  const deviceShort = isWin ? 'Windows PC' : 'Pi 5';
+  const isLinux = targetKind === 'linux';
+  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Raspberry Pi 5';
+  const deviceShort = isWin ? 'Windows PC' : isLinux ? 'Linux' : 'Pi 5';
   const activeHost = presence?.host || config.host;
   const activeSshUser = presence?.sshUser || config.sshUser;
   const activeSshPort = presence?.sshPort || config.sshPort;
@@ -258,7 +272,11 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
     httpPort: config.httpPort,
   });
 
-  const transportPresets = isWin ? WINDOWS_TRANSPORT_PRESETS : HEADLESS_TRANSPORT_PRESETS;
+  const transportPresets = isWin
+    ? WINDOWS_TRANSPORT_PRESETS
+    : isLinux
+      ? LINUX_TRANSPORT_PRESETS
+      : HEADLESS_TRANSPORT_PRESETS;
   const selectedTransport =
     transportPresets.find((t) => t.host === config.host) || transportPresets[0];
 
@@ -273,14 +291,25 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
         sshPort: activeSshPort,
         httpPort: activeHttpPort,
       })
-    : buildHeadlessPi5Commands({
-        host: activeHost,
-        sshUser: activeSshUser,
-        sshPort: activeSshPort,
-        httpPort: activeHttpPort,
-      });
+    : isLinux
+      ? buildLinuxOnTheGoCommands({
+          host: activeHost,
+          sshUser: activeSshUser,
+          sshPort: activeSshPort,
+          httpPort: activeHttpPort,
+        })
+      : buildHeadlessPi5Commands({
+          host: activeHost,
+          sshUser: activeSshUser,
+          sshPort: activeSshPort,
+          httpPort: activeHttpPort,
+        });
 
-  const checklist = isWin ? HEADLESS_WINDOWS_CHECKLIST : HEADLESS_PI5_CHECKLIST;
+  const checklist = isWin
+    ? HEADLESS_WINDOWS_CHECKLIST
+    : isLinux
+      ? HEADLESS_LINUX_CHECKLIST
+      : HEADLESS_PI5_CHECKLIST;
 
   const termuxScript = buildTermuxHeadlessSetupScript({
     host: activeHost,
@@ -295,13 +324,28 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
       onUpdateConfig({
         targetKind: 'windows',
         host: DEFAULT_WINDOWS_LINK_HOST,
-        sshUser: config.sshUser === 'platypi' ? 'Administrator' : config.sshUser,
+        sshUser:
+          config.sshUser === 'platypi' || config.sshUser === 'kali'
+            ? 'Administrator'
+            : config.sshUser,
+      });
+    } else if (nextTarget === 'linux') {
+      onUpdateConfig({
+        targetKind: 'linux',
+        host: DEFAULT_LINUX_LINK_HOST,
+        sshUser:
+          config.sshUser === 'platypi' || config.sshUser === 'Administrator'
+            ? 'kali'
+            : config.sshUser,
       });
     } else {
       onUpdateConfig({
         targetKind: 'pi5',
         host: '10.42.0.1',
-        sshUser: config.sshUser === 'Administrator' ? 'platypi' : config.sshUser,
+        sshUser:
+          config.sshUser === 'Administrator' || config.sshUser === 'kali'
+            ? 'platypi'
+            : config.sshUser,
       });
     }
   };
@@ -367,7 +411,7 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                 id="pi5-phone-screen-title"
                 className="text-sm sm:text-base font-display font-bold text-[#F8FAFC] whitespace-nowrap truncate"
               >
-                {isWin ? 'Windows PC Phone Screen' : 'Pi 5 Phone Screen'}
+                {isWin ? 'Windows PC Phone Screen' : isLinux ? 'Linux Host Phone Screen' : 'Pi 5 Phone Screen'}
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -380,8 +424,8 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                   type="button"
                   data-testid="phone-screen-target-pi5"
                   onClick={() => handleSwitchTarget('pi5')}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                    !isWin ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
+                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                    targetKind === 'pi5' ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Server className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -391,12 +435,23 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                   type="button"
                   data-testid="phone-screen-target-windows"
                   onClick={() => handleSwitchTarget('windows')}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                     isWin ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Laptop className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>Windows PC</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="phone-screen-target-linux"
+                  onClick={() => handleSwitchTarget('linux')}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                    isLinux ? 'bg-[#14B8A6] text-[#042F2E]' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Terminal className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Linux</span>
                 </button>
               </div>
               <span
@@ -814,7 +869,13 @@ export const Pi5PhoneDisplayConsole: React.FC<Pi5PhoneDisplayConsoleProps> = ({
                 onClick={() => setShowChecklist((v) => !v)}
                 className="w-full min-h-[40px] px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-200 hover:bg-[#11161D]"
               >
-                <span>{isWin ? 'Windows PC On-the-Go Checklist' : 'No-Screen Pi 5 Setup Checklist'}</span>
+                <span>
+                  {isWin
+                    ? 'Windows PC Dual-Display Checklist'
+                    : isLinux
+                      ? 'Linux Dual-Display Checklist'
+                      : 'Pi 5 Dual / Headless Display Checklist'}
+                </span>
                 <span className="font-mono text-[10px] text-[#5EEAD4]">
                   {showChecklist ? 'Hide' : 'Show'}
                 </span>

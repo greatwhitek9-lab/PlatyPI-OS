@@ -109,7 +109,7 @@ export function resolveHybridConnectivity(input: {
   return {
     mode: 'offline-local',
     apiBaseUrl: null,
-    label: 'Cell / Wi-Fi Ready — Set Server URL or Link Pi 5 for Live Cloud Sync',
+    label: 'Online — Standalone Phone Wi-Fi / Cell + USB OTG Ready',
     isOnline: true,
   };
 }

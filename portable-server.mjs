@@ -583,6 +583,77 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (method === 'GET' && pathname === '/api/os/boot-config') {
+      const candidatePaths = [
+        path.join(__dirname, 'platypi_os', 'desktop-boot.json'),
+        path.resolve(__dirname, '..', 'platypi_os', 'desktop-boot.json'),
+        path.resolve(__dirname, '..', 'platypi_win', 'desktop-boot.json'),
+        '/boot/firmware/platypi_os/desktop-boot.json',
+        '/opt/platypi/platypi_os/desktop-boot.json',
+      ];
+      let resolvedSource = 'default';
+      let rawCfg = {};
+      for (const candidate of candidatePaths) {
+        try {
+          if (fs.existsSync(candidate)) {
+            rawCfg = JSON.parse(fs.readFileSync(candidate, 'utf8')) || {};
+            resolvedSource = candidate;
+            break;
+          }
+        } catch {}
+      }
+      const hasValidHash =
+        typeof rawCfg.passwordHashHex === 'string' && /^[0-9a-f]{64}$/i.test(rawCfg.passwordHashHex);
+      const hasValidSalt =
+        typeof rawCfg.passwordSaltHex === 'string' && /^[0-9a-f]{32}$/i.test(rawCfg.passwordSaltHex);
+      const passwordProtectEnabled = Boolean(
+        rawCfg.passwordProtectEnabled && hasValidHash && hasValidSalt
+      );
+      const theme =
+        rawCfg.bootSplashTheme === 'holo-bill' || rawCfg.bootSplashTheme === 'arcade-grid'
+          ? rawCfg.bootSplashTheme
+          : 'cyber-rain';
+      const autoLockNum = Number(rawCfg.autoLockMinutes);
+      const autoLockMinutes =
+        autoLockNum === 0 || autoLockNum === 5 || autoLockNum === 15 || autoLockNum === 30
+          ? autoLockNum
+          : 15;
+      return sendJson(res, 200, {
+        ok: true,
+        source: resolvedSource,
+        bootConfig: {
+          schema: 'platypi.desktop-boot.v1',
+          bootSplashEnabled:
+            typeof rawCfg.bootSplashEnabled === 'boolean' ? rawCfg.bootSplashEnabled : true,
+          bootSplashDurationMs: Number.isFinite(Number(rawCfg.bootSplashDurationMs))
+            ? Math.max(1200, Math.min(8000, Math.round(Number(rawCfg.bootSplashDurationMs))))
+            : 2800,
+          bootSplashTheme: theme,
+          passwordProtectEnabled,
+          passwordHashHex: passwordProtectEnabled ? rawCfg.passwordHashHex.toLowerCase() : null,
+          passwordSaltHex: passwordProtectEnabled ? rawCfg.passwordSaltHex.toLowerCase() : null,
+          passwordIterations:
+            Number.isFinite(Number(rawCfg.passwordIterations)) &&
+            Number(rawCfg.passwordIterations) >= 100000
+              ? Math.min(500000, Math.round(Number(rawCfg.passwordIterations)))
+              : 100000,
+          passwordHint:
+            typeof rawCfg.passwordHint === 'string'
+              ? rawCfg.passwordHint.replace(/[\r\n\t\0<>]/g, ' ').trim().slice(0, 64)
+              : '',
+          autoLockMinutes,
+          persistentMemoryEnabled:
+            typeof rawCfg.persistentMemoryEnabled === 'boolean'
+              ? rawCfg.persistentMemoryEnabled
+              : true,
+          generatedAtIso:
+            typeof rawCfg.generatedAtIso === 'string'
+              ? rawCfg.generatedAtIso
+              : new Date().toISOString(),
+        },
+      });
+    }
+
     if (method === 'GET' && pathname === '/api/pi5-os/repos-status') {
       const kaliListPath = '/etc/apt/sources.list.d/platypi-kali.list';
       const parrotListPath = '/etc/apt/sources.list.d/platypi-parrot.list';

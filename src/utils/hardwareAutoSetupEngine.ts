@@ -19,6 +19,8 @@ export type HardwareTaskModeId =
   | 'passive-ble'
   | 'iq-rx'
   | 'adsb-1090'
+  | 'subghz-rx-audit'
+  | 'ble-control-link'
   | 'serial-bridge'
   | 'gnss-nmea'
   | 'nfc-poll'
@@ -164,6 +166,23 @@ const SDR_MODES: HardwareModeOption[] = [
     shortLabel: 'ADS-B 1090',
     description: 'Prepares SDR gain/tuning pipeline for live aircraft transponder telemetry in Radar Skymap.',
     cliPreview: 'dump1090 --interactive || rtl_433 -f 915M',
+  },
+];
+
+const PANDWARF_MODES: HardwareModeOption[] = [
+  {
+    id: 'subghz-rx-audit',
+    label: 'Passive Sub-1 GHz Inspection (315/433/868/915 MHz)',
+    shortLabel: 'Sub-GHz Rx',
+    description: 'Verifies USB udev access (1d50:60ff / 1d50:605b / 0451:4715) and PyUSB readiness for authorized ASK/OOK/FSK/MSK signal timing analysis.',
+    cliPreview: 'lsusb | grep -iE "1d50:(60ff|605b|6048|6047)|0451:4715"',
+  },
+  {
+    id: 'ble-control-link',
+    label: 'BLE Host Control Link Check',
+    shortLabel: 'BLE Link',
+    description: 'Checks onboard Bluetooth host readiness when pairing PandwaRF wirelessly alongside USB transport.',
+    cliPreview: 'bluetoothctl list && hciconfig -a',
   },
 ];
 
@@ -460,6 +479,20 @@ export const HARDWARE_SETUP_PROFILES: Record<string, HardwareAutoSetupProfile> =
     availableModes: SDR_MODES,
     taskSummary: '1 MHz–6 GHz wideband SDR inspection',
   },
+  'sdr-pandwarf': {
+    itemId: 'sdr-pandwarf',
+    driverId: 'pandwarf-cc1111',
+    category: 'sdr',
+    displayName: 'PandwaRF (Classic / Rogue / Marauder)',
+    chipset: 'TI CC1111 + BLE',
+    usbIds: ['1d50:60ff', '1d50:605b', '1d50:6048', '1d50:6047', '0451:4715'],
+    pciMatchHints: [],
+    usbMatchHints: ['pandwarf', 'gollumrf', 'cc1111', 'rfcat', '1d50:60ff', '1d50:605b', '0451:4715'],
+    kernelModules: ['usbcore'],
+    defaultMode: 'subghz-rx-audit',
+    availableModes: PANDWARF_MODES,
+    taskSummary: 'Authorized Sub-1 GHz (300–928 MHz) ASK/OOK/FSK/MSK signal inspection and BLE link setup',
+  },
   'mcu-pi5': {
     itemId: 'mcu-pi5',
     driverId: null,
@@ -577,6 +610,8 @@ export function resolveSetupProfileForItem(
     ? 'rtlsdr-v3-v4'
     : lower.includes('hackrf')
     ? 'hackrf-one'
+    : lower.includes('pandwarf') || lower.includes('cc1111') || lower.includes('gollumrf')
+    ? 'pandwarf-cc1111'
     : null;
 
   return {
@@ -831,7 +866,14 @@ export function buildHardwareModeSetupScript(params: {
     lines.push(`sudo hciconfig ${iface} up || true`);
     lines.push(params.mode.id === 'passive-ble' ? 'ubertooth-btle -f || sudo btmon' : `hciconfig -a ${iface}`);
   } else if (params.profile.category === 'sdr') {
-    lines.push(params.mode.id === 'adsb-1090' ? 'dump1090 --interactive || rtl_433 -f 915M' : 'rtl_test -t || hackrf_info');
+    if (params.mode.id === 'subghz-rx-audit') {
+      lines.push('lsusb | grep -iE "1d50:(60ff|605b|6048|6047)|0451:4715" || echo "PandwaRF CC1111 not detected over USB"');
+    } else if (params.mode.id === 'ble-control-link') {
+      lines.push('sudo rfkill unblock bluetooth || true');
+      lines.push('bluetoothctl list && hciconfig -a || true');
+    } else {
+      lines.push(params.mode.id === 'adsb-1090' ? 'dump1090 --interactive || rtl_433 -f 915M' : 'rtl_test -t || hackrf_info');
+    }
   } else if (params.profile.category === 'gps') {
     lines.push('ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null || echo "No serial GNSS device found"');
     lines.push('echo "To verify live NMEA fix: cgps -s"');

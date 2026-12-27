@@ -246,4 +246,66 @@ test('buildPi5ConnectionStatusSummary reports honest offline-apk and not-found m
   assert.equal(winNotFound.state, 'not-found');
   assert.equal(winNotFound.badgeLabel, 'PC Link');
   assert.match(winNotFound.headline, /Windows PC Not Detected/i);
+
+  const linuxCfg = normalizePi5SshLinkConfig({
+    targetKind: 'linux',
+    host: 'kali.local',
+  });
+  assert.equal(linuxCfg.targetKind, 'linux');
+  assert.equal(linuxCfg.sshUser, 'kali');
+  assert.equal(linuxCfg.preferredTransport, 'linux-lan-mdns');
+  assert.equal(formatHostTargetLabel('linux'), 'Linux Host');
+
+  const linuxCandidates = buildOrderedProbeCandidates(linuxCfg);
+  assert.equal(linuxCandidates[0].host, 'kali.local');
+  assert.ok(linuxCandidates.some((c) => c.host === '100.64.0.1'));
+  assert.ok(linuxCandidates.some((c) => c.host === '10.42.0.1'));
+
+  const linuxReady = buildPi5ConnectionStatusSummary({
+    mode: 'standalone-wifi',
+    targetKind: 'linux',
+    presence: {
+      targetKind: 'linux',
+      online: true,
+      sshAvailable: false,
+      httpReady: true,
+      host: 'kali.local',
+      sshPort: 22,
+      httpPort: 3000,
+      sshUser: 'kali',
+      transport: 'linux-lan-mdns',
+      sshCommand: 'ssh kali@kali.local',
+      webUrl: 'http://kali.local:3000',
+      latencyMs: 9,
+      checkedAt: new Date().toISOString(),
+    },
+    isProbing: false,
+    sshPort: 22,
+  });
+  assert.equal(linuxReady.state, 'ready');
+  assert.equal(linuxReady.badgeLabel, 'Linux Ready');
+  assert.equal(
+    shouldShowPi5LinkPopup({
+      mode: 'standalone-wifi',
+      presence: {
+        targetKind: 'linux',
+        online: true,
+        sshAvailable: false,
+        httpReady: true,
+        host: 'kali.local',
+        sshPort: 22,
+        httpPort: 3000,
+        sshUser: 'kali',
+        transport: 'linux-lan-mdns',
+        sshCommand: 'ssh kali@kali.local',
+        webUrl: 'http://kali.local:3000',
+        latencyMs: 9,
+        checkedAt: new Date().toISOString(),
+      },
+      dismissedForHost: null,
+      autoWatchPi5: true,
+      targetKind: 'linux',
+    }),
+    true
+  );
 });

@@ -322,40 +322,77 @@ export async function saveToNativeAndroidDownloads(
         ? blobOrBytes
         : new Uint8Array(await blobOrBytes.arrayBuffer());
 
-    // Prefer chunked streaming (256 KiB chunks) to prevent memory pressure on large images
+    // Prefer chunked streaming (256 KiB chunks) to prevent memory pressure on large images.
+    // Supports both 2-arg/1-arg/0-arg bridges and 3-arg/2-arg/1-arg (saveId) bridges.
     if (
       typeof bridge.beginFileSave === 'function' &&
       typeof bridge.appendFileChunk === 'function' &&
       typeof bridge.finishFileSave === 'function'
     ) {
-      const beginResRaw = bridge.beginFileSave(filename, mimeType);
-      const beginRes = JSON.parse(beginResRaw || '{}') as { ok?: boolean; error?: string; path?: string };
-      if (!beginRes.ok) {
-        return { ok: false, error: beginRes.error || 'Failed to initialize phone Downloads file' };
+      const beginFn = bridge.beginFileSave as (...args: unknown[]) => unknown;
+      const appendFn = bridge.appendFileChunk as (...args: unknown[]) => unknown;
+      const finishFn = bridge.finishFileSave as (...args: unknown[]) => unknown;
+      const useSaveIdProtocol = beginFn.length >= 3 || appendFn.length >= 2;
+      const beginResRaw = useSaveIdProtocol
+        ? beginFn(filename, mimeType, bytes.length)
+        : beginFn(filename, mimeType);
+
+      let saveId: string | null = null;
+      let beginOk = false;
+      let beginError = '';
+      if (typeof beginResRaw === 'string') {
+        const trimmedBegin = beginResRaw.trim();
+        if (trimmedBegin.startsWith('{')) {
+          const parsed = JSON.parse(trimmedBegin) as { ok?: boolean; error?: string; saveId?: string };
+          beginOk = Boolean(parsed.ok);
+          beginError = parsed.error || '';
+          if (typeof parsed.saveId === 'string' && parsed.saveId) {
+            saveId = parsed.saveId;
+          }
+        } else if (trimmedBegin.length > 0) {
+          saveId = trimmedBegin;
+          beginOk = true;
+        }
+      } else if (beginResRaw === true) {
+        beginOk = true;
+      }
+
+      if (!beginOk) {
+        return { ok: false, error: beginError || 'Failed to initialize phone Downloads file' };
       }
 
       const chunkSize = 256 * 1024; // 256 KiB
       for (let offset = 0; offset < bytes.length; offset += chunkSize) {
         const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
         const b64 = uint8ArrayToBase64(slice);
-        const appendResRaw = bridge.appendFileChunk(b64);
-        const appendRes = JSON.parse(appendResRaw || '{}') as { ok?: boolean; error?: string };
-        if (!appendRes.ok) {
-          return { ok: false, error: appendRes.error || 'Failed writing file chunk to phone storage' };
+        const appendResRaw = saveId ? appendFn(saveId, b64) : appendFn(b64);
+        if (typeof appendResRaw === 'string' && appendResRaw.trim().startsWith('{')) {
+          const appendRes = JSON.parse(appendResRaw) as { ok?: boolean; error?: string };
+          if (!appendRes.ok) {
+            return { ok: false, error: appendRes.error || 'Failed writing file chunk to phone storage' };
+          }
+        } else if (appendResRaw === false) {
+          return { ok: false, error: 'Failed writing file chunk to phone storage' };
         }
       }
 
-      const finishResRaw = bridge.finishFileSave();
-      const finishRes = JSON.parse(finishResRaw || '{}') as {
-        ok?: boolean;
-        error?: string;
-        path?: string;
-        bytes?: number;
-      };
-      if (!finishRes.ok) {
-        return { ok: false, error: finishRes.error || 'Failed finalizing saved file in phone Downloads' };
+      const finishResRaw = saveId ? finishFn(saveId) : finishFn();
+      if (typeof finishResRaw === 'string' && finishResRaw.trim().startsWith('{')) {
+        const finishRes = JSON.parse(finishResRaw) as {
+          ok?: boolean;
+          error?: string;
+          path?: string;
+          bytes?: number;
+        };
+        if (!finishRes.ok) {
+          return { ok: false, error: finishRes.error || 'Failed finalizing saved file in phone Downloads' };
+        }
+        return { ok: true, path: finishRes.path, bytes: finishRes.bytes ?? bytes.length };
       }
-      return { ok: true, path: finishRes.path, bytes: finishRes.bytes ?? bytes.length };
+      if (finishResRaw === false) {
+        return { ok: false, error: 'Failed finalizing saved file in phone Downloads' };
+      }
+      return { ok: true, bytes: bytes.length };
     }
 
     if (typeof bridge.saveToDownloads === 'function') {
@@ -399,13 +436,29 @@ export function saveVerifiedDownloadNow(idOrFilename: string, asZipFallback = fa
             ...item,
             savedAutomatically: true,
             savedViaFilePicker: true,
+            error: null,
+            updatedAt: Date.now(),
+          });
+        } else {
+          upsertVerifiedDownload({
+            ...item,
+            savedAutomatically: false,
+            error: saved.error || 'Could not save file to Android storage.',
             updatedAt: Date.now(),
           });
         }
-      } catch {
-        // Ignore background bridge errors
+      } catch (err: unknown) {
+        upsertVerifiedDownload({
+          ...item,
+          savedAutomatically: false,
+          error: err instanceof Error ? err.message : 'Android storage save failed.',
+          updatedAt: Date.now(),
+        });
       }
     })();
+    if (isOfflineFileRuntime()) {
+      return true;
+    }
   }
 
   if (typeof document === 'undefined' || !document.body) return true;
@@ -560,6 +613,33 @@ export function validateDownloadedHeader(
         error: `Downloaded ${filename} failed PNG header validation.`,
       };
     }
+  } else if (lower.endsWith('.pdf')) {
+    if (
+      totalBytes < 64 ||
+      firstChunk.length < 5 ||
+      firstChunk[0] !== 0x25 || // %
+      firstChunk[1] !== 0x50 || // P
+      firstChunk[2] !== 0x44 || // D
+      firstChunk[3] !== 0x46 || // F
+      firstChunk[4] !== 0x2d    // -
+    ) {
+      return {
+        ok: false,
+        error: `Downloaded ${filename} failed PDF (%PDF-) header validation and appears corrupted. Retry or use the .zip download fallback.`,
+      };
+    }
+  } else if (lower.endsWith('.gz')) {
+    if (
+      totalBytes < 18 ||
+      firstChunk.length < 2 ||
+      firstChunk[0] !== 0x1f ||
+      firstChunk[1] !== 0x8b
+    ) {
+      return {
+        ok: false,
+        error: `Downloaded ${filename} failed GZIP (.img.gz) binary header validation and appears corrupted.`,
+      };
+    }
   } else if (lower.endsWith('.json')) {
     let preview = '';
     for (let i = 0; i < Math.min(firstChunk.length, 64); i++) {
@@ -597,6 +677,32 @@ export function validateCompletedArchiveTrailer(
   totalBytes: number
 ): { ok: true } | { ok: false; error: string } {
   const lower = filename.toLowerCase();
+  if (lower.endsWith('.pdf')) {
+    if (totalBytes < 64 || tailBytes.length < 8) {
+      return {
+        ok: false,
+        error: `Downloaded ${filename} is truncated (${totalBytes} bytes) and cannot open in a PDF viewer.`,
+      };
+    }
+    if (looksLikeHtmlPayload(tailBytes)) {
+      return {
+        ok: false,
+        error: `Downloaded ${filename} ended with HTML/cookie proxy content instead of a PDF trailer.`,
+      };
+    }
+    const scanStart = Math.max(0, tailBytes.length - 1024);
+    let tailAscii = '';
+    for (let i = scanStart; i < tailBytes.length; i++) {
+      tailAscii += String.fromCharCode(tailBytes[i]);
+    }
+    if (!tailAscii.includes('%%EOF')) {
+      return {
+        ok: false,
+        error: `Downloaded ${filename} is missing its PDF %%EOF trailer and may be truncated. Retry or use the .zip fallback.`,
+      };
+    }
+    return { ok: true };
+  }
   if (!lower.endsWith('.zip') && !lower.endsWith('.apk')) {
     return { ok: true };
   }
@@ -644,6 +750,8 @@ export function inferMimeTypeForFilename(filename: string, serverContentType?: s
   const lower = filename.toLowerCase();
   if (lower.endsWith('.apk')) return 'application/vnd.android.package-archive';
   if (lower.endsWith('.zip')) return 'application/zip';
+  if (lower.endsWith('.gz')) return 'application/gzip';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable';
   if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
@@ -1014,8 +1122,11 @@ export async function downloadFromEndpoint(
     let directFilename = safeFallback;
     let directContentType: string | null = null;
 
-    // 1. Probe metadata via GET ?meta=1 (with HEAD fallback), skipped in offline file:// APK shim
-    if (!isOfflineFileRuntime()) {
+    // 1. Probe metadata via GET ?meta=1 (with HEAD fallback), skipped only in offline file:// without a linked online host
+    const hasLinkedOnlineOrigin =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __PLATYPI_ONLINE_BASE_URL__?: string })?.__PLATYPI_ONLINE_BASE_URL__);
+    if (!isOfflineFileRuntime() || hasLinkedOnlineOrigin) {
       const probe = await probeEndpointMetadata(endpoint, safeFallback);
       if (!probe.ok) {
         if (!probe.networkFailure || isStrictArchive) {

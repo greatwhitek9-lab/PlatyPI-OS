@@ -151,3 +151,29 @@ test('Heltec T114 Platypus/Naughty Platypus BLE Dongle is in BLE category and tr
   assert.equal(adapters.bleUbertoothConnected, true);
   assert.equal(adapters.bleAdapterConnected, true);
 });
+
+test('PandwaRF is registered in SDR/Sub-GHz category and triggers authorized Sub-GHz inspection recommendation', () => {
+  const sdrCat = HARDWARE_INVENTORY_CATEGORIES.find((c) => c.categoryId === 'sdr');
+  assert.ok(sdrCat);
+  const pandwarf = sdrCat.items.find((i) => i.id === 'sdr-pandwarf');
+  assert.ok(pandwarf, 'sdr-pandwarf must be present in SDR & Sub-GHz items');
+  assert.match(pandwarf.name, /PandwaRF/i);
+  assert.match(pandwarf.chipset, /CC1111/i);
+
+  const state: SavedHardwareInventoryState = {
+    enabledCategories: { sdr: true },
+    ownedItemIds: { 'sdr-pandwarf': true },
+    notes: '',
+    updatedAt: new Date().toISOString(),
+  };
+  const suggestions = computeSuggestedActions(state);
+  const radarSug = suggestions.find((s) => s.id === 'sug-radar');
+  assert.ok(radarSug);
+  assert.match(radarSug.triggeredByHardwareName, /PandwaRF/i);
+  assert.match(radarSug.description, /udev|1d50:60ff/i);
+  assert.match(radarSug.recommendedCliCommand ?? '', /1d50/);
+
+  const adapters = derivePhysicalAdaptersFromInventory(state);
+  assert.equal(adapters.sdrHackRfConnected, true);
+});
+

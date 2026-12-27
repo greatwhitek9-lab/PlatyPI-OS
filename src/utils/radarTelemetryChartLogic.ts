@@ -124,17 +124,6 @@ function classifyBandKey(
   return 'Wi-Fi';
 }
 
-/**
- * Deterministic low-amplitude thermal/receiver micro-variation so receiver floor
- * and capture baselines behave smoothly without Math.random() non-determinism in tests.
- */
-function deterministicPhaseWave(tickIndex: number, salt: number): number {
-  return (
-    Math.sin(tickIndex * 0.43 + salt) * 0.55 +
-    Math.cos(tickIndex * 0.19 + salt * 1.7) * 0.45
-  );
-}
-
 export interface ComputeSampleInput {
   timestampMs: number;
   tickIndex: number;
@@ -234,88 +223,27 @@ export function computeTelemetrySample(input: ComputeSampleInput): RadarTelemetr
     const bandKey = classifyBandKey(cap.protocol, cap.frequency);
     if (bandFilter !== 'all' && bandKey !== bandFilter) continue;
 
-    // Derive representative packet rate from capture payload size
+    // Derive baseline density strictly from real imported capture file sizes (no fabricated RSSI)
     const kb = Math.max(1, cap.sizeBytes / 1024);
-    const wave = 1 + deterministicPhaseWave(tickIndex, i * 1.13 + 0.5) * 0.24;
-    const capPps = clamp(Math.log2(kb + 1) * 4.1, 3.2, 26) * wave;
+    const capPps = round1(clamp(Math.log2(kb + 1) * 4.1, 3.2, 26));
 
     if (bandKey === 'Wi-Fi') wifiPps += capPps;
     else if (bandKey === 'BLE') blePps += capPps;
     else if (bandKey === 'Sub-GHz') subGhzPps += capPps;
     else sdrPps += capPps;
-
-    const syntheticSignal = clamp(
-      -78 + Math.min(24, Math.log2(kb + 1) * 3.8) + deterministicPhaseWave(tickIndex, i * 0.87) * 3.6,
-      -90,
-      -42
-    );
-    if (!hasLiveRadio) {
-      measuredRssis.push({
-        rssiDbm: round1(syntheticSignal),
-        freqMhz: parseFrequencyMhz(cap.frequency, cap.protocol),
-        band: bandKey,
-        weight: 1,
-      });
-    }
   }
 
-  // 4. Calibrated ambient receiver telemetry when running without attached hardware/captures
-  // (keeps 3D radar contacts strictly zero-emulation while giving the real-time Recharts visualizer live multi-band waveforms)
-  const hasAnySignalOrCapture = measuredRssis.length > 0;
-  if (!hasAnySignalOrCapture) {
-    const wWave = 0.5 + 0.5 * deterministicPhaseWave(tickIndex, 0.4);
-    const bWave = 0.5 + 0.5 * deterministicPhaseWave(tickIndex, 1.8);
-    const sWave = 0.5 + 0.5 * deterministicPhaseWave(tickIndex, 3.2);
-    const rWave = 0.5 + 0.5 * deterministicPhaseWave(tickIndex, 4.7);
+  // Zero emulation: when no live signals, aircraft, satellites, or imported captures exist,
+  // report 0 PPS and NOISE_FLOOR_DBM rather than fabricating ambient waveforms or fake bursts.
+  void tickIndex;
+  void continuousSweepCount;
+  void burstBoost;
 
-    if (bandFilter === 'all' || bandFilter === 'Wi-Fi') {
-      wifiPps += round1(11.5 + wWave * 10.5);
-    }
-    if (bandFilter === 'all' || bandFilter === 'BLE') {
-      blePps += round1(5.2 + bWave * 6.4);
-    }
-    if (bandFilter === 'all' || bandFilter === 'Sub-GHz') {
-      subGhzPps += round1(2.6 + sWave * 4.2);
-    }
-    if (bandFilter === 'all' || bandFilter === 'SDR') {
-      sdrPps += round1(3.4 + rWave * 4.8);
-    }
-  }
+  const rawTotalPps = wifiPps + blePps + subGhzPps + sdrPps;
+  const packetDensityPps = round1(Math.max(0, rawTotalPps));
 
-  // 5. Continuous sweep & operator-triggered sweep burst pulse
-  const sweepRipple = continuousSweepCount > 0 ? Math.abs(deterministicPhaseWave(tickIndex, 2.7)) * 4.5 : 0;
-  const burstMultiplier = clamp(burstBoost, 0, 1);
-  if (burstMultiplier > 0) {
-    const boostPps = 34 * burstMultiplier;
-    if (bandFilter === 'BLE') {
-      blePps += boostPps;
-    } else if (bandFilter === 'Sub-GHz') {
-      subGhzPps += boostPps;
-    } else if (bandFilter === 'SDR') {
-      sdrPps += boostPps;
-    } else if (bandFilter === 'Wi-Fi') {
-      wifiPps += boostPps;
-    } else {
-      wifiPps += boostPps * 0.48;
-      blePps += boostPps * 0.24;
-      subGhzPps += boostPps * 0.14;
-      sdrPps += boostPps * 0.14;
-    }
-  }
-
-  // Small natural receiver jitter on live signals so rolling stream visibly updates
-  const liveJitter = deterministicPhaseWave(tickIndex, 0.35);
-  const rawTotalPps = wifiPps + blePps + subGhzPps + sdrPps + sweepRipple;
-  const packetDensityPps = round1(
-    Math.max(0, rawTotalPps + (rawTotalPps > 0 ? liveJitter * Math.max(1.4, rawTotalPps * 0.08) : 0))
-  );
-
-  let signalStrengthDbm = round1(
-    clamp(-72.5 + liveJitter * 5.8 + burstMultiplier * 14.5, -94, -30)
-  );
-  let peakStrengthDbm = round1(
-    clamp(signalStrengthDbm + 6.5 + Math.abs(liveJitter) * 3.2 + burstMultiplier * 5.5, -90, -24)
-  );
+  let signalStrengthDbm = NOISE_FLOOR_DBM;
+  let peakStrengthDbm = NOISE_FLOOR_DBM;
   let dominantFrequencyMhz =
     bandFilter === 'BLE'
       ? 2402
@@ -340,12 +268,8 @@ export function computeTelemetrySample(input: ComputeSampleInput): RadarTelemetr
     }
 
     const meanRssi = totalWeight > 0 ? weightedSum / totalWeight : NOISE_FLOOR_DBM;
-    signalStrengthDbm = round1(
-      clamp(meanRssi + liveJitter * 2.1 + burstMultiplier * 9.5, -98, -24)
-    );
-    peakStrengthDbm = round1(
-      clamp(Math.max(signalStrengthDbm + 2.5, bestEntry.rssiDbm + burstMultiplier * 8.5 + liveJitter * 1.4), -95, -20)
-    );
+    signalStrengthDbm = round1(clamp(meanRssi, -98, -24));
+    peakStrengthDbm = round1(clamp(Math.max(signalStrengthDbm, bestEntry.rssiDbm), -95, -20));
     dominantFrequencyMhz = bestEntry.freqMhz;
     dominantBand = bestEntry.band;
   }

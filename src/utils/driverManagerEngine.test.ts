@@ -135,3 +135,27 @@ test('Windows-only and Windows hardware drivers are registered and filterable vi
   assert.equal(intel[0]?.id, 'intel-ax210-bt-wifi-win');
 });
 
+test('PandwaRF CC1111 driver resolves by VID:PID and name and generates safe udev setup scripts', () => {
+  const byVidPid = lookupExternalAdapterDrivers({ query: '1d50:60ff' });
+  assert.equal(byVidPid[0]?.id, 'pandwarf-cc1111');
+
+  const byTiVidPid = lookupExternalAdapterDrivers({ query: '0451:4715', category: 'sdr-rf' });
+  assert.equal(byTiVidPid[0]?.id, 'pandwarf-cc1111');
+
+  const byName = lookupExternalAdapterDrivers({ query: 'PandwaRF Rogue' });
+  assert.equal(byName[0]?.id, 'pandwarf-cc1111');
+
+  const drv = EXTERNAL_ADAPTER_DRIVERS.find((d) => d.id === 'pandwarf-cc1111')!;
+  assert.ok(drv.osSpecs['kali-debian']);
+  assert.ok(drv.osSpecs['pi-os']);
+  assert.ok(drv.osSpecs['arch-blackarch']);
+  assert.ok(drv.osSpecs.windows);
+  assert.ok(drv.osSpecs.macos);
+
+  const piScript = buildDriverInstallScript(drv, 'pi-os');
+  assert.ok(piScript.filename.endsWith('.sh'));
+  assert.match(piScript.content, /99-pandwarf\.rules/);
+  assert.match(piScript.content, /1d50/);
+});
+
+

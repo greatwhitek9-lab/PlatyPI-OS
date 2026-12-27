@@ -2,13 +2,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildHeadlessPi5Commands,
+  buildLinuxOnTheGoCommands,
   buildPi5TouchKioskUrl,
   buildTermuxHeadlessSetupScript,
   buildWindowsOnTheGoCommands,
   HEADLESS_LAB_SHORTCUTS,
+  HEADLESS_LINUX_CHECKLIST,
   HEADLESS_PI5_CHECKLIST,
   HEADLESS_TRANSPORT_PRESETS,
   HEADLESS_WINDOWS_CHECKLIST,
+  LINUX_TRANSPORT_PRESETS,
   PHONE_DISPLAY_PROFILES,
   resolveAdaptivePi5PollPlan,
   resolveLivePi5ScreenAvailability,
@@ -261,5 +264,42 @@ describe('pi5PhoneDisplayEngine', () => {
     assert.equal(winLive.canOpenLiveScreen, true);
     assert.equal(winLive.liveScreenUrl, 'http://100.64.0.1:3000/?touch=1&kiosk=1');
     assert.match(winLive.statusLabel, /Windows PC Touch Screen Ready/i);
+  });
+
+  it('supports Linux workstation presets, dual-display checklist, commands, and honest availability', () => {
+    assert.equal(LINUX_TRANSPORT_PRESETS.length, 3);
+    assert.ok(LINUX_TRANSPORT_PRESETS.some((t) => t.host === 'kali.local'));
+    assert.ok(LINUX_TRANSPORT_PRESETS.some((t) => t.host === '100.64.0.1'));
+    assert.ok(LINUX_TRANSPORT_PRESETS.some((t) => t.host === '10.42.0.1'));
+    assert.ok(HEADLESS_LINUX_CHECKLIST.length >= 4);
+
+    const linuxCmds = buildLinuxOnTheGoCommands({
+      host: 'kali.local',
+      sshUser: 'kali;id',
+      sshPort: 2222,
+      httpPort: 3100,
+    });
+    assert.ok(linuxCmds.length >= 5);
+    assert.match(linuxCmds.find((c) => c.id === 'linux-firewall')!.command, /ufw allow 3100\/tcp/);
+    assert.equal(
+      linuxCmds.find((c) => c.id === 'linux-ssh-shell')!.command,
+      'ssh -p 2222 kaliid@kali.local'
+    );
+
+    const linuxLive = resolveLivePi5ScreenAvailability({
+      targetKind: 'linux',
+      mode: 'linked-pi5-ssh',
+      presence: makePresence({
+        targetKind: 'linux',
+        online: true,
+        httpReady: true,
+        host: 'kali.local',
+        httpPort: 3000,
+      }),
+      host: 'kali.local',
+      httpPort: 3000,
+    });
+    assert.equal(linuxLive.canOpenLiveScreen, true);
+    assert.match(linuxLive.reason, /Dual-Display active/i);
   });
 });

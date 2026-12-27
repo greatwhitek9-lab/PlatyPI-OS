@@ -421,11 +421,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
           <div className="p-3.5 rounded-xl bg-[#0D1A22] border border-[#1E3A4C] text-xs text-slate-300 leading-relaxed flex gap-2.5">
             <Wifi className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <span className="font-semibold text-[#F8FAFC]">Pi 5 &amp; Windows Online Bridge:</span>{' '}
-              Whenever your connected Windows PC (`PlatyPi.exe`) or Raspberry Pi 5 has Wi-Fi, Ethernet,
-              or hotspot tethering, the full app runs live online APIs, OSINT, GitHub tools, multiplayer,
-              and Cloud Sync automatically. If your Pi 5 is air-gapped in the field, hardware tools keep
-              working offline and sync to Cloud once back online.
+              <span className="font-semibold text-[#F8FAFC]">Phone Data / Wi-Fi, Pi 5 &amp; Windows Online Bridge:</span>{' '}
+              On Android, the updated standalone <span className="font-mono text-[#5EEAD4]">PlatyPi.apk</span> automatically uses your phone&apos;s Wi-Fi or mobile data for live DNS/RDAP OSINT, ADS-B airspace, ISS tracking, and GitHub search with no PC or Pi 5 required. To use Gemini AI, multiplayer rooms, or Cloud Sync, save your hosted server URL above or install <span className="font-mono text-[#38BDF8]">PlatyPi-Online.apk</span>.
             </div>
           </div>
 

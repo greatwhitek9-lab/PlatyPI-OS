@@ -142,8 +142,11 @@ export const Pi5LiveScreenTakeover: React.FC<Pi5LiveScreenTakeoverProps> = ({
         {menuOpen && (
           <div
             data-testid="pi5-takeover-floating-menu"
-            className="w-56 p-2 rounded-2xl bg-[#0F141B]/95 border border-[#24303D] shadow-2xl backdrop-blur-md space-y-1.5"
+            className="w-60 p-2 rounded-2xl bg-[#0F141B]/95 border border-[#24303D] shadow-2xl backdrop-blur-md space-y-1.5"
           >
+            <div className="px-2.5 py-1.5 rounded-lg bg-[#081A18] border border-[#14B8A6]/40 text-[10px] font-mono text-[#5EEAD4]">
+              Dual-Display Active · Host {deviceLabel} monitor stays live
+            </div>
             <button
               type="button"
               data-testid="pi5-takeover-exit-btn"

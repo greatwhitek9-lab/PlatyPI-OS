@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardCopy,
   Cloud,
@@ -11,6 +11,7 @@ import {
   Coins,
   HardDriveDownload,
   LayoutGrid,
+  Lock,
   Menu,
   MonitorSmartphone,
   Palette,
@@ -37,22 +38,49 @@ import {
 import type { PublicAiWalletSnapshot } from './utils/aiCoinWalletLogic';
 import { UrbanPoacherTokenModal } from './components/UrbanPoacherTokenModal';
 import { TabErrorBoundary } from './components/TabErrorBoundary';
-import { SystemControlCenter } from './components/SystemControlCenter';
+const SystemControlCenter = lazy(() =>
+  import('./components/SystemControlCenter').then((m) => ({ default: m.SystemControlCenter }))
+);
 import { FirstBootWizardModal } from './components/FirstBootWizardModal';
 import {
   PlatyPiToolsAndA11yModal,
   type ToolsAndA11yModalTab,
 } from './components/PlatyPiToolsAndA11yModal';
-import { CyberRangeMultiplayerLab } from './components/CyberRangeMultiplayerLab';
-import { KaliTerminalLab, type PendingKaliCliCommand } from './components/KaliTerminalLab';
-import { TorBrowserLab } from './components/TorBrowserLab';
-import { DriverManagerLab } from './components/DriverManagerLab';
-import { ToolsArsenalLab } from './components/ToolsArsenalLab';
-import { Pi5PineapplePanel } from './components/Pi5PineapplePanel';
+import type { PendingKaliCliCommand } from './components/KaliTerminalLab';
+const CyberRangeMultiplayerLab = lazy(() =>
+  import('./components/CyberRangeMultiplayerLab').then((m) => ({ default: m.CyberRangeMultiplayerLab }))
+);
+const KaliTerminalLab = lazy(() =>
+  import('./components/KaliTerminalLab').then((m) => ({ default: m.KaliTerminalLab }))
+);
+const TorBrowserLab = lazy(() =>
+  import('./components/TorBrowserLab').then((m) => ({ default: m.TorBrowserLab }))
+);
+const DriverManagerLab = lazy(() =>
+  import('./components/DriverManagerLab').then((m) => ({ default: m.DriverManagerLab }))
+);
+const ToolsArsenalLab = lazy(() =>
+  import('./components/ToolsArsenalLab').then((m) => ({ default: m.ToolsArsenalLab }))
+);
+const Pi5PineapplePanel = lazy(() =>
+  import('./components/Pi5PineapplePanel').then((m) => ({ default: m.Pi5PineapplePanel }))
+);
 import { Pi5SshLinkModal } from './components/Pi5SshLinkModal';
 import { Pi5PhoneDisplayConsole } from './components/Pi5PhoneDisplayConsole';
 import { Pi5LiveScreenTakeover } from './components/Pi5LiveScreenTakeover';
 import { ScreenFitControlModal } from './components/ScreenFitControlModal';
+import { CyberBootSplashLock, type BootGateStage } from './components/CyberBootSplashLock';
+import {
+  clearPersistentWorkspaceMemory,
+  DEFAULT_DESKTOP_SECURITY_CONFIG,
+  isPersistentMemoryActive,
+  loadDesktopSecurityConfig,
+  normalizeDesktopSecurityConfig,
+  PLATYPI_DESKTOP_SECURITY_STORAGE_KEY,
+  saveDesktopSecurityConfig,
+  setEphemeralMemorySessionOverride,
+  type DesktopSecurityConfig,
+} from './utils/desktopBootSecurity';
 import {
   loadScreenFitPreferences,
   saveScreenFitPreferences,
@@ -69,10 +97,14 @@ import {
   buildOrderedProbeCandidates,
   buildPi5SshCommand,
   buildSimulatedPi5OnlinePresence,
+  clampPort,
   DEFAULT_PI5_SSH_LINK_CONFIG,
+  formatHostTargetLabel,
   inferPi5Transport,
+  isAllowedPi5LinkHost,
   normalizePi5SshLinkConfig,
   PLATYPI_PI5_LINK_STORAGE_KEY,
+  resolveHostLinkTargetKind,
   shouldShowPi5LinkPopup,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
@@ -160,21 +192,44 @@ import {
 import type { OperationWorkspaceSideEffect } from './components/FieldOperationRunner';
 import { getGotchiModule } from './core/gotchi/registry';
 import { Gotchi3DStage } from './components/Gotchi3DStage';
-import { CapturesLab } from './components/CapturesLab';
-import { BleAudioLab } from './components/BleAudioLab';
-import { DefenseLab } from './components/DefenseLab';
-import { BugBountyLab } from './components/BugBountyLab';
-import { ScriptAssistantLab } from './components/ScriptAssistantLab';
-import { UserGuideLab } from './components/UserGuideLab';
-import { TutorialsLab } from './components/TutorialsLab';
+const CapturesLab = lazy(() =>
+  import('./components/CapturesLab').then((m) => ({ default: m.CapturesLab }))
+);
+const BleAudioLab = lazy(() =>
+  import('./components/BleAudioLab').then((m) => ({ default: m.BleAudioLab }))
+);
+const DefenseLab = lazy(() =>
+  import('./components/DefenseLab').then((m) => ({ default: m.DefenseLab }))
+);
+const BugBountyLab = lazy(() =>
+  import('./components/BugBountyLab').then((m) => ({ default: m.BugBountyLab }))
+);
+const ScriptAssistantLab = lazy(() =>
+  import('./components/ScriptAssistantLab').then((m) => ({ default: m.ScriptAssistantLab }))
+);
+const UserGuideLab = lazy(() =>
+  import('./components/UserGuideLab').then((m) => ({ default: m.UserGuideLab }))
+);
+const TutorialsLab = lazy(() =>
+  import('./components/TutorialsLab').then((m) => ({ default: m.TutorialsLab }))
+);
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
-import { RadarSkymapLab } from './components/RadarSkymapLab';
-import { WardriveKeysLab } from './components/WardriveKeysLab';
-import { FlashDriveBuilderPanel } from './components/FlashDriveBuilderPanel';
-import { WindowsDesktopAppCard } from './components/WindowsDesktopAppCard';
-import { HardwareInventoryLab } from './components/HardwareInventoryLab';
-import { AkademiaLab } from './components/AkademiaLab';
+const RadarSkymapLab = lazy(() =>
+  import('./components/RadarSkymapLab').then((m) => ({ default: m.RadarSkymapLab }))
+);
+const WardriveKeysLab = lazy(() =>
+  import('./components/WardriveKeysLab').then((m) => ({ default: m.WardriveKeysLab }))
+);
+const DeviceImageStudio = lazy(() =>
+  import('./components/DeviceImageStudio').then((m) => ({ default: m.DeviceImageStudio }))
+);
+const HardwareInventoryLab = lazy(() =>
+  import('./components/HardwareInventoryLab').then((m) => ({ default: m.HardwareInventoryLab }))
+);
+const AkademiaLab = lazy(() =>
+  import('./components/AkademiaLab').then((m) => ({ default: m.AkademiaLab }))
+);
 import { CloudSyncModal } from './components/CloudSyncModal';
 import {
   CONTINUOUS_WIFI_STORAGE_KEY,
@@ -373,7 +428,27 @@ export default function App() {
     }
   }, []);
 
-  const restored = loadInitialState();
+  const [desktopSecurity, setDesktopSecurity] = useState<DesktopSecurityConfig>(() =>
+    loadDesktopSecurityConfig()
+  );
+  const [persistentMemoryActive, setPersistentMemoryActive] = useState<boolean>(() => {
+    const cfg = loadDesktopSecurityConfig();
+    setEphemeralMemorySessionOverride(cfg.persistentMemoryEnabled);
+    return isPersistentMemoryActive(cfg);
+  });
+  const [bootGateStage, setBootGateStage] = useState<BootGateStage>(() => {
+    const cfg = desktopSecurity;
+    if (cfg.bootSplashEnabled) return 'splash';
+    if (cfg.passwordProtectEnabled) return 'locked';
+    return 'ready';
+  });
+
+  const canPersistWorkspace =
+    desktopSecurity.persistentMemoryEnabled && persistentMemoryActive;
+  const canPersistWorkspaceRef = useRef<boolean>(canPersistWorkspace);
+  canPersistWorkspaceRef.current = canPersistWorkspace;
+
+  const restored = canPersistWorkspace ? loadInitialState() : null;
 
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -391,6 +466,7 @@ export default function App() {
   const lastSrMessageRef = useRef<string>('');
 
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy>(() => {
+    if (!canPersistWorkspace) return DEFAULT_PERMISSION_POLICY;
     try {
       const raw = window.localStorage.getItem(PLATYPI_PERMISSIONS_STORAGE_KEY);
       if (raw) return { ...DEFAULT_PERMISSION_POLICY, ...JSON.parse(raw) };
@@ -405,6 +481,7 @@ export default function App() {
       if (window.location.search.includes('safeMode=1')) {
         return true;
       }
+      if (!canPersistWorkspace) return false;
       return window.localStorage.getItem(PLATYPI_SAFE_MODE_STORAGE_KEY) === '1';
     } catch {
       return false;
@@ -412,6 +489,7 @@ export default function App() {
   });
 
   const [a11yPrefs, setA11yPrefs] = useState<AccessibilityPreferences>(() => {
+    if (!canPersistWorkspace) return DEFAULT_A11Y_PREFERENCES;
     try {
       const raw = window.localStorage.getItem(PLATYPI_ACCESSIBILITY_STORAGE_KEY);
       if (raw) return normalizeAccessibilityPreferences(JSON.parse(raw));
@@ -426,6 +504,7 @@ export default function App() {
     for (const m of VERSIONED_MODULE_CONTRACTS) {
       defaults[m.featureFlag] = m.enabledByDefault;
     }
+    if (!canPersistWorkspace) return defaults;
     try {
       const raw = window.localStorage.getItem(PLATYPI_FEATURE_FLAGS_STORAGE_KEY);
       if (raw) return { ...defaults, ...JSON.parse(raw) };
@@ -436,6 +515,9 @@ export default function App() {
   });
 
   const initialOnboarding = (() => {
+    if (!canPersistWorkspace) {
+      return { installMode: 'portable-usb' as InstallModeId, profileId: 'field' as CuratedProfileId };
+    }
     try {
       const raw = window.localStorage.getItem(PLATYPI_ONBOARDING_STORAGE_KEY);
       if (raw) {
@@ -468,6 +550,7 @@ export default function App() {
     if (restored?.appearances) {
       return mergeCompanionRecord(DEFAULT_GOTCHI_APPEARANCES, restored.appearances);
     }
+    if (!canPersistWorkspace) return DEFAULT_GOTCHI_APPEARANCES;
     try {
       return normalizeGotchiAppearances(window.localStorage.getItem(PLATYPI_APPEARANCE_STORAGE_KEY));
     } catch {
@@ -481,6 +564,9 @@ export default function App() {
         layoutId: restored.layoutId ?? 'canopy',
       };
     }
+    if (!canPersistWorkspace) {
+      return { themeId: 'outback-chrome' as CyberpunkThemeId, layoutId: 'canopy' as CyberpunkLayoutId };
+    }
     try {
       return normalizeThemePreferences(window.localStorage.getItem(PLATYPI_THEME_STORAGE_KEY));
     } catch {
@@ -490,6 +576,7 @@ export default function App() {
   const [cyberThemeId, setCyberThemeId] = useState<CyberpunkThemeId>(initialThemePrefs.themeId);
   const [layoutId, setLayoutId] = useState<CyberpunkLayoutId>(initialThemePrefs.layoutId);
   const [touchModePref, setTouchModePref] = useState<TouchModePreference>(() => {
+    if (!canPersistWorkspace) return 'auto';
     try {
       return normalizeTouchModePreference(window.localStorage.getItem(PLATYPI_TOUCH_MODE_STORAGE_KEY));
     } catch {
@@ -497,6 +584,7 @@ export default function App() {
     }
   });
   const [touchSizePref, setTouchSizePref] = useState<TouchDisplaySize>(() => {
+    if (!canPersistWorkspace) return 'auto';
     try {
       return normalizeTouchDisplaySize(window.localStorage.getItem(PLATYPI_TOUCH_SIZE_STORAGE_KEY));
     } catch {
@@ -623,6 +711,7 @@ export default function App() {
     if (restored?.cyberBondState) {
       return normalizeCyberBondState(restored.cyberBondState);
     }
+    if (!canPersistWorkspace) return createInitialCyberBondState();
     try {
       const raw = window.localStorage.getItem(CYBER_BOND_STORAGE_KEY);
       if (raw) return normalizeCyberBondState(JSON.parse(raw));
@@ -635,6 +724,7 @@ export default function App() {
     if (restored?.monthlyCtfState) {
       return normalizeMonthlyCtfState(restored.monthlyCtfState);
     }
+    if (!canPersistWorkspace) return createInitialMonthlyCtfState();
     try {
       const raw = window.localStorage.getItem(PLATYPI_MONTHLY_CTF_STORAGE_KEY);
       if (raw) return normalizeMonthlyCtfState(JSON.parse(raw));
@@ -647,6 +737,7 @@ export default function App() {
     if (restored?.gotchiSquadState) {
       return normalizeGotchiSquadState(restored.gotchiSquadState);
     }
+    if (!canPersistWorkspace) return createInitialGotchiSquadState();
     try {
       const raw = window.localStorage.getItem(GOTCHI_SQUAD_STORAGE_KEY);
       if (raw) return normalizeGotchiSquadState(JSON.parse(raw));
@@ -699,6 +790,7 @@ export default function App() {
 
   // Persistent Continuous Wi-Fi & Captive-Portal Scanner (stays ON until explicitly turned OFF)
   const restoredContinuous = (() => {
+    if (!canPersistWorkspace) return parsePersistedContinuousState(null);
     try {
       return parsePersistedContinuousState(window.localStorage.getItem(CONTINUOUS_WIFI_STORAGE_KEY));
     } catch {
@@ -863,10 +955,12 @@ export default function App() {
 
   const handleSelectTouchDisplaySize = useCallback((nextSize: TouchDisplaySize) => {
     setTouchSizePref(nextSize);
-    try {
-      window.localStorage.setItem(PLATYPI_TOUCH_SIZE_STORAGE_KEY, nextSize);
-    } catch {
-      // Ignore storage errors
+    if (canPersistWorkspaceRef.current) {
+      try {
+        window.localStorage.setItem(PLATYPI_TOUCH_SIZE_STORAGE_KEY, nextSize);
+      } catch {
+        // Ignore storage errors
+      }
     }
     setRecentLog(
       nextSize === '5in'
@@ -881,19 +975,23 @@ export default function App() {
     if (isTouchModeActive) {
       setTouchDismissedInSession(true);
       setTouchModePref('off');
-      try {
-        window.localStorage.setItem(PLATYPI_TOUCH_MODE_STORAGE_KEY, 'off');
-      } catch {
-        // Ignore storage errors
+      if (canPersistWorkspaceRef.current) {
+        try {
+          window.localStorage.setItem(PLATYPI_TOUCH_MODE_STORAGE_KEY, 'off');
+        } catch {
+          // Ignore storage errors
+        }
       }
       setRecentLog('Touchscreen controls hidden (tap Touch in top bar or footer anytime to re-enable).');
     } else {
       setTouchDismissedInSession(false);
       setTouchModePref('on');
-      try {
-        window.localStorage.setItem(PLATYPI_TOUCH_MODE_STORAGE_KEY, 'on');
-      } catch {
-        // Ignore storage errors
+      if (canPersistWorkspaceRef.current) {
+        try {
+          window.localStorage.setItem(PLATYPI_TOUCH_MODE_STORAGE_KEY, 'on');
+        } catch {
+          // Ignore storage errors
+        }
       }
       setRecentLog('Touchscreen control mode enabled (5" & 7" Pi Touch Display 2 + Android dock active).');
     }
@@ -1018,21 +1116,105 @@ export default function App() {
     };
   }, []);
 
+  // Hydrate baked OS image boot splash / lock / persistent memory defaults when no user override exists
+  useEffect(() => {
+    let active = true;
+    let hasUserOverride = false;
+    try {
+      hasUserOverride = Boolean(window.localStorage.getItem(PLATYPI_DESKTOP_SECURITY_STORAGE_KEY));
+    } catch {
+      hasUserOverride = false;
+    }
+    if (hasUserOverride) return undefined;
+
+    fetch('/api/os/boot-config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.bootConfig) return;
+        const baked = normalizeDesktopSecurityConfig(
+          data.bootConfig as Partial<DesktopSecurityConfig>
+        );
+        setDesktopSecurity(baked);
+        setEphemeralMemorySessionOverride(baked.persistentMemoryEnabled);
+        setPersistentMemoryActive(baked.persistentMemoryEnabled);
+        setBootGateStage((cur) => {
+          if (cur === 'splash') {
+            return baked.bootSplashEnabled
+              ? 'splash'
+              : baked.passwordProtectEnabled
+                ? 'locked'
+                : 'ready';
+          }
+          if (baked.passwordProtectEnabled) return 'locked';
+          return cur;
+        });
+      })
+      .catch(() => {
+        // Offline or unavailable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Idle Auto-Lock monitor when desktop passphrase lock is armed
+  useEffect(() => {
+    if (
+      bootGateStage !== 'ready' ||
+      !desktopSecurity.passwordProtectEnabled ||
+      desktopSecurity.autoLockMinutes <= 0
+    ) {
+      return undefined;
+    }
+    const timeoutMs = desktopSecurity.autoLockMinutes * 60_000;
+    let timerId = window.setTimeout(() => {
+      setBootGateStage('locked');
+    }, timeoutMs);
+
+    const resetIdleTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        setBootGateStage('locked');
+      }, timeoutMs);
+    };
+
+    const eventsList: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'keydown',
+      'pointerdown',
+      'touchstart',
+    ];
+    for (const evt of eventsList) {
+      window.addEventListener(evt, resetIdleTimer, { passive: true });
+    }
+    return () => {
+      window.clearTimeout(timerId);
+      for (const evt of eventsList) {
+        window.removeEventListener(evt, resetIdleTimer);
+      }
+    };
+  }, [bootGateStage, desktopSecurity.passwordProtectEnabled, desktopSecurity.autoLockMinutes]);
+
   const handleUpdatePermissions = useCallback((next: PermissionPolicy) => {
     setPermissionPolicy(next);
-    try {
-      window.localStorage.setItem(PLATYPI_PERMISSIONS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
+    if (canPersistWorkspaceRef.current) {
+      try {
+        window.localStorage.setItem(PLATYPI_PERMISSIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
     }
   }, []);
 
   const handleToggleSafeMode = useCallback((next: boolean) => {
     setSafeMode(next);
-    try {
-      window.localStorage.setItem(PLATYPI_SAFE_MODE_STORAGE_KEY, next ? '1' : '0');
-    } catch {
-      // ignore
+    if (canPersistWorkspaceRef.current) {
+      try {
+        window.localStorage.setItem(PLATYPI_SAFE_MODE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
     }
     if (next) {
       setContinuousConfig((prev) => ({ ...prev, enabled: false }));
@@ -1157,6 +1339,8 @@ export default function App() {
   const [pi5SshPopupOpen, setPi5SshPopupOpen] = useState(false);
   const [pi5PopupDismissedHost, setPi5PopupDismissedHost] = useState<string | null>(null);
   const [isProbingPi5Ssh, setIsProbingPi5Ssh] = useState(false);
+  const [hostCompanionCount, setHostCompanionCount] = useState<number>(0);
+  const pairHandledRef = useRef(false);
 
   // Hybrid Online/Offline mode: auto-promotes to online when phone has cell/Wi-Fi + reachable server
   const [isDeviceOnline, setIsDeviceOnline] = useState<boolean>(() =>
@@ -1227,10 +1411,12 @@ export default function App() {
   const handleUpdatePi5SshConfig = useCallback((patch: Partial<Pi5SshLinkConfig>) => {
     setPi5SshConfig((prev) => {
       const merged = normalizePi5SshLinkConfig({ ...prev, ...patch });
-      try {
-        window.localStorage.setItem(PLATYPI_PI5_LINK_STORAGE_KEY, JSON.stringify(merged));
-      } catch {
-        // ignore storage errors
+      if (canPersistWorkspaceRef.current) {
+        try {
+          window.localStorage.setItem(PLATYPI_PI5_LINK_STORAGE_KEY, JSON.stringify(merged));
+        } catch {
+          // ignore storage errors
+        }
       }
       return merged;
     });
@@ -1240,7 +1426,8 @@ export default function App() {
     async (opts?: { forcePopup?: boolean; manualScan?: boolean }) => {
       setIsProbingPi5Ssh(true);
       try {
-        const targetKind = pi5SshConfig.targetKind === 'windows' ? 'windows' : 'pi5';
+        const targetKind = resolveHostLinkTargetKind(pi5SshConfig.targetKind);
+        const targetLabel = formatHostTargetLabel(targetKind);
         const candidates = buildOrderedProbeCandidates(pi5SshConfig);
         const hostsToCheck = opts?.manualScan ? candidates : candidates.slice(0, 2);
         let bestFound: Pi5OnlinePresence | null = null;
@@ -1265,9 +1452,9 @@ export default function App() {
               return;
             }
             const ready =
-              targetKind === 'windows'
+              targetKind === 'windows' || targetKind === 'linux'
                 ? data.online && (data.httpReady || data.sshAvailable)
-                : data.online && data.sshAvailable;
+                : data.online && (data.sshAvailable || data.httpReady);
             if (ready) {
               bestFound = data;
               break;
@@ -1282,6 +1469,9 @@ export default function App() {
 
         if (bestFound) {
           setPi5OnlinePresence(bestFound);
+          if (typeof bestFound.companionCount === 'number') {
+            setHostCompanionCount(bestFound.companionCount);
+          }
           if (
             opts?.forcePopup ||
             shouldShowPi5LinkPopup({
@@ -1296,6 +1486,7 @@ export default function App() {
           }
         } else if (opts?.manualScan) {
           setPi5OnlinePresence({
+            targetKind,
             online: false,
             sshAvailable: false,
             httpReady: false,
@@ -1312,8 +1503,7 @@ export default function App() {
             webUrl: `http://${pi5SshConfig.host}:${pi5SshConfig.httpPort}`,
             latencyMs: null,
             checkedAt: new Date().toISOString(),
-            statusNote:
-              'Pi 5 not detected on configured host, hotspot (10.42.0.1), USB-C gadget (10.55.0.1), or .local mDNS. Check power, Wi-Fi/cable, and OpenSSH status.',
+            statusNote: `${targetLabel} not detected on configured host or default LAN/Hotspot/Tailscale addresses. Check power, Wi-Fi/cable, and OpenSSH/PlatyPi server status.`,
           });
         }
       } finally {
@@ -1323,6 +1513,128 @@ export default function App() {
     [pi5SshConfig, phoneLinkMode, pi5PopupDismissedHost]
   );
 
+  // One-scan QR / deep-link auto-pairing (?pair=1&host=...&port=...&kind=...)
+  useEffect(() => {
+    if (pairHandledRef.current || typeof window === 'undefined') return;
+    pairHandledRef.current = true;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('pair') !== '1') return;
+      const rawHost = String(sp.get('host') || '').trim().toLowerCase();
+      if (!rawHost || !isAllowedPi5LinkHost(rawHost)) return;
+      const rawKind = resolveHostLinkTargetKind(sp.get('kind'));
+      const rawPort = clampPort(sp.get('port'), 3000);
+      const defaultUser =
+        rawKind === 'windows' ? 'Administrator' : rawKind === 'linux' ? 'kali' : 'platypi';
+      handleUpdatePi5SshConfig({
+        targetKind: rawKind,
+        host: rawHost,
+        httpPort: rawPort,
+        sshUser: defaultUser,
+      });
+      if (isFileProtocolRuntime) {
+        const originUrl = `http://${rawHost}:${rawPort}`;
+        saveStoredOnlineServerOrigin(originUrl);
+        setOnlineServerOrigin(originUrl);
+      }
+      setPhoneLinkMode('linked-pi5-ssh');
+      setRecentLog(
+        `Auto-paired with ${formatHostTargetLabel(rawKind)} (${rawHost}:${rawPort}) in Dual-Display mode — host screen stays live.`
+      );
+      void probePi5OnlineAndSsh({ manualScan: true });
+    } catch {
+      // Ignore malformed pair parameters
+    }
+  }, [handleUpdatePi5SshConfig, isFileProtocolRuntime, probePi5OnlineAndSsh]);
+
+  // Real-time Dual-Display host-companion WebSocket bridge (/ws/host-link)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof WebSocket !== 'function') return;
+    let wsUrl = '';
+    if (!isFileProtocolRuntime && /^https?:$/i.test(window.location.protocol)) {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${proto}//${window.location.host}/ws/host-link`;
+    } else if (phoneLinkMode === 'linked-pi5-ssh') {
+      const targetHost = pi5OnlinePresence?.host || pi5SshConfig.host;
+      if (isAllowedPi5LinkHost(targetHost)) {
+        const targetPort = clampPort(pi5OnlinePresence?.httpPort || pi5SshConfig.httpPort, 3000);
+        wsUrl = `ws://${targetHost}:${targetPort}/ws/host-link`;
+      }
+    }
+    if (!wsUrl) return;
+
+    let closed = false;
+    let socket: WebSocket | null = null;
+    let pingTimer: number | null = null;
+    try {
+      socket = new WebSocket(wsUrl);
+      socket.onopen = () => {
+        if (closed || !socket) return;
+        try {
+          socket.send(
+            JSON.stringify({
+              type: 'companion:hello',
+              deviceName: isAndroidDevice ? 'Android APK Companion' : 'Host Workstation Display',
+              clientKind: isFileProtocolRuntime ? 'apk' : isAndroidDevice ? 'mobile' : 'host-display',
+              targetKind: resolveHostLinkTargetKind(pi5SshConfig.targetKind),
+              mode: 'dual-active',
+            })
+          );
+        } catch {
+          // Ignore send failure
+        }
+        pingTimer = window.setInterval(() => {
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(JSON.stringify({ type: 'ping' }));
+            } catch {
+              // Ignore ping failure
+            }
+          }
+        }, 25000);
+      };
+      socket.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(String(evt.data || '{}')) as {
+            type?: string;
+            companionCount?: number;
+          };
+          if (msg.type === 'host-link:state' && typeof msg.companionCount === 'number') {
+            setHostCompanionCount(msg.companionCount);
+          }
+        } catch {
+          // Ignore malformed ws frame
+        }
+      };
+      socket.onerror = () => {
+        // Ignore transient WS errors cleanly
+      };
+    } catch {
+      return undefined;
+    }
+
+    return () => {
+      closed = true;
+      if (pingTimer !== null) window.clearInterval(pingTimer);
+      if (socket) {
+        try {
+          socket.close();
+        } catch {
+          // Ignore close error
+        }
+      }
+    };
+  }, [
+    isFileProtocolRuntime,
+    phoneLinkMode,
+    pi5OnlinePresence?.host,
+    pi5OnlinePresence?.httpPort,
+    pi5SshConfig.host,
+    pi5SshConfig.httpPort,
+    pi5SshConfig.targetKind,
+    isAndroidDevice,
+  ]);
+
   const isOfflineApkRuntime =
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { __PLATYPI_APK_PARITY__?: unknown }).__PLATYPI_APK_PARITY__);
@@ -1330,7 +1642,10 @@ export default function App() {
   const adaptivePollPlan = resolveAdaptivePi5PollPlan({
     autoWatchPi5: pi5SshConfig.autoWatchPi5,
     mode: phoneLinkMode,
-    transport: inferPi5Transport(pi5SshConfig.host, pi5SshConfig.targetKind === 'windows' ? 'windows' : 'pi5'),
+    transport: inferPi5Transport(
+      pi5SshConfig.host,
+      resolveHostLinkTargetKind(pi5SshConfig.targetKind)
+    ),
     isPageVisible,
     isDeviceOnline,
     isOfflineApkRuntime,
@@ -1365,18 +1680,22 @@ export default function App() {
 
   const handleLinkToPi5Os = useCallback(
     (openKaliCli = false) => {
-      const isWin = pi5SshConfig.targetKind === 'windows';
-      const targetName = isWin ? 'Windows PC' : 'Raspberry Pi 5';
+      const targetKind = resolveHostLinkTargetKind(pi5SshConfig.targetKind);
+      const targetName = formatHostTargetLabel(targetKind);
+      const shortName =
+        targetKind === 'windows' ? 'Windows PC' : targetKind === 'linux' ? 'Linux' : 'Pi 5';
       const targetHost = pi5OnlinePresence?.host || pi5SshConfig.host;
       const sshCmd = buildPi5SshCommand(targetHost, pi5SshConfig.sshUser, pi5SshConfig.sshPort);
       setPhoneLinkMode('linked-pi5-ssh');
       setPi5SshPopupOpen(false);
-      setRecentLog(`Linked to PlatyPi OS on ${targetName} (${targetHost}:${pi5SshConfig.httpPort}).`);
+      setRecentLog(
+        `Linked to PlatyPi OS on ${targetName} (${targetHost}:${pi5SshConfig.httpPort}) — Dual-Display active.`
+      );
       announceToScreenReader(`Linked to PlatyPi OS on ${targetName} at ${targetHost}.`);
       if (openKaliCli) {
         setPendingKaliCommand({
           command: sshCmd,
-          label: `${isWin ? 'Windows PC' : 'Pi 5'} SSH (${targetHost})`,
+          label: `${shortName} SSH (${targetHost})`,
           nonce: Date.now(),
         });
         setActiveTab('terminal');
@@ -1395,11 +1714,11 @@ export default function App() {
   }, [pi5OnlinePresence, pi5SshConfig.host, announceToScreenReader]);
 
   const handleUnlinkPi5Os = useCallback(() => {
-    const isWin = pi5SshConfig.targetKind === 'windows';
+    const targetName = formatHostTargetLabel(resolveHostLinkTargetKind(pi5SshConfig.targetKind));
     setPhoneLinkMode('standalone-wifi');
     setPi5SshPopupOpen(false);
-    setRecentLog(`Unlinked from ${isWin ? 'Windows PC' : 'Raspberry Pi 5'} — returned to 100% standalone phone Wi-Fi mode.`);
-    announceToScreenReader(`Unlinked from ${isWin ? 'Windows PC' : 'Raspberry Pi 5'}. Returned to standalone phone mode.`);
+    setRecentLog(`Unlinked from ${targetName} — returned to 100% standalone phone Wi-Fi mode.`);
+    announceToScreenReader(`Unlinked from ${targetName}. Returned to standalone phone mode.`);
   }, [pi5SshConfig.targetKind, announceToScreenReader]);
 
   const handleUpdateA11yPrefs = useCallback(
@@ -1411,13 +1730,15 @@ export default function App() {
       setA11yPrefs((prev) => {
         const candidate = typeof updater === 'function' ? updater(prev) : updater;
         const normalized = normalizeAccessibilityPreferences(candidate);
-        try {
-          window.localStorage.setItem(
-            PLATYPI_ACCESSIBILITY_STORAGE_KEY,
-            JSON.stringify(normalized)
-          );
-        } catch {
-          // ignore
+        if (canPersistWorkspaceRef.current) {
+          try {
+            window.localStorage.setItem(
+              PLATYPI_ACCESSIBILITY_STORAGE_KEY,
+              JSON.stringify(normalized)
+            );
+          } catch {
+            // ignore
+          }
         }
         return normalized;
       });
@@ -1428,10 +1749,12 @@ export default function App() {
   const handleToggleFeatureFlag = useCallback((flagKey: string, enabled: boolean) => {
     setFeatureFlags((prev) => {
       const next = { ...prev, [flagKey]: enabled };
-      try {
-        window.localStorage.setItem(PLATYPI_FEATURE_FLAGS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
+      if (canPersistWorkspaceRef.current) {
+        try {
+          window.localStorage.setItem(PLATYPI_FEATURE_FLAGS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
       }
       return next;
     });
@@ -1440,13 +1763,15 @@ export default function App() {
   const handleUpdateProfileSelection = useCallback((mode: InstallModeId, profile: CuratedProfileId) => {
     setInstallMode(mode);
     setSelectedProfile(profile);
-    try {
-      window.localStorage.setItem(
-        PLATYPI_ONBOARDING_STORAGE_KEY,
-        JSON.stringify({ completed: true, installMode: mode, profileId: profile })
-      );
-    } catch {
-      // ignore
+    if (canPersistWorkspaceRef.current) {
+      try {
+        window.localStorage.setItem(
+          PLATYPI_ONBOARDING_STORAGE_KEY,
+          JSON.stringify({ completed: true, installMode: mode, profileId: profile })
+        );
+      } catch {
+        // ignore
+      }
     }
   }, []);
 
@@ -1508,6 +1833,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-cp-theme', cyberThemeId);
     document.documentElement.setAttribute('data-cp-layout', layoutId);
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(
         PLATYPI_THEME_STORAGE_KEY,
@@ -1516,41 +1842,46 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [cyberThemeId, layoutId]);
+  }, [cyberThemeId, layoutId, canPersistWorkspace]);
 
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(PLATYPI_APPEARANCE_STORAGE_KEY, JSON.stringify(appearances));
     } catch {
       // Ignore storage quota errors
     }
-  }, [appearances]);
+  }, [appearances, canPersistWorkspace]);
 
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(CYBER_BOND_STORAGE_KEY, JSON.stringify(cyberBondState));
     } catch {
       // Ignore storage quota errors
     }
-  }, [cyberBondState]);
+  }, [cyberBondState, canPersistWorkspace]);
 
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(PLATYPI_MONTHLY_CTF_STORAGE_KEY, JSON.stringify(monthlyCtfState));
     } catch {
       // Ignore storage quota errors
     }
-  }, [monthlyCtfState]);
+  }, [monthlyCtfState, canPersistWorkspace]);
 
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(GOTCHI_SQUAD_STORAGE_KEY, JSON.stringify(gotchiSquadState));
     } catch {
       // Ignore storage quota errors
     }
-  }, [gotchiSquadState]);
+  }, [gotchiSquadState, canPersistWorkspace]);
 
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     const snapshot: WorkspaceBackupState = {
       version: '3.3',
       exportedAt: new Date().toISOString(),
@@ -1585,6 +1916,7 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [
+    canPersistWorkspace,
     activeCompanion,
     companionXp,
     unlockedStages,
@@ -1857,6 +2189,7 @@ export default function App() {
 
   // Persist Continuous Wi-Fi ON/OFF toggle, armed captive commands & collected records
   useEffect(() => {
+    if (!canPersistWorkspace) return;
     try {
       window.localStorage.setItem(
         CONTINUOUS_WIFI_STORAGE_KEY,
@@ -1869,7 +2202,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [continuousConfig, continuousRecords, continuousSweepCount]);
+  }, [continuousConfig, continuousRecords, continuousSweepCount, canPersistWorkspace]);
 
   const runLiveWifiSweep = useCallback(async () => {
     if (sweepInFlightRef.current) return;
@@ -2813,6 +3146,62 @@ export default function App() {
     }
   };
 
+  const handleUpdateDesktopSecurity = useCallback((next: DesktopSecurityConfig) => {
+    const saved = saveDesktopSecurityConfig(next);
+    setDesktopSecurity(saved);
+    setEphemeralMemorySessionOverride(saved.persistentMemoryEnabled);
+    setPersistentMemoryActive(saved.persistentMemoryEnabled);
+  }, []);
+
+  const handleToggleSessionPersistentMemory = useCallback(
+    (nextPersistent: boolean) => {
+      setEphemeralMemorySessionOverride(nextPersistent);
+      setPersistentMemoryActive(nextPersistent);
+      const saved = saveDesktopSecurityConfig({
+        ...desktopSecurity,
+        persistentMemoryEnabled: nextPersistent,
+      });
+      setDesktopSecurity(saved);
+      setRecentLog(
+        nextPersistent
+          ? 'Persistent Memory enabled: captures, XP, and workspace changes will save locally.'
+          : 'Ephemeral RAM Mode active: new session edits will not persist to local storage.'
+      );
+    },
+    [desktopSecurity]
+  );
+
+  const handleReplayBootSplash = useCallback(() => {
+    setBootGateStage('splash');
+  }, []);
+
+  const handleLockDesktopNow = useCallback(() => {
+    if (desktopSecurity.passwordProtectEnabled) {
+      setBootGateStage('locked');
+    }
+  }, [desktopSecurity.passwordProtectEnabled]);
+
+  const handleWipePersistentMemoryAndReset = useCallback(() => {
+    clearPersistentWorkspaceMemory();
+    handleResetWorkspace();
+    const resetSecurity = saveDesktopSecurityConfig({
+      ...DEFAULT_DESKTOP_SECURITY_CONFIG,
+      bootSplashEnabled: desktopSecurity.bootSplashEnabled,
+      bootSplashTheme: desktopSecurity.bootSplashTheme,
+      bootSplashDurationMs: desktopSecurity.bootSplashDurationMs,
+      persistentMemoryEnabled: true,
+      passwordProtectEnabled: false,
+      passwordHashHex: null,
+      passwordSaltHex: null,
+      passwordHint: '',
+    });
+    setDesktopSecurity(resetSecurity);
+    setEphemeralMemorySessionOverride(true);
+    setPersistentMemoryActive(true);
+    setBootGateStage('ready');
+    setRecentLog('Cleared all saved workspace memory and reset desktop security defaults.');
+  }, [desktopSecurity]);
+
   const containerWidthClass =
     layoutId === 'tactical-hud' ? 'max-w-[1520px]' : 'max-w-7xl';
   const isLeftRail = layoutId === 'left-rail';
@@ -2841,6 +3230,29 @@ export default function App() {
           Reload Workspace
         </button>
       </div>
+    );
+  }
+
+  if (bootGateStage !== 'ready') {
+    return (
+      <CyberBootSplashLock
+        stage={bootGateStage}
+        config={desktopSecurity}
+        versionName={releaseManifest?.versionName || PLATYPI_OS_VERSION}
+        reducedMotion={a11yPrefs.reducedMotion}
+        persistentMemoryActive={persistentMemoryActive}
+        soundEnabled={soundPrefs.enabled}
+        onToggleSound={handleToggleSoundEffects}
+        onFinishSplash={() => {
+          setBootGateStage(desktopSecurity.passwordProtectEnabled ? 'locked' : 'ready');
+        }}
+        onUnlockSuccess={() => {
+          setBootGateStage('ready');
+        }}
+        onReplayBootSplash={handleReplayBootSplash}
+        onTogglePersistentMemory={handleToggleSessionPersistentMemory}
+        onResetAndWipeMemory={handleWipePersistentMemoryAndReset}
+      />
     );
   }
 
@@ -3011,16 +3423,18 @@ export default function App() {
               onClick={() => handleOpenPi5SshLinkPopup(false)}
               aria-label={
                 phoneLinkMode === 'linked-pi5-ssh'
-                  ? `${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Pi 5'} link active — manage connection`
-                  : 'Open Pi 5 or Windows PC Host Link'
+                  ? `${formatHostTargetLabel(resolveHostLinkTargetKind(pi5SshConfig.targetKind))} link active — manage connection`
+                  : 'Open Pi 5, Windows PC, or Linux Host Link'
               }
               title={
                 phoneLinkMode === 'linked-pi5-ssh'
-                  ? `Linked to ${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Pi 5'} (${pi5OnlinePresence?.host || pi5SshConfig.host})`
-                  : 'Link Android to Raspberry Pi 5 or Windows PC'
+                  ? `Linked to ${formatHostTargetLabel(resolveHostLinkTargetKind(pi5SshConfig.targetKind))} (${pi5OnlinePresence?.host || pi5SshConfig.host}) · Dual Display Active`
+                  : hostCompanionCount > 0
+                    ? `${hostCompanionCount} companion(s) paired · Dual Display Active`
+                    : 'Link Android to Raspberry Pi 5, Windows PC, or Linux'
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                phoneLinkMode === 'linked-pi5-ssh'
+                phoneLinkMode === 'linked-pi5-ssh' || hostCompanionCount > 1
                   ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
                   : pi5OnlinePresence?.online && (pi5OnlinePresence?.httpReady || pi5OnlinePresence?.sshAvailable)
                     ? 'bg-[#0B2A27] border-[#14B8A6]/60 text-[#5EEAD4]'
@@ -3029,13 +3443,13 @@ export default function App() {
             >
               <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">
-                {phoneLinkMode === 'linked-pi5-ssh'
-                  ? pi5SshConfig.targetKind === 'windows'
-                    ? 'PC Linked'
-                    : 'Pi 5 Linked'
-                  : pi5SshConfig.targetKind === 'windows'
-                    ? 'Win PC'
-                    : 'Pi 5'}
+                {(() => {
+                  const tk = resolveHostLinkTargetKind(pi5SshConfig.targetKind);
+                  const short = tk === 'windows' ? 'PC' : tk === 'linux' ? 'Linux' : 'Pi 5';
+                  if (phoneLinkMode === 'linked-pi5-ssh') return `${short} Linked`;
+                  if (hostCompanionCount > 1) return `Dual (${hostCompanionCount})`;
+                  return tk === 'windows' ? 'Win PC' : short;
+                })()}
               </span>
             </button>
             <button
@@ -3083,6 +3497,18 @@ export default function App() {
                 onOpenAndroidPackager={() => setActiveTab('guide')}
               />
             </div>
+            {desktopSecurity.passwordProtectEnabled && (
+              <button
+                type="button"
+                data-testid="desktop-header-lock-btn"
+                onClick={handleLockDesktopNow}
+                title="Lock PlatyPi OS Desktop"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--cp-border)] bg-[#11161D] hover:bg-[#17202B] text-xs font-semibold text-[#5EEAD4] whitespace-nowrap shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">Lock</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleSaveToUsb}
@@ -3125,7 +3551,9 @@ export default function App() {
                   {hybridConnectivity.isOnline ? '● Online (Cell/Wi-Fi)' : '● Offline Local'}
                 </span>
                 <span className="text-slate-400 truncate">
-                  {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Standalone'}
+                  {phoneLinkMode === 'linked-pi5-ssh'
+                    ? `${formatHostTargetLabel(resolveHostLinkTargetKind(pi5SshConfig.targetKind))} Linked`
+                    : 'Standalone'}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -3199,7 +3627,7 @@ export default function App() {
                   className="col-span-2 sm:col-span-3 min-h-[44px] px-3 py-2 rounded-lg border border-[#14B8A6] bg-[#0B2A27] text-xs font-bold text-[#5EEAD4] inline-flex items-center justify-center gap-2"
                 >
                   <MonitorSmartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Use Phone as Pi 5 Touchscreen</span>
+                  <span>Phone Dual Touchscreen (Pi 5 / Win / Linux)</span>
                 </button>
                 <button
                   type="button"
@@ -3211,7 +3639,7 @@ export default function App() {
                 >
                   <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">
-                    {phoneLinkMode === 'linked-pi5-ssh' ? 'Pi 5 Linked' : 'Pi 5 SSH Link'}
+                    {phoneLinkMode === 'linked-pi5-ssh' ? 'Host Linked' : 'Host Link'}
                   </span>
                 </button>
                 <button
@@ -3279,6 +3707,20 @@ export default function App() {
                   <HardDriveDownload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Save to USB</span>
                 </button>
+                {desktopSecurity.passwordProtectEnabled && (
+                  <button
+                    type="button"
+                    data-testid="mobile-lock-desktop-btn"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleLockDesktopNow();
+                    }}
+                    className="min-h-[44px] px-3 py-2 rounded-lg border border-[#14B8A6]/60 bg-[#0B2A27] text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-2"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Lock Desktop</span>
+                  </button>
+                )}
                 <div className="flex items-center">
                   <PWAInstallButton
                     compact
@@ -3413,6 +3855,16 @@ export default function App() {
               <TabletSmartphone className="w-3.5 h-3.5" aria-hidden="true" />
               {isTouchModeActive ? 'Touch Dock ON' : 'Touch Mode'}
             </button>
+            {desktopSecurity.passwordProtectEnabled && (
+              <button
+                type="button"
+                onClick={handleLockDesktopNow}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-[#24303D] bg-[#11161D] hover:bg-[#17202B] text-[#5EEAD4] whitespace-nowrap"
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                Lock Desktop
+              </button>
+            )}
             <button
               type="button"
               onClick={handleSaveToUsb}
@@ -3471,67 +3923,76 @@ export default function App() {
           </div>
         )}
 
-        {/* Persistent Live Strip when Linked to Raspberry Pi 5 or Windows PC PlatyPi OS */}
-        {phoneLinkMode === 'linked-pi5-ssh' && (
-          <div
-            role="region"
-            aria-label={`Linked to ${pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Raspberry Pi 5'} PlatyPi OS`}
-            data-testid="pi5-linked-ssh-banner"
-            className="bg-[#0B1E1D] border-b border-[#14B8A6]/45"
-          >
+        {/* Persistent Live Strip when Linked to Raspberry Pi 5, Windows PC, or Linux PlatyPi OS */}
+        {phoneLinkMode === 'linked-pi5-ssh' && (() => {
+          const linkedTarget = resolveHostLinkTargetKind(pi5SshConfig.targetKind);
+          const linkedLabel = formatHostTargetLabel(linkedTarget);
+          const activeHost = pi5OnlinePresence?.host || pi5SshConfig.host;
+          return (
             <div
-              className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs`}
+              role="region"
+              aria-label={`Linked to ${linkedLabel} PlatyPi OS`}
+              data-testid="pi5-linked-ssh-banner"
+              className="bg-[#0B1E1D] border-b border-[#14B8A6]/45"
             >
-              <div className="flex flex-wrap items-center gap-3 text-[#CCFBF1]">
-                <span className="font-mono font-semibold text-[#5EEAD4]">
-                  {pi5SshConfig.targetKind === 'windows'
-                    ? 'LINKED TO PLATYPI OS (WINDOWS PC)'
-                    : 'LINKED TO PLATYPI OS (PI 5 SSH)'}
-                </span>
-                <span className="font-mono text-[#9FB0C3]">
-                  {pi5SshConfig.targetKind === 'windows'
-                    ? `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`
-                    : buildPi5SshCommand(
-                        pi5OnlinePresence?.host || pi5SshConfig.host,
-                        pi5SshConfig.sshUser,
-                        pi5SshConfig.sshPort
-                      )}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPi5LiveTakeover({
-                      url: `http://${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}/?touch=1&kiosk=1`,
-                      hostLabel: `${pi5OnlinePresence?.host || pi5SshConfig.host}:${pi5SshConfig.httpPort}`,
-                      deviceLabel:
-                        pi5SshConfig.targetKind === 'windows' ? 'Windows PC' : 'Raspberry Pi 5',
-                    })
-                  }
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#14B8A6] text-[#042F2E] hover:bg-[#0D9488]"
-                >
-                  Open Live Screen
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkToPi5Os(true)}
-                  className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#14B8A6]/45 text-[#5EEAD4] hover:bg-[#14B8A6]/15"
-                >
-                  Open SSH in Kali CLI
-                </button>
-                <button
-                  type="button"
-                  data-testid="pi5-banner-unlink-btn"
-                  onClick={handleUnlinkPi5Os}
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-600 text-slate-200 hover:bg-slate-800"
-                >
-                  Return to Standalone
-                </button>
+              <div
+                className={`${containerWidthClass} mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs`}
+              >
+                <div className="flex flex-wrap items-center gap-3 text-[#CCFBF1]">
+                  <span className="font-mono font-semibold text-[#5EEAD4]">
+                    {linkedTarget === 'windows'
+                      ? 'LINKED TO PLATYPI OS (WINDOWS PC)'
+                      : linkedTarget === 'linux'
+                        ? 'LINKED TO PLATYPI OS (LINUX)'
+                        : 'LINKED TO PLATYPI OS (PI 5 SSH)'}
+                  </span>
+                  <span className="font-mono text-[#9FB0C3]">
+                    {linkedTarget === 'windows' || linkedTarget === 'linux'
+                      ? `http://${activeHost}:${pi5SshConfig.httpPort}`
+                      : buildPi5SshCommand(
+                          activeHost,
+                          pi5SshConfig.sshUser,
+                          pi5SshConfig.sshPort
+                        )}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#5EEAD4]/90">
+                    · Dual-Display Active (Host screen stays live{hostCompanionCount > 0 ? ` · ${hostCompanionCount} synced` : ''})
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPi5LiveTakeover({
+                        url: `http://${activeHost}:${pi5SshConfig.httpPort}/?touch=1&kiosk=1`,
+                        hostLabel: `${activeHost}:${pi5SshConfig.httpPort}`,
+                        deviceLabel: linkedLabel,
+                      })
+                    }
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#14B8A6] text-[#042F2E] hover:bg-[#0D9488] whitespace-nowrap shrink-0"
+                  >
+                    Open Live Screen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLinkToPi5Os(true)}
+                    className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#14B8A6]/45 text-[#5EEAD4] hover:bg-[#14B8A6]/15 whitespace-nowrap shrink-0"
+                  >
+                    Open SSH in Kali CLI
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pi5-banner-unlink-btn"
+                    onClick={handleUnlinkPi5Os}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-600 text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    Return to Standalone
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Persistent Live Strip when Continuous Wi-Fi Scan is ON */}
         {continuousConfig.enabled && (
@@ -3709,6 +4170,23 @@ export default function App() {
               />
             )}
 
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="bg-[#11161D] border border-[#222D3A] rounded-xl p-6 sm:p-8 space-y-4 animate-pulse"
+                >
+                  <div className="h-5 w-48 rounded bg-[#1E293B]" />
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                  </div>
+                  <div className="h-40 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                </div>
+              }
+            >
             {activeTab === 'tools' && (
               <ToolsArsenalLab
                 activeCompanion={activeCompanion}
@@ -3931,32 +4409,37 @@ export default function App() {
                 onVerificationUpdate={setLastVerification}
                 onOpenToolsHub={openToolsHubModal}
                 onEnableFullToolAccess={handleEnableFullToolAccess}
+                desktopSecurity={desktopSecurity}
+                persistentMemoryActive={persistentMemoryActive}
+                onUpdateDesktopSecurity={handleUpdateDesktopSecurity}
+                onToggleSessionPersistentMemory={handleToggleSessionPersistentMemory}
+                onReplayBootSplash={handleReplayBootSplash}
+                onLockDesktopNow={handleLockDesktopNow}
+                onWipePersistentMemory={handleWipePersistentMemoryAndReset}
+                onGetWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+                onApplyWorkspaceSnapshot={applyWorkspaceSnapshotObject}
               />
             )}
 
             {activeTab === 'flash-drive' && (
-              <div className="space-y-6">
-                <WindowsDesktopAppCard
-                  defaultOnlineServerOrigin={
-                    onlineServerOrigin ||
-                    (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)
-                      ? window.location.origin
-                      : DEFAULT_ANDROID_SHARED_URL)
-                  }
-                  isDeviceOnline={isDeviceOnline}
-                />
-                <FlashDriveBuilderPanel
-                  releaseManifest={releaseManifest}
-                  captures={captures}
-                  getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
-                  phoneLinkMode={phoneLinkMode}
-                  onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
-                  onMarkUsbBackupDone={() => {
-                    setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
-                    setUsbMessage('Flash drive provisioned and workspace snapshot embedded.');
-                  }}
-                />
-              </div>
+              <DeviceImageStudio
+                releaseManifest={releaseManifest}
+                captures={captures}
+                getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+                phoneLinkMode={phoneLinkMode}
+                defaultOnlineServerOrigin={
+                  onlineServerOrigin ||
+                  (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)
+                    ? window.location.origin
+                    : DEFAULT_ANDROID_SHARED_URL)
+                }
+                isDeviceOnline={isDeviceOnline}
+                onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
+                onMarkBackupDone={(message) => {
+                  setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
+                  setUsbMessage(message);
+                }}
+              />
             )}
 
             {activeTab === 'tutorials' && (
@@ -3970,6 +4453,7 @@ export default function App() {
                 onOpenPi5SshLinkPopup={handleOpenPi5SshLinkPopup}
               />
             )}
+            </Suspense>
           </TabErrorBoundary>
         </main>
 

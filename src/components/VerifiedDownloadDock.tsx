@@ -3,7 +3,9 @@ import { CheckCircle2, Download, Loader2, ShieldAlert, X } from 'lucide-react';
 import {
   dismissVerifiedDownload,
   formatDownloadSize,
+  getNativeAndroidStorageBridge,
   getVerifiedDownloads,
+  saveVerifiedDownloadNow,
   subscribeVerifiedDownloads,
   type VerifiedDownloadItem,
 } from '../utils/browserDownload';
@@ -56,6 +58,12 @@ export const VerifiedDownloadDock: React.FC = () => {
                     href={item.objectUrl}
                     download={item.filename}
                     data-testid={`save-verified-blob-${item.filename}`}
+                    onClick={(e) => {
+                      if (getNativeAndroidStorageBridge()) {
+                        e.preventDefault();
+                        saveVerifiedDownloadNow(item.id, false);
+                      }
+                    }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#051412] transition-colors whitespace-nowrap"
                   >
                     <Download className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -160,6 +168,12 @@ export const VerifiedDownloadDock: React.FC = () => {
                   href={primaryItem.objectUrl}
                   download={primaryItem.filename}
                   data-testid={`save-verified-blob-${primaryItem.filename}`}
+                  onClick={(e) => {
+                    if (getNativeAndroidStorageBridge()) {
+                      e.preventDefault();
+                      saveVerifiedDownloadNow(primaryItem.id, false);
+                    }
+                  }}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#051412] transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -170,6 +184,12 @@ export const VerifiedDownloadDock: React.FC = () => {
                     href={primaryItem.zipFallbackObjectUrl}
                     download={primaryItem.zipFallbackFilename}
                     data-testid={`save-verified-zip-${primaryItem.filename}`}
+                    onClick={(e) => {
+                      if (getNativeAndroidStorageBridge()) {
+                        e.preventDefault();
+                        saveVerifiedDownloadNow(primaryItem.id, true);
+                      }
+                    }}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#14B8A6]/50 bg-[#0D2523] hover:bg-[#133532] text-[#5EEAD4] transition-colors whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

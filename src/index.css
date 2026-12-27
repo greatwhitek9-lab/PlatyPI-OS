@@ -596,4 +596,135 @@ html[data-text-scale='xlarge'] {
   box-shadow: 0 0 0 5px rgba(20, 184, 166, 0.28) !important;
 }
 
+/* PlatyPi OS Gotchi Boot Splash & Desktop Lock Animations (compositor-only) */
+@keyframes cyberBootScanSweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
 
+@keyframes cyberReticleRotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cyberLockErrorShake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+.animate-cyber-scan {
+  animation: cyberBootScanSweep 2.6s linear infinite;
+}
+
+.animate-cyber-reticle {
+  animation: cyberReticleRotate 18s linear infinite;
+}
+
+.animate-cyber-shake {
+  animation: cyberLockErrorShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes cyberRainDrop {
+  0% {
+    transform: translateY(-110%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.72;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(120vh);
+    opacity: 0;
+  }
+}
+
+@keyframes holoPulseRing {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.28);
+    opacity: 0.16;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes arcadeEqBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 0.95;
+  }
+}
+
+.animate-cyber-rain {
+  animation: cyberRainDrop 3.2s linear infinite;
+}
+
+.animate-holo-pulse {
+  animation: holoPulseRing 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-arcade-eq {
+  transform-origin: bottom center;
+  animation: arcadeEqBar 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cyber-scan,
+  .animate-cyber-reticle,
+  .animate-cyber-shake,
+  .animate-cyber-rain,
+  .animate-holo-pulse,
+  .animate-arcade-eq {
+    animation: none !important;
+  }
+}
+
+[data-reduced-motion='on'] .animate-cyber-scan,
+[data-reduced-motion='on'] .animate-cyber-reticle,
+[data-reduced-motion='on'] .animate-cyber-shake,
+[data-reduced-motion='on'] .animate-cyber-rain,
+[data-reduced-motion='on'] .animate-holo-pulse,
+[data-reduced-motion='on'] .animate-arcade-eq {
+  animation: none !important;
+}

@@ -179,10 +179,19 @@ cat > android/app/src/main/res/xml/device_filter.xml << 'EOF'
   <usb-device class="8" />
   <usb-device vendor-id="7504" product-id="24578" />
   <usb-device vendor-id="7504" product-id="24579" />
+  <usb-device vendor-id="7504" product-id="24713" />
+  <usb-device vendor-id="7504" product-id="52245" />
+  <usb-device vendor-id="3034" />
+  <usb-device vendor-id="3315" />
+  <usb-device vendor-id="3725" />
+  <usb-device vendor-id="5263" />
   <usb-device vendor-id="9114" />
+  <usb-device vendor-id="6421" />
   <usb-device vendor-id="12346" />
   <usb-device vendor-id="4292" />
   <usb-device vendor-id="6790" />
+  <usb-device vendor-id="1027" />
+  <usb-device vendor-id="5446" />
 </resources>
 EOF
 node -e '
@@ -191,7 +200,7 @@ const p = "android/app/src/main/AndroidManifest.xml";
 if (fs.existsSync(p)) {
   let xml = fs.readFileSync(p, "utf8");
   if (!xml.includes("android.hardware.usb.host")) {
-    xml = xml.replace("<application", "    <uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />\n    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />\n    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />\n\n    <application");
+    xml = xml.replace("<application", "    <uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />\n    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />\n    <uses-permission android:name=\"android.permission.CHANGE_NETWORK_STATE\" />\n    <uses-permission android:name=\"android.permission.CHANGE_WIFI_STATE\" />\n    <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />\n    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />\n    <uses-permission android:name=\"android.permission.BLUETOOTH_SCAN\" />\n    <uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />\n    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />\n\n    <application");
   }
   if (!xml.includes("USB_DEVICE_ATTACHED")) {
     xml = xml.replace("</activity>", "            <intent-filter>\n                <action android:name=\"android.hardware.usb.action.USB_DEVICE_ATTACHED\" />\n            </intent-filter>\n            <meta-data android:name=\"android.hardware.usb.action.USB_DEVICE_ATTACHED\" android:resource=\"@xml/device_filter\" />\n        </activity>");
@@ -252,13 +261,22 @@ echo ^<resources^>
 echo   ^<usb-device class="8" /^>
 echo   ^<usb-device vendor-id="7504" product-id="24578" /^>
 echo   ^<usb-device vendor-id="7504" product-id="24579" /^>
+echo   ^<usb-device vendor-id="7504" product-id="24713" /^>
+echo   ^<usb-device vendor-id="7504" product-id="52245" /^>
+echo   ^<usb-device vendor-id="3034" /^>
+echo   ^<usb-device vendor-id="3315" /^>
+echo   ^<usb-device vendor-id="3725" /^>
+echo   ^<usb-device vendor-id="5263" /^>
 echo   ^<usb-device vendor-id="9114" /^>
+echo   ^<usb-device vendor-id="6421" /^>
 echo   ^<usb-device vendor-id="12346" /^>
 echo   ^<usb-device vendor-id="4292" /^>
 echo   ^<usb-device vendor-id="6790" /^>
+echo   ^<usb-device vendor-id="1027" /^>
+echo   ^<usb-device vendor-id="5446" /^>
 echo ^</resources^>
 ) > "android\\app\\src\\main\\res\\xml\\device_filter.xml"
-node -e "const fs=require('fs'),nl=String.fromCharCode(10),p='android/app/src/main/AndroidManifest.xml';if(fs.existsSync(p)){let x=fs.readFileSync(p,'utf8');if(!x.includes('android.hardware.usb.host')){x=x.replace('<application','<uses-feature android:name=\'android.hardware.usb.host\' android:required=\'false\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_NETWORK_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_WIFI_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.READ_EXTERNAL_STORAGE\' android:maxSdkVersion=\'32\' />'+nl+'<uses-permission android:name=\'android.permission.WRITE_EXTERNAL_STORAGE\' android:maxSdkVersion=\'28\' />'+nl+'<application');}if(!x.includes('USB_DEVICE_ATTACHED')){x=x.replace('</activity>','<intent-filter><action android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' /></intent-filter>'+nl+'<meta-data android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' android:resource=\'@xml/device_filter\' />'+nl+'</activity>');}fs.writeFileSync(p,x,'utf8');}"
+node -e "const fs=require('fs'),nl=String.fromCharCode(10),p='android/app/src/main/AndroidManifest.xml';if(fs.existsSync(p)){let x=fs.readFileSync(p,'utf8');if(!x.includes('android.hardware.usb.host')){x=x.replace('<application','<uses-feature android:name=\'android.hardware.usb.host\' android:required=\'false\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_NETWORK_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_WIFI_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.CHANGE_NETWORK_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.CHANGE_WIFI_STATE\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_COARSE_LOCATION\' />'+nl+'<uses-permission android:name=\'android.permission.ACCESS_FINE_LOCATION\' />'+nl+'<uses-permission android:name=\'android.permission.BLUETOOTH_SCAN\' />'+nl+'<uses-permission android:name=\'android.permission.BLUETOOTH_CONNECT\' />'+nl+'<uses-permission android:name=\'android.permission.READ_EXTERNAL_STORAGE\' android:maxSdkVersion=\'32\' />'+nl+'<uses-permission android:name=\'android.permission.WRITE_EXTERNAL_STORAGE\' android:maxSdkVersion=\'28\' />'+nl+'<application');}if(!x.includes('USB_DEVICE_ATTACHED')){x=x.replace('</activity>','<intent-filter><action android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' /></intent-filter>'+nl+'<meta-data android:name=\'android.hardware.usb.action.USB_DEVICE_ATTACHED\' android:resource=\'@xml/device_filter\' />'+nl+'</activity>');}fs.writeFileSync(p,x,'utf8');}"
 
 pushd android
 call gradlew.bat assembleDebug || (popd & pause & exit /b 1)
@@ -324,8 +342,8 @@ jobs:
           fi
           npx cap sync android
           mkdir -p android/app/src/main/res/xml
-          printf '%s\\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '  <usb-device class="8" />' '  <usb-device vendor-id="7504" product-id="24578" />' '  <usb-device vendor-id="7504" product-id="24579" />' '  <usb-device vendor-id="9114" />' '  <usb-device vendor-id="12346" />' '  <usb-device vendor-id="4292" />' '  <usb-device vendor-id="6790" />' '</resources>' > android/app/src/main/res/xml/device_filter.xml
-          node -e 'const fs=require("fs"),p="android/app/src/main/AndroidManifest.xml";if(fs.existsSync(p)){let x=fs.readFileSync(p,"utf8");if(!x.includes("android.hardware.usb.host")){x=x.replace("<application","    <uses-feature android:name=\\"android.hardware.usb.host\\" android:required=\\"false\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_WIFI_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.READ_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"32\\" />\\n    <uses-permission android:name=\\"android.permission.WRITE_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"28\\" />\\n\\n    <application");}if(!x.includes("USB_DEVICE_ATTACHED")){x=x.replace("</activity>","            <intent-filter>\\n                <action android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" />\\n            </intent-filter>\\n            <meta-data android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" android:resource=\\"@xml/device_filter\\" />\\n        </activity>");}fs.writeFileSync(p,x,"utf8");}'
+          printf '%s\\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '  <usb-device class="8" />' '  <usb-device vendor-id="7504" product-id="24578" />' '  <usb-device vendor-id="7504" product-id="24579" />' '  <usb-device vendor-id="7504" product-id="24713" />' '  <usb-device vendor-id="7504" product-id="52245" />' '  <usb-device vendor-id="3034" />' '  <usb-device vendor-id="3315" />' '  <usb-device vendor-id="3725" />' '  <usb-device vendor-id="5263" />' '  <usb-device vendor-id="9114" />' '  <usb-device vendor-id="6421" />' '  <usb-device vendor-id="12346" />' '  <usb-device vendor-id="4292" />' '  <usb-device vendor-id="6790" />' '  <usb-device vendor-id="1027" />' '  <usb-device vendor-id="5446" />' '</resources>' > android/app/src/main/res/xml/device_filter.xml
+          node -e 'const fs=require("fs"),p="android/app/src/main/AndroidManifest.xml";if(fs.existsSync(p)){let x=fs.readFileSync(p,"utf8");if(!x.includes("android.hardware.usb.host")){x=x.replace("<application","    <uses-feature android:name=\\"android.hardware.usb.host\\" android:required=\\"false\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_WIFI_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.CHANGE_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.CHANGE_WIFI_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_COARSE_LOCATION\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_FINE_LOCATION\\" />\\n    <uses-permission android:name=\\"android.permission.BLUETOOTH_SCAN\\" />\\n    <uses-permission android:name=\\"android.permission.BLUETOOTH_CONNECT\\" />\\n    <uses-permission android:name=\\"android.permission.READ_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"32\\" />\\n    <uses-permission android:name=\\"android.permission.WRITE_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"28\\" />\\n\\n    <application");}if(!x.includes("USB_DEVICE_ATTACHED")){x=x.replace("</activity>","            <intent-filter>\\n                <action android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" />\\n            </intent-filter>\\n            <meta-data android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" android:resource=\\"@xml/device_filter\\" />\\n        </activity>");}fs.writeFileSync(p,x,"utf8");}'
 
       - name: Assemble signed debug APK
         working-directory: android

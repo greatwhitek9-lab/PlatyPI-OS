@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -6,6 +6,7 @@ import {
   Link2,
   Loader2,
   MonitorSmartphone,
+  QrCode,
   RefreshCw,
   Server,
   Smartphone,
@@ -17,10 +18,13 @@ import {
 import {
   buildPi5ConnectionStatusSummary,
   buildPi5SshCommand,
+  DEFAULT_LINUX_LINK_HOST,
+  DEFAULT_LINUX_PROBE_CANDIDATES,
   DEFAULT_PI5_PROBE_CANDIDATES,
   DEFAULT_WINDOWS_LINK_HOST,
   DEFAULT_WINDOWS_PROBE_CANDIDATES,
   isAllowedPi5LinkHost,
+  resolveHostLinkTargetKind,
   type HostLinkTargetKind,
   type PhoneLinkMode,
   type Pi5OnlinePresence,
@@ -34,6 +38,7 @@ import {
   buildOfflineOsSetupGuide,
   type OfflineOsGuideTarget,
 } from '../utils/offlineParityLogic';
+import { renderQrSvg } from '../utils/qrMatrix';
 
 export interface Pi5SshLinkModalProps {
   open: boolean;
@@ -78,21 +83,75 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   const [copiedTunnel, setCopiedTunnel] = useState(false);
   const [copiedFw, setCopiedFw] = useState(false);
   const [copiedIpCmd, setCopiedIpCmd] = useState(false);
+  const [copiedPairUrl, setCopiedPairUrl] = useState(false);
   const [guideTarget, setGuideTarget] = useState<OfflineOsGuideTarget>('pi-os');
   const [showOsGuide, setShowOsGuide] = useState(false);
+  const [showQrCard, setShowQrCard] = useState(false);
   const [serverDraft, setServerDraft] = useState(onlineServerOrigin);
   const [serverSaved, setServerSaved] = useState(false);
+  const [hostPairingEntries, setHostPairingEntries] = useState<Array<{ label: string; url: string; pairUrl: string }>>([]);
 
-  if (!open) return null;
+  useEffect(() => {
+    setServerDraft(onlineServerOrigin);
+  }, [onlineServerOrigin]);
 
-  const targetKind: HostLinkTargetKind = config.targetKind === 'windows' ? 'windows' : 'pi5';
+  useEffect(() => {
+    if (!open || !showQrCard) return;
+    let cancelled = false;
+    fetch('/api/host-link/info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.pairingUrls)) return;
+        const parsed = data.pairingUrls
+          .map((item: unknown) => {
+            if (typeof item === 'string') {
+              return { label: 'Host URL', url: item, pairUrl: item };
+            }
+            const obj = item as { label?: string; url?: string; pairUrl?: string; interfaceName?: string };
+            const u = String(obj?.url || '').trim();
+            if (!u) return null;
+            return {
+              label: `${obj.label || 'LAN Host'}${obj.interfaceName ? ` (${obj.interfaceName})` : ''}`,
+              url: u,
+              pairUrl: String(obj.pairUrl || u),
+            };
+          })
+          .filter(Boolean) as Array<{ label: string; url: string; pairUrl: string }>;
+        setHostPairingEntries(parsed);
+      })
+      .catch(() => {
+        // Ignore if APK offline without host interfaces
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, showQrCard]);
+
+  const targetKind: HostLinkTargetKind = resolveHostLinkTargetKind(config.targetKind);
   const isWin = targetKind === 'windows';
-  const deviceLabel = isWin ? 'Windows PC' : 'Raspberry Pi 5';
-  const deviceShort = isWin ? 'Windows PC' : 'Pi 5';
+  const isLinux = targetKind === 'linux';
+  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Raspberry Pi 5';
+  const deviceShort = isWin ? 'Windows PC' : isLinux ? 'Linux' : 'Pi 5';
   const activeHost = presence?.host || config.host;
   const activeSshUser = presence?.sshUser || config.sshUser;
   const activeSshPort = presence?.sshPort || config.sshPort;
   const activeHttpPort = presence?.httpPort || config.httpPort;
+  const pairTargetUrl = useMemo(() => {
+    if (hostPairingEntries.length > 0) return hostPairingEntries[0].pairUrl;
+    const safeHost = isAllowedPi5LinkHost(activeHost) ? activeHost.trim().toLowerCase() : '10.42.0.1';
+    return `http://${safeHost}:${activeHttpPort}/?pair=1&host=${encodeURIComponent(safeHost)}&port=${activeHttpPort}&kind=${targetKind}`;
+  }, [hostPairingEntries, activeHost, activeHttpPort, targetKind]);
+  const qrDataUrl = useMemo(() => {
+    if (!showQrCard) return '';
+    try {
+      return `data:image/svg+xml;utf8,${encodeURIComponent(renderQrSvg(pairTargetUrl))}`;
+    } catch {
+      return '';
+    }
+  }, [showQrCard, pairTargetUrl]);
+
+  if (!open) return null;
+
   const sshCommand = buildPi5SshCommand(activeHost, activeSshUser, activeSshPort);
   const sshTunnelCommand = sshCommand.replace(
     /^ssh\s+/,
@@ -100,10 +159,17 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   );
   const winFirewallCmd = buildWindowsPhonePairingFirewallCommand(activeHttpPort);
   const winShowIpCmd = buildWindowsShowIpUrlsCommand(activeHttpPort);
-  const probeCandidates = isWin ? DEFAULT_WINDOWS_PROBE_CANDIDATES : DEFAULT_PI5_PROBE_CANDIDATES;
+  const linuxAllowCmd = `sudo ufw allow ${activeHttpPort}/tcp && sudo ufw allow ${activeSshPort}/tcp`;
+  const linuxShowIpCmd = `hostname -I && curl -s http://127.0.0.1:${activeHttpPort}/api/host-link/info | head -c 240`;
+  const probeCandidates = isWin
+    ? DEFAULT_WINDOWS_PROBE_CANDIDATES
+    : isLinux
+      ? DEFAULT_LINUX_PROBE_CANDIDATES
+      : DEFAULT_PI5_PROBE_CANDIDATES;
   const hostValid = isAllowedPi5LinkHost(config.host);
   const isPi5Ready = Boolean(
-    presence?.online && (isWin ? presence?.httpReady || presence?.sshAvailable : presence?.sshAvailable)
+    presence?.online &&
+      (isWin || isLinux ? presence?.httpReady || presence?.sshAvailable : presence?.sshAvailable)
   );
   const statusSummary = buildPi5ConnectionStatusSummary({
     mode,
@@ -120,14 +186,30 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
       onUpdateConfig({
         targetKind: 'windows',
         host: DEFAULT_WINDOWS_LINK_HOST,
-        sshUser: config.sshUser === 'platypi' ? 'Administrator' : config.sshUser,
+        sshUser:
+          config.sshUser === 'platypi' || config.sshUser === 'kali'
+            ? 'Administrator'
+            : config.sshUser,
       });
       setGuideTarget('windows-pc');
+    } else if (nextTarget === 'linux') {
+      onUpdateConfig({
+        targetKind: 'linux',
+        host: DEFAULT_LINUX_LINK_HOST,
+        sshUser:
+          config.sshUser === 'platypi' || config.sshUser === 'Administrator'
+            ? 'kali'
+            : config.sshUser,
+      });
+      setGuideTarget('linux-kali');
     } else {
       onUpdateConfig({
         targetKind: 'pi5',
         host: '10.42.0.1',
-        sshUser: config.sshUser === 'Administrator' ? 'platypi' : config.sshUser,
+        sshUser:
+          config.sshUser === 'Administrator' || config.sshUser === 'kali'
+            ? 'platypi'
+            : config.sshUser,
       });
       setGuideTarget('pi-os');
     }
@@ -197,20 +279,20 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                 ? `${deviceShort} PlatyPi Bridge Active`
                 : isPi5Ready
                   ? `Link Android PlatyPi to ${deviceLabel}?`
-                  : 'Link Android to Pi 5 or Windows PC'}
+                  : 'Link Android to Pi 5, Windows PC, or Linux'}
             </h2>
             {/* Target Host Switcher */}
             <div
               role="group"
               aria-label="Choose PlatyPi host to link"
-              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0B0F14] border border-[#24303D] pt-0.5"
+              className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-[#0B0F14] border border-[#24303D]"
             >
               <button
                 type="button"
                 data-testid="host-link-target-pi5"
                 onClick={() => handleSwitchTarget('pi5')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  !isWin
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  targetKind === 'pi5'
                     ? 'bg-[#14B8A6] text-[#042F2E]'
                     : 'text-slate-300 hover:text-white'
                 }`}
@@ -222,14 +304,27 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                 type="button"
                 data-testid="host-link-target-windows"
                 onClick={() => handleSwitchTarget('windows')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   isWin
                     ? 'bg-[#14B8A6] text-[#042F2E]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
                 <Laptop className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>Windows PC (On the Go)</span>
+                <span>Windows PC</span>
+              </button>
+              <button
+                type="button"
+                data-testid="host-link-target-linux"
+                onClick={() => handleSwitchTarget('linux')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  isLinux
+                    ? 'bg-[#14B8A6] text-[#042F2E]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Terminal className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Linux (Kali/Parrot)</span>
               </button>
             </div>
           </div>
@@ -245,6 +340,83 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
 
         {/* Body */}
         <div className="p-5 space-y-4 overflow-y-auto overscroll-contain">
+          {/* Dual-Display Guarantee + Quick QR Toggle */}
+          <div className="p-3 rounded-lg bg-[#081A18] border border-[#14B8A6]/45 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-[#5EEAD4] font-semibold">
+                Dual-Display Bridge · Host Screen Stays Live
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Pairing your Android phone adds a second live touchscreen — your Pi 5 DSI/HDMI display, Windows monitor, or Linux desktop stays unlocked and independent.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="host-link-toggle-qr-btn"
+              onClick={() => setShowQrCard((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[11px] font-semibold text-[#5EEAD4] whitespace-nowrap shrink-0"
+            >
+              <QrCode className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{showQrCard ? 'Hide Pair QR' : 'Pair QR Code'}</span>
+            </button>
+          </div>
+
+          {showQrCard && (
+            <div
+              data-testid="host-link-qr-card"
+              className="p-3.5 rounded-lg bg-[#0B0F14] border border-[#24303D] grid grid-cols-1 sm:grid-cols-[132px_1fr] gap-3 items-center"
+            >
+              {qrDataUrl && (
+                <div className="rounded-lg bg-white p-1.5 w-32 h-32 mx-auto sm:mx-0 flex items-center justify-center shrink-0">
+                  <img
+                    src={qrDataUrl}
+                    alt="Scan to auto-pair PlatyPi Android APK"
+                    className="w-28 h-28 block"
+                  />
+                </div>
+              )}
+              <div className="space-y-2 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase text-[#5EEAD4]">
+                    One-Scan Host Auto-Pair Link
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(pairTargetUrl, setCopiedPairUrl)}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white shrink-0"
+                  >
+                    {copiedPairUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedPairUrl ? 'Copied' : 'Copy Link'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] text-slate-200 bg-[#070A0F] border border-[#24303D] rounded px-2.5 py-1.5 break-all">
+                  {pairTargetUrl}
+                </div>
+                {hostPairingEntries.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {hostPairingEntries.slice(0, 4).map((entry) => (
+                      <button
+                        key={entry.url}
+                        type="button"
+                        onClick={() => {
+                          try {
+                            const u = new URL(entry.url);
+                            onUpdateConfig({ host: u.hostname, httpPort: Number(u.port) || 3000 });
+                          } catch {
+                            // Ignore malformed URL
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border border-[#1E293B] bg-[#11161D] hover:border-[#14B8A6] text-[10px] font-mono text-slate-300"
+                      >
+                        {entry.label}: {entry.url.replace(/^https?:\/\//, '')}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Live Status Readout */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3.5 rounded-lg bg-[#0B0F14] border border-[#1E293B] space-y-1">
@@ -259,7 +431,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {mode === 'linked-pi5-ssh'
-                  ? `Phone cockpit is bridged to your ${deviceShort} over ${isWin ? 'Wi-Fi / Hotspot / Tailscale' : 'SSH & local network'}.`
+                  ? `Phone cockpit is bridged to your ${deviceShort} over ${isWin || isLinux ? 'Wi-Fi / Hotspot / Tailscale' : 'SSH & local network'} without turning off the host screen.`
                   : `Runs independently offline or on your phone Wi-Fi—no ${deviceShort} required.`}
               </p>
               {onOpenPhoneDisplayConsole && (
@@ -349,21 +521,25 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
             </div>
           </div>
 
-          {/* Windows PC Firewall & IP Helpers when linking Windows */}
-          {isWin && (
+          {/* Windows PC or Linux Firewall & IP Helpers */}
+          {(isWin || isLinux) && (
             <div
-              data-testid="windows-link-helper-box"
+              data-testid={isWin ? 'windows-link-helper-box' : 'linux-link-helper-box'}
               className="p-3.5 rounded-lg bg-[#08151A] border border-[#14B8A6]/40 space-y-2"
             >
               <div className="text-[11px] font-mono uppercase tracking-wider text-[#5EEAD4]">
-                Windows PC Setup (Run in Admin PowerShell)
+                {isWin
+                  ? 'Windows PC Setup (Run in Admin PowerShell)'
+                  : 'Linux Workstation Setup (Kali / Parrot / Ubuntu Terminal)'}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-300">Allow Android Link (TCP :{activeHttpPort})</span>
+                  <span className="text-[11px] text-slate-300">
+                    Allow Android Link (TCP :{activeHttpPort})
+                  </span>
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(winFirewallCmd, setCopiedFw)}
+                    onClick={() => void handleCopyText(isWin ? winFirewallCmd : linuxAllowCmd, setCopiedFw)}
                     className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white"
                   >
                     {copiedFw ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -371,15 +547,19 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   </button>
                 </div>
                 <div className="font-mono text-[10px] text-slate-200 bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
-                  {winFirewallCmd}
+                  {isWin ? winFirewallCmd : linuxAllowCmd}
                 </div>
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-300">Show Your PC Pairing URLs (LAN / Hotspot / Tailscale)</span>
+                  <span className="text-[11px] text-slate-300">
+                    {isWin
+                      ? 'Show Your PC Pairing URLs (LAN / Hotspot / Tailscale)'
+                      : 'Show Linux LAN / Tailscale IP & Pairing Endpoint'}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(winShowIpCmd, setCopiedIpCmd)}
+                    onClick={() => void handleCopyText(isWin ? winShowIpCmd : linuxShowIpCmd, setCopiedIpCmd)}
                     className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38BDF8] hover:text-white"
                   >
                     {copiedIpCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -387,7 +567,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   </button>
                 </div>
                 <div className="font-mono text-[10px] text-[#38BDF8] bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
-                  {winShowIpCmd}
+                  {isWin ? winShowIpCmd : linuxShowIpCmd}
                 </div>
               </div>
             </div>
@@ -424,14 +604,18 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   htmlFor="pi5-ssh-host-input"
                   className="block text-[11px] font-mono text-slate-400 mb-1 whitespace-nowrap"
                 >
-                  {isWin ? 'PC Host / IP / Tailscale' : 'Pi 5 Host / IP (.local or LAN)'}
+                  {isWin
+                    ? 'PC Host / IP / Tailscale'
+                    : isLinux
+                      ? 'Linux Host / IP / Tailscale'
+                      : 'Pi 5 Host / IP (.local or LAN)'}
                 </label>
                 <input
                   id="pi5-ssh-host-input"
                   type="text"
                   value={config.host}
                   onChange={(e) => onUpdateConfig({ host: e.target.value })}
-                  placeholder={isWin ? '192.168.137.1 or 100.x.y.z' : '10.42.0.1'}
+                  placeholder={isWin ? '192.168.137.1 or 100.x.y.z' : isLinux ? 'kali.local or 192.168.x.x' : '10.42.0.1'}
                   className={`w-full px-3 py-1.5 rounded-lg bg-[#0B0F14] border text-xs font-mono text-[#F8FAFC] focus:outline-none ${
                     hostValid
                       ? 'border-[#24303D] focus:border-[#14B8A6]'
@@ -451,7 +635,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   type="text"
                   value={config.sshUser}
                   onChange={(e) => onUpdateConfig({ sshUser: e.target.value })}
-                  placeholder={isWin ? 'Administrator' : 'platypi'}
+                  placeholder={isWin ? 'Administrator' : isLinux ? 'kali' : 'platypi'}
                   className="w-full px-3 py-1.5 rounded-lg bg-[#0B0F14] border border-[#24303D] focus:border-[#14B8A6] text-xs font-mono text-[#F8FAFC] focus:outline-none"
                 />
               </div>

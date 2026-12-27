@@ -4,9 +4,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Handshake,
+  Loader2,
   Send,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -24,6 +26,10 @@ import {
   type SquadMissionReceipt,
   type SquadSizeCap,
 } from '../utils/gotchiSquadEngine';
+import {
+  extractLiveTargetsFromText,
+  type GotchiLiveToolExecutionResult,
+} from '../utils/gotchiLiveExecutor';
 
 interface GotchiSquadOpsPanelProps {
   profile: CompanionProfile;
@@ -73,6 +79,9 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
     receipt: SquadMissionReceipt;
     summary: string;
   } | null>(null);
+  const [liveTargetOverride, setLiveTargetOverride] = useState<string>('');
+  const [runningLiveSquad, setRunningLiveSquad] = useState<boolean>(false);
+  const [liveSquadResults, setLiveSquadResults] = useState<GotchiLiveToolExecutionResult[]>([]);
 
   useEffect(() => {
     setSelectedScenarioId(defaultScenario.id);
@@ -80,6 +89,7 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
     setProblemDraft(defaultScenario.problemText);
     setManualMembers(null);
     setLatestDeployStatus(null);
+    setLiveSquadResults([]);
   }, [activeCompanion, defaultScenario]);
 
   const activeDossier = GOTCHI_SPECIALTY_DOSSIERS[activeCompanion];
@@ -126,9 +136,97 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
     setManualMembers(nextMembers);
   };
 
-  const handleDeploy = () => {
+  const handleDeploy = async () => {
     const result = onDeploySquadOperation(plan, missionTitle || 'Custom Multi-Tier Squad Op');
     setLatestDeployStatus(result);
+
+    // Execute real live backend checks matched to the squad's tiers and any target in the prompt
+    const extracted = extractLiveTargetsFromText(`${liveTargetOverride} ${problemDraft}`);
+    const targetUrl = liveTargetOverride.trim().startsWith('http')
+      ? liveTargetOverride.trim()
+      : extracted.urls[0] || '';
+    const targetDomain =
+      !targetUrl && liveTargetOverride.trim() && liveTargetOverride.includes('.') && !liveTargetOverride.includes('/')
+        ? liveTargetOverride.trim()
+        : extracted.domains[0] || '';
+    const targetCidr =
+      liveTargetOverride.trim().includes('/') && !liveTargetOverride.trim().startsWith('http')
+        ? liveTargetOverride.trim()
+        : extracted.cidrs[0] || '';
+
+    const checks: Array<{ toolName: string; mcpCommand: string; target: string; kind: GotchiLiveToolExecutionResult['kind'] }> = [];
+    if (targetUrl) {
+      checks.push({
+        toolName: 'Live HTTP Posture Audit',
+        mcpCommand: 'http_posture_get',
+        target: targetUrl,
+        kind: 'http-posture',
+      });
+    }
+    if (targetDomain) {
+      checks.push({
+        toolName: 'Live DNS / SPF / DMARC Recon',
+        mcpCommand: 'dns_resolve',
+        target: targetDomain,
+        kind: 'dns-rdap',
+      });
+    }
+    if (targetCidr) {
+      checks.push({
+        toolName: 'Live CIDR Subnet Calculator',
+        mcpCommand: 'cidr_audit',
+        target: targetCidr,
+        kind: 'cidr-topology',
+      });
+    }
+    if (checks.length === 0) {
+      const leadTool = plan.tierAssignments[0]?.recommendedTools[0]?.name || 'Host Wireless & Interface Check';
+      const needsPacket = /wireshark|tshark|tcpdump|pcap|suricata|zeek/i.test(problemDraft);
+      checks.push({
+        toolName: leadTool,
+        mcpCommand: needsPacket ? 'host_packet_inventory' : 'host_wireless_inventory',
+        target: 'local-host',
+        kind: needsPacket ? 'host-packet' : 'host-wireless',
+      });
+    }
+
+    setRunningLiveSquad(true);
+    setLiveSquadResults([]);
+    try {
+      const collected: GotchiLiveToolExecutionResult[] = [];
+      for (const item of checks.slice(0, 3)) {
+        try {
+          const resp = await fetch('/api/gotchi/execute-tool', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item),
+          });
+          const data = (await resp.json().catch(() => null)) as {
+            result?: GotchiLiveToolExecutionResult;
+          } | null;
+          if (data?.result) {
+            collected.push(data.result);
+          }
+        } catch {
+          collected.push({
+            ok: false,
+            mode: 'error',
+            kind: item.kind,
+            toolName: item.toolName,
+            mcpCommand: item.mcpCommand,
+            target: item.target,
+            exitCode: 1,
+            latencyMs: 0,
+            executedAt: new Date().toISOString(),
+            stdout: 'Could not reach live backend /api/gotchi/execute-tool.',
+            summary: 'Live backend unreachable.',
+          });
+        }
+      }
+      setLiveSquadResults(collected);
+    } finally {
+      setRunningLiveSquad(false);
+    }
   };
 
   const handleBriefLiveChat = () => {
@@ -338,6 +436,22 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
                 placeholder="Describe any multi-layered pentesting or defense scenario (e.g., BLE IoT sensor, Ettercap ARP alert, Burp Suite API auth, John the Ripper hash policy audit, Binwalk firmware image)..."
                 className="w-full px-3 py-2 rounded-lg bg-[#05080C] border border-[#2C3A4B] text-xs text-[#F8FAFC] placeholder:text-[#64748B] leading-relaxed focus:outline-none focus:border-[#5EEAD4]"
               />
+              <div className="pt-1">
+                <label
+                  htmlFor="squad-live-target"
+                  className="block text-[11px] font-semibold text-[#CBD5E1] mb-1"
+                >
+                  Optional Live Target (Public URL, Domain, or IPv4 CIDR)
+                </label>
+                <input
+                  id="squad-live-target"
+                  type="text"
+                  value={liveTargetOverride}
+                  onChange={(e) => setLiveTargetOverride(e.target.value)}
+                  placeholder="https://example.com, example.com, or 192.168.10.0/24"
+                  className="w-full px-3 py-2 rounded-lg bg-[#05080C] border border-[#2C3A4B] text-xs font-mono text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EEAD4]"
+                />
+              </div>
             </div>
 
             {/* Lead Gotchi Auto-Recruitment Callout */}
@@ -493,11 +607,16 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
           <button
             type="button"
             data-testid="deploy-squad-op-btn"
+            disabled={runningLiveSquad}
             onClick={handleDeploy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#14B8A6] text-[#041412] hover:brightness-110 transition-all whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#14B8A6] text-[#041412] hover:brightness-110 disabled:opacity-60 transition-all whitespace-nowrap"
           >
-            <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Deploy Squad &amp; Build Synergy
+            {runningLiveSquad ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            {runningLiveSquad ? 'Running Live Squad Checks...' : 'Deploy Squad & Run Live Checks'}
           </button>
 
           <button
@@ -516,7 +635,7 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
           <div
             role="status"
             data-testid="squad-deploy-receipt"
-            className="rounded-lg bg-[#081A17] border border-[#14B8A6]/45 p-3.5 text-xs text-[#E2E8F0] space-y-1.5"
+            className="rounded-lg bg-[#081A17] border border-[#14B8A6]/45 p-3.5 text-xs text-[#E2E8F0] space-y-2.5"
           >
             <p className="font-semibold inline-flex items-center gap-1.5 text-[#5EEAD4]">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -531,6 +650,33 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
                 ? ` · +${latestDeployStatus.receipt.synergyDeltaPerPair}% Pairwise Synergy across ${latestDeployStatus.receipt.pairKeysUpdated.length} links`
                 : ''}
             </p>
+
+            {liveSquadResults.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-[#14B8A6]/30">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#5EEAD4]">
+                  <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Live Squad Check Outcomes ({liveSquadResults.length})
+                </div>
+                {liveSquadResults.map((res, idx) => (
+                  <div
+                    key={`${res.kind}-${res.target}-${idx}`}
+                    className="rounded-md bg-[#05080C] border border-[#1E293B] p-2.5 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="text-[#F8FAFC] font-semibold">
+                        {res.toolName} · {res.target}
+                      </span>
+                      <span className="text-[#94A3B8] tabular-nums">
+                        {res.mode.toUpperCase()} · {res.latencyMs}ms
+                      </span>
+                    </div>
+                    <pre className="text-[11px] font-mono text-[#5EEAD4] whitespace-pre-wrap overflow-x-auto leading-relaxed">
+                      {res.stdout}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
