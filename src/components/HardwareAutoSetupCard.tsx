@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  isModeAvailableForProfile,
   resolveSetupProfileForItem,
   type HardwareAutoSetupResult,
   type HardwareTaskModeId,
@@ -237,20 +238,37 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
           <div className="flex flex-wrap gap-1.5">
             {profile.availableModes.map((modeOpt) => {
               const selected = activeModeId === modeOpt.id;
+              const availability = isModeAvailableForProfile(
+                profile,
+                modeOpt.id,
+                result?.hostPlatform
+              );
               return (
                 <button
                   key={modeOpt.id}
                   type="button"
                   data-testid={`hw-mode-btn-${item.id}-${modeOpt.id}`}
-                  disabled={isLoading}
+                  disabled={isLoading || !availability.available}
                   onClick={() => onRunSetup({ requestedMode: modeOpt.id })}
+                  title={
+                    availability.available
+                      ? modeOpt.description
+                      : availability.reason || 'Mode unavailable on this hardware or host OS'
+                  }
                   className={`min-h-[36px] px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
-                    selected
+                    !availability.available
+                      ? 'bg-[#0A0E14] border-[#1D2530] text-slate-600 cursor-not-allowed line-through'
+                      : selected
                       ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
                       : 'bg-[#0E141C] border-[#24303F] text-slate-400 hover:text-white'
                   }`}
                 >
                   {modeOpt.shortLabel}
+                  {!availability.available && (
+                    <span className="text-[9px] uppercase font-mono ml-1 text-slate-500">
+                      (N/A)
+                    </span>
+                  )}
                 </button>
               );
             })}

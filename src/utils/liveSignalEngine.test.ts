@@ -79,12 +79,30 @@ SSID 2 : DJI-MINI4-8821
 });
 
 test('parseNmcliWifiList parses real Linux nmcli escaped BSSID rows', () => {
-  const sampleNmcli = `Flock-Cam-04:58\\:96\\:1D\\:10\\:20\\:30:76:11:2462 MHz:WPA2\nCafeGuest:EC\\:08\\:6B\\:99\\:88\\:77:54:149:5745 MHz:WPA3`;
+  const sampleNmcli = `Flock-Cam-04:58\\:96\\:1D\\:10\\:20\\:30:76:11:2462 MHz:WPA2\nCafeGuest:EC\\:08\\:6B\\:99\\:88\\:77:54:149:5745 MHz:WPA3\nWiFi6E-Lab:10\\:20\\:30\\:40\\:50\\:60:88:37:6135 MHz:WPA3`;
   const parsed = parseNmcliWifiList(sampleNmcli);
-  assert.equal(parsed.length, 2);
+  assert.equal(parsed.length, 3);
   assert.equal(parsed[0].identifier, '58:96:1D:10:20:30');
   assert.equal(parsed[0].category, 'flock-camera');
   assert.equal(parsed[1].band, '5 GHz');
+  assert.equal(parsed[2].band, '6 GHz');
+  assert.equal(parsed[2].channelOrUuid, 'CH 37');
+});
+
+test('parseNetshWlanNetworks detects Windows 11 explicit Band: 6 GHz on low channel numbers', () => {
+  const sample = `
+SSID 1 : Corp-WiFi6E
+    Authentication          : WPA3-Personal
+    BSSID 1                 : aa:11:22:33:44:55
+         Signal             : 90%
+         Radio type         : 802.11ax
+         Band               : 6 GHz
+         Channel            : 5
+`;
+  const parsed = parseNetshWlanNetworks(sample);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].band, '6 GHz');
+  assert.equal(parsed[0].channelOrUuid, 'CH 5');
 });
 
 test('parseAdsbAircraftList and parseOpenSkyStates classify real helicopters and aircraft', () => {

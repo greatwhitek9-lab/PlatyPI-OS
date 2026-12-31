@@ -35,6 +35,8 @@ export const OFFLINE_SHIMMED_ENDPOINTS = [
   '/api/tools/catalog',
   '/api/windows-app-kit',
   '/api/host-link/info',
+  '/api/watch/state',
+  '/api/watch/qa',
 ] as const;
 
 export interface ApkParityMetadata {
@@ -49,7 +51,12 @@ export interface ApkParityMetadata {
   offlineReady: boolean;
 }
 
-export type OfflineOsGuideTarget = 'android-apk' | 'pi-os' | 'windows-pc' | 'linux-kali';
+export type OfflineOsGuideTarget =
+  | 'android-apk'
+  | 'pi-os'
+  | 'windows-pc'
+  | 'linux-kali'
+  | 'galaxy-watch';
 
 export interface OfflineOsSetupGuide {
   target: OfflineOsGuideTarget;
@@ -88,6 +95,19 @@ export function buildApkParityMetadata(input: {
 
 export function buildOfflineOsSetupGuide(target: OfflineOsGuideTarget): OfflineOsSetupGuide {
   switch (target) {
+    case 'galaxy-watch':
+      return {
+        target,
+        title: 'Samsung Galaxy Watch (Wear OS Host :3000)',
+        summary:
+          'Install PlatyPi-GalaxyWatch.apk on Wear OS 3/4/5+ to run an embedded HTTP host on port 3000 with full Gotchi Pet/Snack/Train controls and AI Q&A.',
+        steps: [
+          'Enable Developer Options and Wireless Debugging on your Samsung Galaxy Watch.',
+          'Run adb connect <WATCH_IP>:5555 && adb install -r PlatyPi-GalaxyWatch.apk over Wi-Fi.',
+          'Open PlatyPi Watch; it automatically starts listening on port 3000 across Wi-Fi.',
+          'Scan the pairing QR or enter http://<WATCH_IP>:3000 on your phone PlatyPi app for full capabilities.',
+        ],
+      };
     case 'pi-os':
       return {
         target,

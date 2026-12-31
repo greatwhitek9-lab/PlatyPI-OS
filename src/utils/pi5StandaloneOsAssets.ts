@@ -196,23 +196,33 @@ export function generatePi5ResizeRootfsSh(): string {
   return `#!/usr/bin/env bash
 set -euo pipefail
 
-# PlatyPi OS — One-Shot First-Boot Root Partition Auto-Expander
-ROOT_SRC="$(findmnt -n -o SOURCE / || true)"
-if [ -z "$ROOT_SRC" ]; then
+# PlatyPi OS — One-Shot First-Boot Root Partition Auto-Expander (microSD / USB 3 SSD / NVMe)
+RAW_ROOT_SRC="$(findmnt -n -o SOURCE / || true)"
+if [ -z "$RAW_ROOT_SRC" ]; then
   exit 0
 fi
+ROOT_SRC="$(readlink -f "$RAW_ROOT_SRC" 2>/dev/null || echo "$RAW_ROOT_SRC")"
 
 # Resolve parent block device (handles /dev/mmcblk0p2, /dev/nvme0n1p2, /dev/sda2)
-PARENT_DISK="$(lsblk -no pkname "$ROOT_SRC" 2>/dev/null | head -n1 || true)"
+PARENT_DISK="$(lsblk -no pkname "$ROOT_SRC" 2>/dev/null | tr -d '[:space:]' | head -n1 || true)"
 PART_NUM="$(cat "/sys/class/block/$(basename "$ROOT_SRC")/partition" 2>/dev/null || echo "2")"
 
 if [ -n "$PARENT_DISK" ] && [ -b "/dev/$PARENT_DISK" ]; then
-  echo "[PlatyPi Resize] Expanding /dev/$PARENT_DISK partition $PART_NUM ($ROOT_SRC) to 100%..."
-  parted -s "/dev/$PARENT_DISK" ---pretend-input-tty resizepart "$PART_NUM" 100% || parted -s "/dev/$PARENT_DISK" resizepart "$PART_NUM" 100% || true
-  partprobe "/dev/$PARENT_DISK" 2>/dev/null || true
-  resize2fs "$ROOT_SRC" || true
+  DISK_DEV="/dev/$PARENT_DISK"
+  echo "[PlatyPi Resize] Expanding $DISK_DEV partition $PART_NUM ($ROOT_SRC) to 100%..."
+  # Relocate backup GPT header to end of SSD/NVMe before resizing partition table
+  if command -v sgdisk >/dev/null 2>&1 && parted -s "$DISK_DEV" print 2>/dev/null | grep -qi "Partition Table: gpt"; then
+    sgdisk -e "$DISK_DEV" >/dev/null 2>&1 || true
+  fi
+  parted -s "$DISK_DEV" ---pretend-input-tty resizepart "$PART_NUM" 100% 2>/dev/null || parted -s "$DISK_DEV" resizepart "$PART_NUM" 100% 2>/dev/null || true
+  partprobe "$DISK_DEV" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  if command -v resize2fs >/dev/null 2>&1; then
+    resize2fs "$ROOT_SRC" >/dev/null 2>&1 || true
+  fi
 fi
 
+mkdir -p /var/lib
 systemctl disable platypi-resize-rootfs.service 2>/dev/null || true
 touch /var/lib/platypi-rootfs-resized
 `;
@@ -222,7 +232,7 @@ export function generatePi5ResizeRootfsService(): string {
   return `[Unit]
 Description=PlatyPi OS First-Boot Root Filesystem Auto-Expander
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target systemd-udevd.service
 ConditionPathExists=!/var/lib/platypi-rootfs-resized
 
 [Service]
@@ -326,12 +336,22 @@ export PORT="\${PORT:-${safeAppPort}}"
 export NO_OPEN=1
 export NODE_ENV=production
 
+NODE_BIN="$(command -v node || true)"
+if [ -z "$NODE_BIN" ]; then
+  for cand in /usr/bin/node /usr/local/bin/node; do
+    if [ -x "$cand" ]; then
+      NODE_BIN="$cand"
+      break
+    fi
+  done
+fi
+
 if [ -x /opt/platypi/platypi-pi5 ]; then
   exec /opt/platypi/platypi-pi5 --host "$HOST" --port "$PORT"
-elif [ -f /opt/platypi/portable-server.mjs ]; then
-  exec /usr/bin/node /opt/platypi/portable-server.mjs
+elif [ -f /opt/platypi/portable-server.mjs ] && [ -n "$NODE_BIN" ]; then
+  exec "$NODE_BIN" /opt/platypi/portable-server.mjs
 else
-  echo "[PlatyPi Launch] ERROR: Neither /opt/platypi/platypi-pi5 nor /opt/platypi/portable-server.mjs found." >&2
+  echo "[PlatyPi Launch] ERROR: Neither /opt/platypi/platypi-pi5 nor Node.js + /opt/platypi/portable-server.mjs found." >&2
   exit 1
 fi
 `;

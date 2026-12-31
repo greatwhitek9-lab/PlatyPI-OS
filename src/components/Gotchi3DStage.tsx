@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   Cookie,
   Copy,
@@ -66,6 +68,7 @@ import {
   GotchiAppearance,
 } from '../utils/cyberpunkThemes';
 import { GotchiAvatarOverlay } from './GotchiAvatarOverlay';
+import { computeOverlayMotionStyle } from '../utils/gotchiHeadAnchors';
 import { LivingGotchiCanvas } from './LivingGotchiCanvas';
 import { Pi5DashboardHeader } from './Pi5DashboardHeader';
 import { CockpitNextStepsDeck } from './CockpitNextStepsDeck';
@@ -398,6 +401,21 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     },
     []
   );
+  const stageRailRef = useRef<HTMLDivElement | null>(null);
+  const agentRailRef = useRef<HTMLDivElement | null>(null);
+  const overlayMotionRef = useRef<HTMLDivElement | null>(null);
+  const handleHeadPoseTransform = React.useCallback(
+    (dxNorm: number, dyNorm: number, tiltRad: number) => {
+      if (overlayMotionRef.current) {
+        overlayMotionRef.current.style.transform = computeOverlayMotionStyle(
+          dxNorm,
+          dyNorm,
+          tiltRad
+        );
+      }
+    },
+    []
+  );
   useEffect(() => {
     try {
       window.localStorage.setItem(PI5_RUNTIME_PROFILE_STORAGE_KEY, pi5ProfileId);
@@ -405,6 +423,22 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       // Ignore storage access restrictions
     }
   }, [pi5ProfileId]);
+  useEffect(() => {
+    window.requestAnimationFrame(() => {
+      const centerInRail = (rail: HTMLDivElement | null, selector: string) => {
+        if (!rail) return;
+        const item = rail.querySelector<HTMLElement>(selector);
+        if (!item) return;
+        const targetLeft = item.offsetLeft - rail.clientWidth / 2 + item.offsetWidth / 2;
+        rail.scrollTo({
+          left: Math.max(0, targetLeft),
+          behavior: reducedMotion ? 'auto' : 'smooth',
+        });
+      };
+      centerInRail(stageRailRef.current, `[data-testid="stage-scroll-gotchi-${activeCompanion}"]`);
+      centerInRail(agentRailRef.current, `[data-testid="agent-scroll-gotchi-${activeCompanion}"]`);
+    });
+  }, [activeCompanion, reducedMotion]);
   const [quickPrompt, setQuickPrompt] = useState('');
   const [cockpitShellTarget, setCockpitShellTarget] = useState<'Auto' | 'PowerShell' | 'Bash'>(() => {
     try {
@@ -576,7 +610,18 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   const equippedHeadItem = GEAR_CATALOG.find(
     (g) => g.id === equippedGear[activeCompanion].head
   );
+  const equippedRigItem = GEAR_CATALOG.find(
+    (g) => g.id === equippedGear[activeCompanion].rig
+  );
+  const equippedModuleItem = GEAR_CATALOG.find(
+    (g) => g.id === equippedGear[activeCompanion].module
+  );
   const equippedHeadTier: 1 | 2 | 3 = equippedHeadItem?.tier ?? 1;
+  const equippedTiers = {
+    head: equippedHeadTier,
+    rig: (equippedRigItem?.tier ?? 1) as 1 | 2 | 3,
+    module: (equippedModuleItem?.tier ?? 1) as 1 | 2 | 3,
+  };
   const activeToneSpec =
     GOTCHI_SKIN_TONES.find((t) => t.id === activeAppearance.skinTone) ?? GOTCHI_SKIN_TONES[0];
   const activeHairSpec =
@@ -1048,6 +1093,71 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
         {/* Left: Animated 3D Tamagotchi / Kaiju Pedestal, Care Deck & Companion Status Logs */}
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-[#11161D] border border-[#24303D] rounded-xl overflow-hidden">
+          {/* Side-Scrolling Displayed Gotchi Strip for Evolving & Care */}
+          <div
+            data-testid="stage-gotchi-side-scroller"
+            className="flex items-center gap-1.5 px-2.5 py-2 bg-[#0E131A] border-b border-[#1E2936]"
+          >
+            <button
+              type="button"
+              data-testid="stage-prev-gotchi-btn"
+              aria-label="Previous displayed Gotchi"
+              onClick={() => {
+                const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+                const prevIdx = (idx - 1 + COMPANION_PROFILES.length) % COMPANION_PROFILES.length;
+                onSelectCompanion(COMPANION_PROFILES[prevIdx].id);
+                setReactionText('');
+                setEvolutionBanner('');
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#24303D] bg-[#11161D] text-[#CBD5E1] hover:border-[#14B8A6] hover:text-white transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <div
+              ref={stageRailRef}
+              className="flex flex-1 items-center gap-1.5 overflow-x-auto snap-x snap-mandatory scroll-smooth py-0.5"
+            >
+              {COMPANION_PROFILES.map((item) => {
+                const isSelected = item.id === activeCompanion;
+                const stg = unlockedStages[item.id] ?? 1;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`stage-scroll-gotchi-${item.id}`}
+                    onClick={() => {
+                      onSelectCompanion(item.id);
+                      setReactionText('');
+                      setEvolutionBanner('');
+                    }}
+                    className={`inline-flex shrink-0 snap-start items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'border-[#E65C2E] bg-[#241612] text-white font-semibold'
+                        : 'border-[#24303D] bg-[#11161D] text-[#9FB0C3] hover:text-white hover:border-[#35465A]'
+                    }`}
+                  >
+                    <span>{item.name}</span>
+                    <span className="font-mono text-[10px] text-[#5EEAD4]">S{stg}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              data-testid="stage-next-gotchi-btn"
+              aria-label="Next displayed Gotchi"
+              onClick={() => {
+                const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+                const nextIdx = (idx + 1) % COMPANION_PROFILES.length;
+                onSelectCompanion(COMPANION_PROFILES[nextIdx].id);
+                setReactionText('');
+                setEvolutionBanner('');
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#24303D] bg-[#11161D] text-[#CBD5E1] hover:border-[#14B8A6] hover:text-white transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
           {/* Live Character Bay — 100% clear, unobstructed portrait brought to life */}
           <div
             className={`studio-stage-3d relative bg-[#0B0F14] aspect-square overflow-hidden flex items-center justify-center border-b transition-all duration-300 ${stageGlowStyle}`}
@@ -1055,6 +1165,25 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
             onMouseLeave={() => {
               setTilt({ x: 0, y: 0 });
               setPointerTarget({ x: 0, y: 0 });
+            }}
+            onTouchStart={(e) => {
+              e.currentTarget.dataset.swipeX = String(e.touches[0]?.clientX ?? '');
+            }}
+            onTouchEnd={(e) => {
+              const rawStart = e.currentTarget.dataset.swipeX;
+              delete e.currentTarget.dataset.swipeX;
+              const startX = rawStart ? Number(rawStart) : NaN;
+              const endX = e.changedTouches[0]?.clientX;
+              if (!Number.isFinite(startX) || typeof endX !== 'number') return;
+              const delta = endX - startX;
+              if (Math.abs(delta) >= 40) {
+                const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+                const dir = delta < 0 ? 1 : -1;
+                const nextIdx = (idx + dir + COMPANION_PROFILES.length) % COMPANION_PROFILES.length;
+                onSelectCompanion(COMPANION_PROFILES[nextIdx].id);
+                setReactionText('');
+                setEvolutionBanner('');
+              }
             }}
             data-testid="companion-3d-stage"
           >
@@ -1069,13 +1198,17 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   companionId={activeCompanion}
                   companionName={profile.name}
                   stageTitle={evolution.current.title}
+                  stage={evolution.current.stage}
                   imageSrc={evolution.activeImage}
                   imageFilter={buildGotchiImageFilter(activeAppearance)}
+                  appearance={activeAppearance}
+                  equippedTiers={equippedTiers}
                   action={motionState}
                   mood={mood}
                   pointerTarget={pointerTarget}
                   frameCapFps={pi5AvatarBudget.targetFps}
                   onPet={handlePetGotchi}
+                  onHeadPoseTransform={handleHeadPoseTransform}
                   onImageError={() =>
                     setImageErrorMap((prev) => ({ ...prev, [evolution.activeImage]: true }))
                   }
@@ -1091,8 +1224,11 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               <GotchiAvatarOverlay
                 companionId={activeCompanion}
                 stage={evolution.current.stage}
+                imageSrc={evolution.activeImage}
                 appearance={activeAppearance}
                 equippedHeadTier={equippedHeadTier}
+                equippedTiers={equippedTiers}
+                motionRef={overlayMotionRef}
               />
             </div>
           </div>
@@ -1587,6 +1723,69 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   ? 'Hybrid Router · Big Brain'
                   : 'Hybrid Router · Auto'}
               </span>
+            </div>
+
+            {/* Side-Scrolling Specialized Gotchi Agent Selector for Q&A */}
+            <div
+              data-testid="agent-console-side-scroller"
+              className="flex items-center gap-1.5 rounded-lg border border-[#222D3A] bg-[#0B0F14] p-1.5"
+            >
+              <button
+                type="button"
+                data-testid="agent-scroll-prev-btn"
+                aria-label="Previous specialized Gotchi agent"
+                onClick={() => {
+                  const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+                  const prevIdx = (idx - 1 + COMPANION_PROFILES.length) % COMPANION_PROFILES.length;
+                  onSelectCompanion(COMPANION_PROFILES[prevIdx].id);
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#24303D] bg-[#11161D] text-[#CBD5E1] hover:border-[#14B8A6] hover:text-white transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <div
+                ref={agentRailRef}
+                className="flex flex-1 items-center gap-1.5 overflow-x-auto snap-x snap-mandatory scroll-smooth"
+              >
+                {COMPANION_PROFILES.map((item) => {
+                  const isActive = item.id === activeCompanion;
+                  const stageNum = unlockedStages[item.id] ?? 1;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`agent-scroll-gotchi-${item.id}`}
+                      onClick={() => onSelectCompanion(item.id)}
+                      className={`shrink-0 snap-start rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                        isActive
+                          ? 'border-[#14B8A6] bg-[#0B2A27] text-white'
+                          : 'border-[#24303D] bg-[#11161D] text-[#9FB0C3] hover:text-white hover:border-[#35465A]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
+                        <span>{item.name}</span>
+                        <span className="font-mono text-[10px] text-[#FDBA74]">S{stageNum}</span>
+                      </div>
+                      <div className="max-w-[155px] truncate text-[10px] text-[#8A9DB2]">
+                        {item.role}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                data-testid="agent-scroll-next-btn"
+                aria-label="Next specialized Gotchi agent"
+                onClick={() => {
+                  const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+                  const nextIdx = (idx + 1) % COMPANION_PROFILES.length;
+                  onSelectCompanion(COMPANION_PROFILES[nextIdx].id);
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#24303D] bg-[#11161D] text-[#CBD5E1] hover:border-[#14B8A6] hover:text-white transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
 
             {/* Stock PlatyPiOS ($0) vs Upgraded Big Brain (Pay-to-Play) Mode Selector */}

@@ -348,23 +348,46 @@ export const OpenWrtTravelRouterPanel: React.FC<OpenWrtTravelRouterPanelProps> =
                   </div>
                   <div>
                     <label className="block text-[11px] text-[#94A3B8] mb-1">
-                      Security
+                      Radio Band
                     </label>
                     <select
-                      value={config.wifiSecurity}
-                      onChange={(e) =>
+                      aria-label="Private AP radio band"
+                      value={config.apBand}
+                      onChange={(e) => {
+                        const nextBand = e.target.value as '2g' | '5g' | '6g';
                         setConfig({
                           ...config,
-                          wifiSecurity: e.target.value as TravelWifiSecurity,
-                        })
-                      }
+                          apBand: nextBand,
+                          wifiSecurity: nextBand === '6g' ? 'sae' : config.wifiSecurity,
+                        });
+                      }}
                       className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-[#111A29] border border-[#1E293B] text-xs text-white focus:outline-none focus:border-[#0284C7]"
                     >
-                      <option value="sae-mixed">WPA2/WPA3 Mixed</option>
-                      <option value="sae">WPA3-SAE Only</option>
-                      <option value="psk2">WPA2-PSK</option>
+                      <option value="2g">2.4 GHz (HT20)</option>
+                      <option value="5g">5 GHz (HE80)</option>
+                      <option value="6g">6 GHz Wi-Fi 6E (HE160)</option>
                     </select>
                   </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#94A3B8] mb-1">
+                    Security {config.apBand === '6g' ? '(WPA3-SAE mandatory on 6 GHz)' : ''}
+                  </label>
+                  <select
+                    value={config.apBand === '6g' ? 'sae' : config.wifiSecurity}
+                    disabled={config.apBand === '6g'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        wifiSecurity: e.target.value as TravelWifiSecurity,
+                      })
+                    }
+                    className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-[#111A29] border border-[#1E293B] text-xs text-white disabled:opacity-70 focus:outline-none focus:border-[#0284C7]"
+                  >
+                    <option value="sae-mixed">WPA2/WPA3 Mixed</option>
+                    <option value="sae">WPA3-SAE Only</option>
+                    <option value="psk2">WPA2-PSK</option>
+                  </select>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="col-span-2">

@@ -10,6 +10,16 @@ import {
   generateApkSigningIdentity,
 } from './apkBuilder.ts';
 import {
+  buildWatchGradleKitEntries,
+  DEFAULT_WATCH_HTTP_PORT,
+  DEFAULT_WATCH_PACKAGE_ID,
+  GALAXY_WATCH_COMPILE_SDK,
+  GALAXY_WATCH_GENERATION_RANGE,
+  GALAXY_WATCH_MIN_SDK,
+  GALAXY_WATCH_SUPPORTED_ABIS,
+  GALAXY_WATCH_TARGET_SDK,
+} from './watchHostEngine.ts';
+import {
   buildSingleFileOsInstaller,
   chunkBase64,
   PAYLOAD_MARKER,
@@ -543,15 +553,20 @@ export function computeReleaseSourceFingerprint(rootDir: string): string {
   return hash.digest('hex');
 }
 
-function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string {
+function buildOfflineWebViewShimJs(
+  parity?: Partial<ApkParityMetadata>,
+  opts?: { isWatch?: boolean }
+): string {
   const versionName = parity?.versionName || '1.1.0-offline-apk';
   const versionCode = parity?.versionCode || 29950110;
   const sourceFingerprint = parity?.sourceFingerprint || 'apk-embedded';
   const assetCount = parity?.assetCount || 0;
   const imageAssetCount = parity?.imageAssetCount || 0;
   const shimmedCount = parity?.shimmedEndpointCount || OFFLINE_SHIMMED_ENDPOINTS.length;
+  const isWatch = Boolean(opts?.isWatch);
   return `(function(){
   window.__PLATYPI_OFFLINE_APK__ = true;
+  window.__PLATYPI_WATCH_APK__ = ${isWatch ? 'true' : 'false'};
   window.__PLATYPI_STANDALONE_ONLINE__ = true;
   window.__PLATYPI_ONLINE_BAKED_ORIGIN__ = ${JSON.stringify(DEFAULT_ANDROID_SHARED_URL)};
   window.__PLATYPI_APK_PARITY__ = ${JSON.stringify({
@@ -561,6 +576,7 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
     assetCount,
     imageAssetCount,
     shimmedEndpointCount: shimmedCount,
+    isWatch,
   })};
   function escapeBootHtml(text) {
     return String(text || 'Unknown initialization error')
@@ -1114,6 +1130,35 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
         });
       }
       if (url.indexOf('/api/host-link/info') === 0) {
+        try {
+          if (window.PlatyPiWatch && typeof window.PlatyPiWatch.getWatchHostInfo === 'function') {
+            var nativeHostInfo = JSON.parse(window.PlatyPiWatch.getWatchHostInfo() || '{}');
+            var watchPort = Number(nativeHostInfo.port) || 3000;
+            var watchIps = Array.isArray(nativeHostInfo.ips) ? nativeHostInfo.ips : [];
+            var watchUrls = watchIps.map(function(ip) {
+              return {
+                label: 'Galaxy Watch Wi-Fi',
+                url: 'http://' + ip + ':' + watchPort + '/?touch=1',
+                pairUrl: 'http://' + ip + ':' + watchPort + '/?pair=1&host=' + encodeURIComponent(ip) + '&port=' + watchPort + '&kind=galaxy-watch',
+                interfaceName: 'wlan0'
+              };
+            });
+            return jsonResp({
+              ok: true,
+              offline: true,
+              platform: 'wear-os',
+              targetKind: 'galaxy-watch',
+              hostname: 'galaxy-watch',
+              port: watchPort,
+              running: !!nativeHostInfo.running,
+              ips: watchIps,
+              bindError: String(nativeHostInfo.bindError || ''),
+              pairingUrls: watchUrls,
+              source: 'watch-apk-native',
+              checkedAt: new Date().toISOString()
+            });
+          }
+        } catch (watchErr) {}
         return jsonResp({
           ok: true,
           offline: true,
@@ -1124,6 +1169,104 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
           pairingUrls: [],
           checkedAt: new Date().toISOString()
         });
+      }
+      if (url.indexOf('/api/watch/state') === 0) {
+        var watchStorageKey = 'platypi_galaxy_watch_state_v1';
+        var methodName = init && init.method ? String(init.method).toUpperCase() : 'GET';
+        if (methodName === 'POST') {
+          var nextWatchRaw = (init && typeof init.body === 'string') ? init.body : '{}';
+          try { window.localStorage && window.localStorage.setItem(watchStorageKey, nextWatchRaw); } catch (e) {}
+          try {
+            if (window.PlatyPiWatch && typeof window.PlatyPiWatch.saveWatchStateJson === 'function') {
+              window.PlatyPiWatch.saveWatchStateJson(nextWatchRaw);
+            }
+          } catch (e) {}
+          try {
+            return jsonResp({ ok: true, saved: true, state: JSON.parse(nextWatchRaw) });
+          } catch (e) {
+            return jsonResp({ ok: true, saved: true });
+          }
+        }
+        try {
+          if (window.PlatyPiWatch && typeof window.PlatyPiWatch.getWatchStateJson === 'function') {
+            var nativeState = JSON.parse(window.PlatyPiWatch.getWatchStateJson() || '{}');
+            return jsonResp({ ok: true, source: 'watch-apk-native', state: nativeState });
+          }
+        } catch (e) {}
+        try {
+          var storedWatch = window.localStorage ? window.localStorage.getItem(watchStorageKey) : '';
+          if (storedWatch) {
+            return jsonResp({ ok: true, source: 'local-storage', state: JSON.parse(storedWatch) });
+          }
+        } catch (e) {}
+        return jsonResp({
+          ok: true,
+          source: 'offline-default',
+          state: { companionId: 'platygotchi', port: 3000, hostEnabled: true }
+        });
+      }
+      if (url.indexOf('/api/gotchi/evolution-sync') === 0) {
+        var evoStorageKey = 'platypi_gotchi_evolution_sync_v1';
+        var evoMethod = init && init.method ? String(init.method).toUpperCase() : 'GET';
+        var readLocalEvo = function() {
+          try {
+            if (window.PlatyPiWatch && typeof window.PlatyPiWatch.getEvolutionSyncJson === 'function') {
+              var nat = window.PlatyPiWatch.getEvolutionSyncJson();
+              if (nat) return JSON.parse(nat);
+            }
+          } catch (e) {}
+          try {
+            var raw = window.localStorage ? window.localStorage.getItem(evoStorageKey) : '';
+            if (raw) return JSON.parse(raw);
+          } catch (e) {}
+          return {
+            schema: 'platypi-gotchi-evolution-sync-v1',
+            revision: 1,
+            updatedAt: new Date().toISOString(),
+            lastSource: 'android-phone',
+            lastDeviceLabel: 'Android Offline APK',
+            activeCompanion: 'platygotchi',
+            unlockedStages: {},
+            companionXp: {},
+            vitals: {}
+          };
+        };
+        if (evoMethod === 'POST') {
+          var incomingBody = {};
+          try { incomingBody = JSON.parse((init && typeof init.body === 'string') ? init.body : '{}'); } catch (e) {}
+          var incomingEnv = incomingBody && incomingBody.envelope ? incomingBody.envelope : incomingBody;
+          var currentEnv = readLocalEvo();
+          var mergedStages = Object.assign({}, currentEnv.unlockedStages || {});
+          var mergedXp = Object.assign({}, currentEnv.companionXp || {});
+          Object.keys((incomingEnv && incomingEnv.unlockedStages) || {}).forEach(function(k) {
+            mergedStages[k] = Math.max(Number(mergedStages[k] || 1), Number(incomingEnv.unlockedStages[k] || 1));
+          });
+          Object.keys((incomingEnv && incomingEnv.companionXp) || {}).forEach(function(k) {
+            mergedXp[k] = Math.max(Number(mergedXp[k] || 0), Number(incomingEnv.companionXp[k] || 0));
+          });
+          var mergedEnv = Object.assign({}, currentEnv, incomingEnv, {
+            revision: Math.max(Number(currentEnv.revision || 1), Number((incomingEnv && incomingEnv.revision) || 1)) + 1,
+            unlockedStages: mergedStages,
+            companionXp: mergedXp,
+            updatedAt: new Date().toISOString()
+          });
+          var mergedRaw = JSON.stringify(mergedEnv);
+          try { window.localStorage && window.localStorage.setItem(evoStorageKey, mergedRaw); } catch (e) {}
+          try {
+            if (window.PlatyPiWatch && typeof window.PlatyPiWatch.saveEvolutionSyncJson === 'function') {
+              window.PlatyPiWatch.saveEvolutionSyncJson(mergedRaw);
+            }
+          } catch (e) {}
+          return jsonResp({ ok: true, source: 'apk-offline', changed: true, envelope: mergedEnv });
+        }
+        return jsonResp({ ok: true, source: 'apk-offline', envelope: readLocalEvo() });
+      }
+      if (url.indexOf('/api/watch/qa') === 0) {
+        return jsonResp({
+          ok: false,
+          offline: true,
+          error: 'Live Gemini Agent Q&A requires Wi-Fi / Internet or a paired PlatyPi Online Server URL in Settings.'
+        }, 503);
       }
       if (url.indexOf('/api/pi5-os/ssh-probe') === 0) {
         var reqBody = {};
@@ -1665,6 +1808,8 @@ function buildOfflineWebViewShimJs(parity?: Partial<ApkParityMetadata>): string 
       '/api/portable-bundle',
       '/api/android-apk',
       '/api/android-apk-kit',
+      '/api/watch-apk',
+      '/api/watch-apk-kit',
       '/api/installer',
       '/api/windows-app-kit',
       '/api/electron-installer-kit',
@@ -1797,7 +1942,7 @@ export function ensureCompiledDistExistsSync(rootDir: string): boolean {
  */
 export function buildOfflineWebViewAssetsSync(
   rootDir: string,
-  meta?: { versionName?: string; versionCode?: number; sourceFingerprint?: string }
+  meta?: { versionName?: string; versionCode?: number; sourceFingerprint?: string; isWatch?: boolean }
 ): Array<{ path: string; content: Buffer | string }> {
   ensureCompiledDistExistsSync(rootDir);
   const assetMap = new Map<string, Buffer | string>();
@@ -1898,7 +2043,16 @@ export function buildOfflineWebViewAssetsSync(
     apkMode: 'offline-local',
     assetPaths: [...Array.from(assetMap.keys()), 'assets/www/index.html'],
   });
-  const offlineShimJs = buildOfflineWebViewShimJs(parity);
+  const offlineShimJs = buildOfflineWebViewShimJs(parity, { isWatch: meta?.isWatch });
+  const htmlTitle = meta?.isWatch
+    ? 'PlatyPi Watch — Galaxy Watch Host (:3000)'
+    : 'PlatyPi — Local Offline Companion';
+  const bootHeading = meta?.isWatch
+    ? 'Starting Galaxy Watch Host :3000...'
+    : 'Loading Offline Companion...';
+  const bootSubheading = meta?.isWatch
+    ? 'Gotchi Watch Companion & Dedicated Phone Host Ready'
+    : 'Standalone Online Mode (Wi-Fi / Cellular) &amp; USB OTG Hardware Ready';
 
   const offlineHtml = `<!doctype html>
 <html lang="en">
@@ -1906,7 +2060,7 @@ export function buildOfflineWebViewAssetsSync(
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#090C10" />
-    <title>PlatyPi — Local Offline Companion</title>
+    <title>${htmlTitle}</title>
     ${cssLinks.join('\n    ')}
   </head>
   <body class="bg-[#090C10] text-[#EDF2F7]" style="margin:0;background:#090C10;color:#EDF2F7;">
@@ -1914,8 +2068,8 @@ export function buildOfflineWebViewAssetsSync(
       <div data-platypi-boot-shell="1" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#090C10;color:#EDF2F7;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;">
         <div style="max-width:420px;width:100%;padding:20px;border-radius:14px;border:1px solid #1E293B;background:#11161D;text-align:center;">
           <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#38BDF8;font-weight:700;">PlatyPi OS 1.1</div>
-          <div style="margin-top:8px;font-size:18px;font-weight:600;color:#F8FAFC;">Loading Offline Companion...</div>
-          <div style="margin-top:6px;font-size:13px;color:#94A3B8;">Standalone Online Mode (Wi-Fi / Cellular) &amp; USB OTG Hardware Ready</div>
+          <div style="margin-top:8px;font-size:18px;font-weight:600;color:#F8FAFC;">${bootHeading}</div>
+          <div style="margin-top:6px;font-size:13px;color:#94A3B8;">${bootSubheading}</div>
         </div>
       </div>
     </div>
@@ -2024,6 +2178,150 @@ export function buildReleaseApkArtifact(
     signingKeyPem: identity.privateKeyPem,
     signingCertDer: identity.certificateDer,
   });
+}
+
+export function buildReleaseWatchApkArtifact(
+  rootDir: string,
+  options?: {
+    targetUrl?: string;
+    packageId?: string;
+    appName?: string;
+    watchHostPort?: number;
+  }
+) {
+  const sourceFingerprint = computeReleaseSourceFingerprint(rootDir);
+  const { versionName, versionCode } = resolveReleaseVersionInfo(rootDir, sourceFingerprint);
+  const identity = loadOrCreateReleaseSigningIdentity(rootDir);
+  const icon512 = readIconBytes(rootDir, 'pwa-512x512.png') ?? buildPlatyPiIcoBytes();
+  const icon192 = readIconBytes(rootDir, 'pwa-192x192.png') ?? icon512;
+  const iconMask = readIconBytes(rootDir, 'pwa-maskable-512x512.png') ?? icon512;
+
+  const targetUrl = options?.targetUrl ?? 'file:///android_asset/www/index.html?watch=1&touch=1';
+  const watchHostPort =
+    typeof options?.watchHostPort === 'number' &&
+    options.watchHostPort >= 1024 &&
+    options.watchHostPort <= 65535
+      ? Math.round(options.watchHostPort)
+      : DEFAULT_WATCH_HTTP_PORT;
+  const packageId = options?.packageId || DEFAULT_WATCH_PACKAGE_ID;
+  const appName = options?.appName || 'PlatyPi Watch';
+
+  const assetMap = new Map<string, Uint8Array | string>();
+  for (const asset of buildOfflineWebViewAssetsSync(rootDir, {
+    versionName,
+    versionCode,
+    sourceFingerprint,
+    isWatch: true,
+  })) {
+    assetMap.set(asset.path.replace(/^\/+/, ''), asset.content);
+  }
+
+  const parityMeta = buildApkParityMetadata({
+    versionName,
+    versionCode,
+    sourceFingerprint,
+    apkMode: 'offline-local',
+    assetPaths: Array.from(assetMap.keys()),
+  });
+
+  assetMap.set(
+    'assets/www/release.json',
+    JSON.stringify(
+      {
+        ...parityMeta,
+        targetUrl,
+        isWatch: true,
+        watchHostPort,
+        abiMode: 'universal-dex',
+        supportedAbis: [...GALAXY_WATCH_SUPPORTED_ABIS],
+        minSdk: GALAXY_WATCH_MIN_SDK,
+        compileSdk: GALAXY_WATCH_COMPILE_SDK,
+        targetSdk: GALAXY_WATCH_TARGET_SDK,
+        watchGenerationRange: GALAXY_WATCH_GENERATION_RANGE,
+      },
+      null,
+      2
+    )
+  );
+
+  const dedupedAssets = Array.from(assetMap.entries()).map(([entryPath, content]) => ({
+    path: entryPath,
+    content,
+  }));
+
+  return buildSignedAndroidApk({
+    packageId,
+    appName,
+    versionName,
+    versionCode,
+    targetUrl,
+    iconPng512: icon512,
+    iconPng192: icon192,
+    iconMaskable512: iconMask,
+    assets: dedupedAssets,
+    signingKeyPem: identity.privateKeyPem,
+    signingCertDer: identity.certificateDer,
+    isWatch: true,
+    watchHostPort,
+  });
+}
+
+export function buildWatchApkKitZip(
+  rootDir: string,
+  options?: { packageId?: string; appName?: string; port?: number }
+): Buffer {
+  const sourceFingerprint = computeReleaseSourceFingerprint(rootDir);
+  const { versionName, versionCode } = resolveReleaseVersionInfo(rootDir, sourceFingerprint);
+  const port =
+    typeof options?.port === 'number' && options.port >= 1024 && options.port <= 65535
+      ? Math.round(options.port)
+      : DEFAULT_WATCH_HTTP_PORT;
+  const gradleEntries = buildWatchGradleKitEntries({
+    packageId: options?.packageId || DEFAULT_WATCH_PACKAGE_ID,
+    appName: options?.appName || 'PlatyPi Watch',
+    versionName,
+    versionCode,
+    port,
+  });
+
+  const wwwAssets = buildOfflineWebViewAssetsSync(rootDir, {
+    versionName,
+    versionCode,
+    sourceFingerprint,
+    isWatch: true,
+  });
+
+  const zipEntries: ZipInputEntry[] = [
+    ...gradleEntries.map((e) => ({
+      path: e.path,
+      content: e.content,
+      compress: true,
+    })),
+    ...wwwAssets.map((a) => ({
+      path: `app/src/main/${a.path.replace(/^\/+/, '')}`,
+      content: a.content,
+      compress: shouldCompressZipPath(a.path),
+    })),
+  ];
+
+  const icon512 = readIconBytes(rootDir, 'pwa-512x512.png');
+  if (icon512) {
+    zipEntries.push({
+      path: 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+      content: icon512,
+      compress: false,
+    });
+  }
+  const icon192 = readIconBytes(rootDir, 'pwa-192x192.png');
+  if (icon192) {
+    zipEntries.push({
+      path: 'app/src/main/res/mipmap-xhdpi/ic_launcher.png',
+      content: icon192,
+      compress: false,
+    });
+  }
+
+  return buildZipArchive(zipEntries);
 }
 
 export interface PrebuiltOsInstallers {

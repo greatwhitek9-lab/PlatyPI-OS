@@ -16,6 +16,14 @@ test('SUPPORTED_WIFI_ADAPTERS includes Panda PAU0F, Alfa, and TP-Link TL-WN722N 
   assert.ok(ids.includes('alfa-awus036acm'));
   assert.ok(ids.includes('tplink-tl-wn722n'));
 
+  const panda = SUPPORTED_WIFI_ADAPTERS.find((a) => a.id === 'panda-pau0f')!;
+  assert.match(panda.model, /AXE3000/i);
+  assert.equal(panda.chipset, 'MediaTek MT7921AU');
+  assert.equal(panda.usbVendorIdHex, '0x0E8D');
+  assert.equal(panda.usbProductIdHex, '0x7961');
+  assert.match(panda.bands, /6 GHz/);
+  assert.match(panda.linuxDriver.kernelModule, /mt7921u/);
+
   for (const adapter of SUPPORTED_WIFI_ADAPTERS) {
     assert.ok(adapter.windowsDriver.packageName.length > 0);
     assert.ok(adapter.linuxDriver.kernelModule.length > 0);
@@ -131,6 +139,9 @@ test('Every driver download link uses safe HTTPS URLs and resolves missing adapt
   const exactScoped = resolveMissingWifiDrivers('0bda:8812', 'windows');
   assert.equal(exactScoped.length, 1);
   assert.equal(exactScoped[0].id, 'rtl8812au-8821au');
+
+  const byPanda = resolveMissingWifiDrivers('Panda PAU0F AXE-3000');
+  assert.ok(byPanda.some((e) => e.id === 'mt7921au'));
 
   const byNpcap = resolveMissingWifiDrivers('Missing wpcap.dll / Npcap driver');
   assert.ok(byNpcap.some((e) => e.id === 'npcap-windows'));

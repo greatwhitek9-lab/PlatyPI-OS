@@ -23,6 +23,8 @@ import {
   verifyDesktopPassphrase,
 } from '../utils/desktopBootSecurity';
 import { playSoundCue, unlockSoundEffectsAudio } from '../utils/soundEffectsEngine';
+import { shouldPlayBootCrashIntro } from '../utils/bootCrashSequenceEngine';
+import { BootCrashStaticIntro } from './BootCrashStaticIntro';
 import gotchiBootsplashImg from '../assets/images/gotchi_cyberpunk_bootsplash_1798324808144.jpg';
 import gotchiLockEmblemImg from '../assets/images/gotchi_lockscreen_emblem_1798324808513.jpg';
 
@@ -90,6 +92,9 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
 }) => {
   const [progress, setProgress] = useState(0);
   const [splashComplete, setSplashComplete] = useState(false);
+  const [crashIntroActive, setCrashIntroActive] = useState(() =>
+    shouldPlayBootCrashIntro({ stage, reducedMotion })
+  );
   const [splashImgError, setSplashImgError] = useState(false);
   const [emblemImgError, setEmblemImgError] = useState(false);
 
@@ -131,6 +136,16 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
   useEffect(() => {
     if (stage !== 'splash') {
       chimePlayedRef.current = false;
+      setCrashIntroActive(false);
+      return;
+    }
+    setProgress(0);
+    setSplashComplete(false);
+    setCrashIntroActive(shouldPlayBootCrashIntro({ stage: 'splash', reducedMotion }));
+  }, [stage, reducedMotion]);
+
+  useEffect(() => {
+    if (stage !== 'splash' || crashIntroActive) {
       return;
     }
     setProgress(0);
@@ -160,7 +175,7 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [stage, config.bootSplashDurationMs, reducedMotion, soundEnabled]);
+  }, [stage, crashIntroActive, config.bootSplashDurationMs, reducedMotion, soundEnabled]);
 
   const activeStepIdx = Math.min(
     BOOT_SEQUENCE_STEPS.length - 1,
@@ -202,6 +217,14 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
       data-testid={stage === 'splash' ? 'platypi-bootsplash-screen' : 'platypi-lock-screen'}
       className="fixed inset-0 z-50 bg-[#06090D] text-[#EDF2F7] flex flex-col justify-between overflow-y-auto"
     >
+      {stage === 'splash' && crashIntroActive && (
+        <BootCrashStaticIntro
+          versionName={versionName}
+          soundEnabled={soundEnabled}
+          onComplete={() => setCrashIntroActive(false)}
+        />
+      )}
+
       {/* Full-bleed Anime Cyberpunk Platygotchi Backdrop */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         {!splashImgError ? (

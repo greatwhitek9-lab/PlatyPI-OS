@@ -12,7 +12,7 @@
 
 export type PhoneLinkMode = 'standalone-wifi' | 'linked-pi5-ssh';
 
-export type HostLinkTargetKind = 'pi5' | 'windows' | 'linux';
+export type HostLinkTargetKind = 'pi5' | 'windows' | 'linux' | 'galaxy-watch';
 
 export type Pi5TransportKind =
   | 'pi5-hotspot'
@@ -24,6 +24,8 @@ export type Pi5TransportKind =
   | 'linux-lan-mdns'
   | 'linux-tailscale'
   | 'linux-usbc'
+  | 'watch-wifi'
+  | 'watch-adb'
   | 'custom';
 
 export interface Pi5SshLinkConfig {
@@ -79,10 +81,12 @@ export const DEFAULT_PI5_SSH_LINK_CONFIG: Pi5SshLinkConfig = {
 
 export const DEFAULT_WINDOWS_LINK_HOST = '192.168.137.1';
 export const DEFAULT_LINUX_LINK_HOST = 'kali.local';
+export const DEFAULT_WATCH_LINK_HOST = '192.168.1.50';
 
 export function resolveHostLinkTargetKind(raw: unknown): HostLinkTargetKind {
   if (raw === 'windows') return 'windows';
   if (raw === 'linux') return 'linux';
+  if (raw === 'galaxy-watch') return 'galaxy-watch';
   return 'pi5';
 }
 
@@ -102,6 +106,12 @@ export const DEFAULT_LINUX_PROBE_CANDIDATES: Pi5ProbeCandidate[] = [
   { host: 'kali.local', transport: 'linux-lan-mdns', label: 'Linux / Kali LAN (mDNS)' },
   { host: '100.64.0.1', transport: 'linux-tailscale', label: 'Tailscale / Mesh VPN (Linux)' },
   { host: '10.42.0.1', transport: 'linux-usbc', label: 'Linux Wi-Fi Hotspot / USB Bridge' },
+];
+
+export const DEFAULT_WATCH_PROBE_CANDIDATES: Pi5ProbeCandidate[] = [
+  { host: '192.168.1.50', transport: 'watch-wifi', label: 'Galaxy Watch Wi-Fi LAN (:3000)' },
+  { host: 'wearos.local', transport: 'watch-wifi', label: 'Galaxy Watch mDNS (wearos.local:3000)' },
+  { host: '127.0.0.1', transport: 'watch-adb', label: 'ADB Forward Tunnel (localhost:3000)' },
 ];
 
 /**
@@ -174,6 +184,10 @@ export function inferPi5Transport(
   targetKind: HostLinkTargetKind = 'pi5'
 ): Pi5TransportKind {
   const normalized = host.trim().toLowerCase();
+  if (targetKind === 'galaxy-watch') {
+    if (normalized === '127.0.0.1' || normalized === 'localhost') return 'watch-adb';
+    return 'watch-wifi';
+  }
   if (targetKind === 'windows') {
     if (normalized === '192.168.137.1') return 'win-hotspot';
     if (isTailscaleCgnatIpv4(normalized) || normalized.endsWith('.ts.net')) return 'win-tailscale';
@@ -213,6 +227,10 @@ export function formatTransportLabel(transport: Pi5TransportKind): string {
       return 'Tailscale / Mesh VPN (Linux)';
     case 'linux-usbc':
       return 'Linux Hotspot / USB-C Bridge';
+    case 'watch-wifi':
+      return 'Galaxy Watch Wi-Fi Host (:3000)';
+    case 'watch-adb':
+      return 'Galaxy Watch ADB Forward (:3000)';
     default:
       return 'Custom Private / LAN Host';
   }
@@ -221,6 +239,7 @@ export function formatTransportLabel(transport: Pi5TransportKind): string {
 export function formatHostTargetLabel(targetKind: HostLinkTargetKind = 'pi5'): string {
   if (targetKind === 'windows') return 'Windows PC';
   if (targetKind === 'linux') return 'Linux Host';
+  if (targetKind === 'galaxy-watch') return 'Samsung Galaxy Watch (:3000)';
   return 'Raspberry Pi 5';
 }
 
@@ -246,7 +265,9 @@ export function buildOrderedProbeCandidates(config: Pi5SshLinkConfig): Pi5ProbeC
       ? DEFAULT_WINDOWS_PROBE_CANDIDATES
       : targetKind === 'linux'
         ? DEFAULT_LINUX_PROBE_CANDIDATES
-        : DEFAULT_PI5_PROBE_CANDIDATES;
+        : targetKind === 'galaxy-watch'
+          ? DEFAULT_WATCH_PROBE_CANDIDATES
+          : DEFAULT_PI5_PROBE_CANDIDATES;
   const seen = new Set<string>();
   const list: Pi5ProbeCandidate[] = [];
 
@@ -282,7 +303,9 @@ export function normalizePi5SshLinkConfig(raw: unknown): Pi5SshLinkConfig {
       ? DEFAULT_WINDOWS_LINK_HOST
       : targetKind === 'linux'
         ? DEFAULT_LINUX_LINK_HOST
-        : DEFAULT_PI5_SSH_LINK_CONFIG.host;
+        : targetKind === 'galaxy-watch'
+          ? DEFAULT_WATCH_LINK_HOST
+          : DEFAULT_PI5_SSH_LINK_CONFIG.host;
   const rawHost = typeof obj.host === 'string' ? obj.host.trim().toLowerCase() : '';
   const host = isAllowedPi5LinkHost(rawHost) ? rawHost : fallbackHost;
   const sshPort = clampPort(obj.sshPort, DEFAULT_PI5_SSH_LINK_CONFIG.sshPort);
@@ -292,7 +315,9 @@ export function normalizePi5SshLinkConfig(raw: unknown): Pi5SshLinkConfig {
       ? 'Administrator'
       : targetKind === 'linux'
         ? 'kali'
-        : DEFAULT_PI5_SSH_LINK_CONFIG.sshUser;
+        : targetKind === 'galaxy-watch'
+          ? 'watch'
+          : DEFAULT_PI5_SSH_LINK_CONFIG.sshUser;
   const sshUser =
     typeof obj.sshUser === 'string'
       ? sanitizeSshUsername(obj.sshUser)
@@ -317,7 +342,7 @@ export function normalizePi5SshLinkConfig(raw: unknown): Pi5SshLinkConfig {
 /**
  * Determines whether the non-blocking "Link to PlatyPi OS" pop-up should automatically open.
  *  - For Pi 5: requires online + SSH port 22 confirmed available.
- *  - For Windows PC & Linux host: triggers when online + EITHER HTTP dashboard (:3000) OR OpenSSH (:22) is ready.
+ *  - For Windows PC, Linux host, & Galaxy Watch: triggers when online + EITHER HTTP dashboard (:3000) OR SSH/ADB is ready.
  */
 export function shouldShowPi5LinkPopup(params: {
   mode: PhoneLinkMode;
@@ -332,7 +357,7 @@ export function shouldShowPi5LinkPopup(params: {
   if (!params.presence.online) return false;
   const target = resolveHostLinkTargetKind(params.targetKind ?? params.presence.targetKind);
   const serviceReady =
-    target === 'windows' || target === 'linux'
+    target === 'windows' || target === 'linux' || target === 'galaxy-watch'
       ? params.presence.httpReady || params.presence.sshAvailable
       : params.presence.sshAvailable;
   if (!serviceReady) return false;
@@ -342,7 +367,7 @@ export function shouldShowPi5LinkPopup(params: {
 
 /**
  * Builds a realistic online presence snapshot for live preview/testing
- * before a physical Pi 5, Windows PC, or Linux host is powered on in range.
+ * before a physical Pi 5, Windows PC, Linux host, or Galaxy Watch is powered on in range.
  */
 export function buildSimulatedPi5OnlinePresence(
   config: Pi5SshLinkConfig = DEFAULT_PI5_SSH_LINK_CONFIG
@@ -353,7 +378,9 @@ export function buildSimulatedPi5OnlinePresence(
       ? DEFAULT_WINDOWS_LINK_HOST
       : targetKind === 'linux'
         ? DEFAULT_LINUX_LINK_HOST
-        : '10.42.0.1';
+        : targetKind === 'galaxy-watch'
+          ? DEFAULT_WATCH_LINK_HOST
+          : '10.42.0.1';
   const host = isAllowedPi5LinkHost(config.host) ? config.host.trim().toLowerCase() : fallbackHost;
   const sshUser = sanitizeSshUsername(config.sshUser);
   const sshPort = clampPort(config.sshPort, 22);
@@ -362,16 +389,19 @@ export function buildSimulatedPi5OnlinePresence(
   return {
     targetKind,
     online: true,
-    sshAvailable: true,
+    sshAvailable: targetKind !== 'galaxy-watch',
     httpReady: true,
     host,
     sshPort,
     httpPort,
     sshUser,
     transport,
-    sshCommand: buildPi5SshCommand(host, sshUser, sshPort),
+    sshCommand:
+      targetKind === 'galaxy-watch'
+        ? `adb connect ${host}:5555 && adb forward tcp:${httpPort} tcp:${httpPort}`
+        : buildPi5SshCommand(host, sshUser, sshPort),
     webUrl: buildPi5WebUrl(host, httpPort),
-    latencyMs: targetKind === 'windows' ? 18 : targetKind === 'linux' ? 16 : 14,
+    latencyMs: targetKind === 'windows' ? 18 : targetKind === 'linux' ? 16 : targetKind === 'galaxy-watch' ? 12 : 14,
     checkedAt: new Date().toISOString(),
     simulated: true,
     displayMode: 'dual-active',
@@ -399,8 +429,9 @@ export function buildPi5ConnectionStatusSummary(params: {
   const target = resolveHostLinkTargetKind(params.targetKind ?? params.presence?.targetKind);
   const isWin = target === 'windows';
   const isLinux = target === 'linux';
-  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Pi 5';
-  const badgePrefix = isWin ? 'PC' : isLinux ? 'Linux' : 'Pi 5';
+  const isWatch = target === 'galaxy-watch';
+  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : isWatch ? 'Galaxy Watch' : 'Pi 5';
+  const badgePrefix = isWin ? 'PC' : isLinux ? 'Linux' : isWatch ? 'Watch' : 'Pi 5';
 
   if (params.isProbing) {
     return {
@@ -409,12 +440,16 @@ export function buildPi5ConnectionStatusSummary(params: {
         ? 'Scanning for Windows PC PlatyPi OS...'
         : isLinux
           ? 'Scanning for Linux Host PlatyPi OS...'
-          : `Scanning for Pi 5 + SSH port ${params.sshPort}...`,
+          : isWatch
+            ? 'Scanning for Galaxy Watch Port 3000 Host...'
+            : `Scanning for Pi 5 + SSH port ${params.sshPort}...`,
       detail: isWin
         ? 'Checking configured host, Windows Hotspot (192.168.137.1), Tailscale VPN, and .local mDNS hosts.'
         : isLinux
           ? 'Checking configured host, Kali/Linux LAN (kali.local), Tailscale VPN, and local Hotspot/USB interfaces.'
-          : 'Checking configured local LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget, and .local mDNS hosts.',
+          : isWatch
+            ? 'Checking configured Watch Wi-Fi LAN IP and localhost ADB-forwarded port 3000.'
+            : 'Checking configured local LAN, Pi 5 Hotspot (10.42.0.1), USB-C Gadget, and .local mDNS hosts.',
       badgeLabel: 'Scanning...',
     };
   }
@@ -429,24 +464,30 @@ export function buildPi5ConnectionStatusSummary(params: {
           ? `Dual-display bridge active to Windows PlatyPi OS (${host}) — PC monitor stays live.`
           : isLinux
             ? `Dual-display bridge active to Linux PlatyPi OS (${host}) — Linux monitor stays live.`
-            : `Dual-display SSH bridge active on TCP port ${params.sshPort} — Pi 5 touchscreen stays live.`),
+            : isWatch
+              ? `Connected to Galaxy Watch Port 3000 Host (${host}) — watch dial stays live with full Phone capabilities.`
+              : `Dual-display SSH bridge active on TCP port ${params.sshPort} — Pi 5 touchscreen stays live.`),
       badgeLabel: `${badgePrefix} Linked`,
     };
   }
   if (
     params.presence?.online &&
-    (isWin || isLinux ? params.presence.httpReady || params.presence.sshAvailable : params.presence.sshAvailable)
+    (isWin || isLinux || isWatch
+      ? params.presence.httpReady || params.presence.sshAvailable
+      : params.presence.sshAvailable)
   ) {
     const latency = params.presence.latencyMs ? ` (${params.presence.latencyMs}ms)` : '';
     const previewSuffix = params.presence.simulated ? ' (Preview)' : '';
     const readyPart =
-      isWin || isLinux
-        ? params.presence.httpReady
-          ? params.presence.sshAvailable
-            ? `${isLinux ? 'Linux' : 'PlatyPi'} Web + SSH Ready${latency}`
-            : `${isLinux ? 'Linux' : 'PlatyPi'} Web Ready${latency}`
-          : `OpenSSH Port ${params.sshPort} Ready${latency}`
-        : `SSH Port ${params.sshPort} Ready${latency}`;
+      isWatch
+        ? `Watch HTTP :${params.presence.httpPort} Ready${latency}`
+        : isWin || isLinux
+          ? params.presence.httpReady
+            ? params.presence.sshAvailable
+              ? `${isLinux ? 'Linux' : 'PlatyPi'} Web + SSH Ready${latency}`
+              : `${isLinux ? 'Linux' : 'PlatyPi'} Web Ready${latency}`
+            : `OpenSSH Port ${params.sshPort} Ready${latency}`
+          : `SSH Port ${params.sshPort} Ready${latency}`;
     return {
       state: 'ready',
       headline: `Online · ${readyPart}`,
@@ -464,7 +505,9 @@ export function buildPi5ConnectionStatusSummary(params: {
           ? 'Standalone APK cannot run raw LAN probes directly. Set your Windows PC URL (LAN/Hotspot/Tailscale) below or use Termux tunnel.'
           : isLinux
             ? 'No Linux host responded on LAN/Hotspot/Tailscale yet. Enter your Kali/Ubuntu IPv4 below or scan when on the same Wi-Fi.'
-            : 'Standalone APK cannot open raw TCP port 22 probes directly. Connect over Termux or the local PlatyPi host bridge.'),
+            : isWatch
+              ? 'Open PlatyPi-GalaxyWatch on your watch so its Port 3000 HTTP host is listening on Wi-Fi, then enter the Watch IP below.'
+              : 'Standalone APK cannot open raw TCP port 22 probes directly. Connect over Termux or the local PlatyPi host bridge.'),
       badgeLabel: 'Standalone',
     };
   }
@@ -477,7 +520,9 @@ export function buildPi5ConnectionStatusSummary(params: {
         ? 'No Windows PC responded on Hotspot (192.168.137.1), Tailscale VPN, or .local mDNS yet. Staying in standalone phone mode.'
         : isLinux
           ? 'No Linux host responded on kali.local, Tailscale VPN, or Hotspot yet. Staying in standalone phone mode.'
-          : 'No Pi 5 responded on local hotspot, USB-C gadget, or .local mDNS yet. Staying in standalone phone mode.'),
+          : isWatch
+            ? 'No Galaxy Watch Port 3000 HTTP host responded yet. Connect watch and phone to the same Wi-Fi and open the Watch APK.'
+            : 'No Pi 5 responded on local hotspot, USB-C gadget, or .local mDNS yet. Staying in standalone phone mode.'),
     badgeLabel: `${badgePrefix} Link`,
   };
 }

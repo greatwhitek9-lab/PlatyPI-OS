@@ -120,3 +120,30 @@ test('buildGotchiAgentAssistBrief generates preflight guidance and squad synergy
   assert.match(assistReceipt.parrotEquivalent ?? '', /Parrot Firejail/i);
 });
 
+test('StrykerOSS Android tools have tailored Gotchi mastery leads and full-gotchi deployment receipts', () => {
+  const core = PLATYPI_TOOL_CATALOG.find((t) => t.id === 'stryker-core-engine');
+  const nmap = PLATYPI_TOOL_CATALOG.find((t) => t.id === 'stryker-nmap-scanner');
+  const ble = PLATYPI_TOOL_CATALOG.find((t) => t.id === 'stryker-ble-scanner');
+  assert.ok(core && nmap && ble);
+
+  const coreProfile = evaluateToolGotchiProfile(core);
+  const nmapProfile = evaluateToolGotchiProfile(nmap);
+  const bleProfile = evaluateToolGotchiProfile(ble);
+
+  assert.equal(coreProfile.leadGotchi.companionId, 'wombatgotchi');
+  assert.equal(nmapProfile.leadGotchi.companionId, 'dingogotchi');
+  assert.equal(bleProfile.leadGotchi.companionId, 'koalagotchi');
+
+  const receipt = createToolDeploymentReceipt({
+    tool: core,
+    profile: coreProfile,
+    mode: 'full-gotchi',
+    chosenGotchiIds: [],
+    cliCommandExecuted: core.cliStarterCommand,
+    cliOutputPreview: 'StrykerOSS chroot status checked',
+  });
+  assert.equal(receipt.mode, 'full-gotchi');
+  assert.ok(receipt.deployedGotchis.length >= 1);
+  assert.ok(receipt.xpAwardedPerGotchi >= 15);
+  assert.match(receipt.summary, /Full Gotchi autonomous deployment/i);
+});

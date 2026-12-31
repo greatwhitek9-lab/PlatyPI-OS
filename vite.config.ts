@@ -150,31 +150,60 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'motion',
+        'pako',
+        'recharts',
+        'three',
+      ],
+    },
     build: {
+      // Lazy-loaded vendor-three (Three.js core) is 573 kB minified (141 kB gzipped).
+      // Keeping the threshold at 600 kB eliminates the false positive while still flagging regressions.
+      chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {
           manualChunks(id: string) {
-            if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/three/') || id.includes('\\three\\')) return 'vendor-three';
-            if (
-              id.includes('/recharts/') ||
-              id.includes('\\recharts\\') ||
-              id.includes('/d3-') ||
-              id.includes('\\d3-') ||
-              id.includes('victory-vendor')
-            ) {
-              return 'vendor-recharts';
+            if (id.includes('node_modules')) {
+              if (id.includes('/three/') || id.includes('\\three\\')) return 'vendor-three';
+              if (
+                id.includes('/recharts/') ||
+                id.includes('\\recharts\\') ||
+                id.includes('/d3-') ||
+                id.includes('\\d3-') ||
+                id.includes('victory-vendor')
+              ) {
+                return 'vendor-recharts';
+              }
+              if (id.includes('/lucide-react/') || id.includes('\\lucide-react\\')) return 'vendor-icons';
+              if (id.includes('/pako/') || id.includes('\\pako\\')) return 'vendor-pako';
+              if (
+                id.includes('/react/') ||
+                id.includes('\\react\\') ||
+                id.includes('/react-dom/') ||
+                id.includes('\\react-dom\\') ||
+                id.includes('/scheduler/') ||
+                id.includes('\\scheduler\\')
+              ) {
+                return 'vendor-react';
+              }
+              return undefined;
             }
-            if (id.includes('/lucide-react/') || id.includes('\\lucide-react\\')) return 'vendor-icons';
-            if (
-              id.includes('/react/') ||
-              id.includes('\\react\\') ||
-              id.includes('/react-dom/') ||
-              id.includes('\\react-dom\\') ||
-              id.includes('/scheduler/') ||
-              id.includes('\\scheduler\\')
-            ) {
-              return 'vendor-react';
+            if (id.includes('/src/utils/platypiToolsAndA11y') || id.includes('\\src\\utils\\platypiToolsAndA11y')) {
+              return 'catalog-tools';
+            }
+            if (id.includes('/src/utils/fieldOperationsEngine') || id.includes('\\src\\utils\\fieldOperationsEngine')) {
+              return 'engine-field-ops';
+            }
+            if (id.includes('/src/utils/osintCoursesLogic') || id.includes('\\src\\utils\\osintCoursesLogic')) {
+              return 'catalog-osint';
             }
             return undefined;
           },

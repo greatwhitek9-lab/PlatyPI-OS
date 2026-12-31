@@ -13,9 +13,14 @@ import {
 } from 'lucide-react';
 import {
   buildActiveCaptiveCommandBundle,
+  buildWifiBandSweepPlan,
   CAPTIVE_WIFI_COMMANDS,
   ContinuousWifiConfig,
   ContinuousWifiRecord,
+  summarizeWifiBandCounts,
+  WIFI_BAND_ORDER,
+  WIFI_BAND_SPECS,
+  WifiBandId,
 } from '../utils/continuousWifiLogic';
 import { downloadTextFile } from '../utils/browserDownload';
 
@@ -30,6 +35,9 @@ interface ContinuousWifiPanelProps {
   onChangeInterval: (sec: 5 | 10 | 15 | 30) => void;
   onToggleAutoSave: (checked: boolean) => void;
   onToggleCommand: (commandId: string) => void;
+  onToggleSweepBand?: (band: WifiBandId) => void;
+  onTogglePscOnly6Ghz?: (checked: boolean) => void;
+  onToggleIncludeDfs5Ghz?: (checked: boolean) => void;
   onManualSweep: () => void;
   onClearCollected: () => void;
   onSaveCollectedToCaptures: () => void;
@@ -46,6 +54,9 @@ export const ContinuousWifiPanel: React.FC<ContinuousWifiPanelProps> = ({
   onChangeInterval,
   onToggleAutoSave,
   onToggleCommand,
+  onToggleSweepBand,
+  onTogglePscOnly6Ghz,
+  onToggleIncludeDfs5Ghz,
   onManualSweep,
   onClearCollected,
   onSaveCollectedToCaptures,
@@ -55,6 +66,17 @@ export const ContinuousWifiPanel: React.FC<ContinuousWifiPanelProps> = ({
   const captiveCount = useMemo(
     () => records.filter((r) => r.captiveStatus !== 'standard-secured').length,
     [records]
+  );
+
+  const bandCounts = useMemo(() => summarizeWifiBandCounts(records), [records]);
+
+  const sweepPlan = useMemo(
+    () =>
+      buildWifiBandSweepPlan(config.sweepBands ?? WIFI_BAND_ORDER, {
+        pscOnly6Ghz: config.pscOnly6Ghz ?? true,
+        includeDfs5Ghz: config.includeDfs5Ghz ?? true,
+      }),
+    [config.sweepBands, config.pscOnly6Ghz, config.includeDfs5Ghz]
   );
 
   const activeBundleText = useMemo(
@@ -244,6 +266,60 @@ export const ContinuousWifiPanel: React.FC<ContinuousWifiPanelProps> = ({
         </div>
       </div>
 
+      {/* Multi-Band Frequency Sweep Controls (2.4 GHz / 5 GHz / 6 GHz) */}
+      <div className="p-3.5 rounded-lg border border-[#222D3A] bg-[#0B0F14] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-[#8A9DB2] mr-1">
+            Sweep Bands:
+          </span>
+          {WIFI_BAND_ORDER.map((bandId) => {
+            const spec = WIFI_BAND_SPECS[bandId];
+            const active = (config.sweepBands ?? WIFI_BAND_ORDER).includes(bandId);
+            return (
+              <button
+                key={bandId}
+                type="button"
+                aria-pressed={active}
+                data-testid={`continuous-band-${bandId}`}
+                onClick={() => onToggleSweepBand?.(bandId)}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-mono font-semibold border transition-colors ${
+                  active
+                    ? 'border-[#14B8A6] bg-[#14B8A6]/15 text-[#5EEAD4]'
+                    : 'border-[#2C3A4B] bg-[#11161D] text-[#8A9DB2] hover:text-white'
+                }`}
+              >
+                <span>{spec.label}</span>
+                <span className="text-[10px] opacity-80 tabular-nums">({bandCounts[bandId]})</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#9FB0C3]">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.includeDfs5Ghz ?? true}
+              onChange={(e) => onToggleIncludeDfs5Ghz?.(e.target.checked)}
+              className="rounded border-[#334155] accent-[#14B8A6]"
+            />
+            5 GHz DFS
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.pscOnly6Ghz ?? true}
+              onChange={(e) => onTogglePscOnly6Ghz?.(e.target.checked)}
+              className="rounded border-[#334155] accent-[#14B8A6]"
+            />
+            6 GHz PSC Only
+          </label>
+          <span className="font-mono text-[#64748B]">
+            {sweepPlan.frequenciesMhz.length} ch · ~{sweepPlan.estimatedDwellSec}s dwell
+          </span>
+        </div>
+      </div>
+
       {/* Persistent Read-Only Captive Wi-Fi Diagnostic Commands */}
       <div className="space-y-3 pt-1">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -382,6 +458,7 @@ export const ContinuousWifiPanel: React.FC<ContinuousWifiPanelProps> = ({
                       </td>
                       <td className="py-2 px-3 font-mono text-[11px] text-[#9FB0C3]">
                         {rec.band} · {rec.channel}
+                        {rec.frequencyMhz ? ` (${rec.frequencyMhz} MHz)` : ''}
                       </td>
                       <td className="py-2 px-3 font-mono text-[11px] text-right tabular-nums text-[#E2E8F0]">
                         {rec.peakRssiDbm} dBm

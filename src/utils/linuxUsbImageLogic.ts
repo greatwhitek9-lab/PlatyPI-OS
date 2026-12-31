@@ -454,6 +454,20 @@ else
   USB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 fi
 
+SERVER_MJS="$USB_ROOT/platypi_system/portable-server.mjs"
+DIST_INDEX="$USB_ROOT/platypi_system/dist/index.html"
+
+# Resolve Node.js even when launched from a minimal desktop menu or Live USB shell
+NODE_BIN="$(command -v node || true)"
+if [ -z "$NODE_BIN" ]; then
+  for cand in /usr/bin/node /usr/local/bin/node "$HOME"/.nvm/versions/node/*/bin/node; do
+    if [ -x "$cand" ]; then
+      NODE_BIN="$cand"
+      break
+    fi
+  done
+fi
+
 PERSIST="${config.enablePersistence ? '1' : '0'}"
 PORT="${config.appPort}"
 OPEN_KIOSK="${config.enableKioskAutolaunch ? '1' : '0'}"
@@ -478,21 +492,41 @@ if [ -f /etc/os-release ]; then
   DETECTED_PRETTY="\${PRETTY_NAME:-Linux}"
 fi
 
+USB_WRITABLE=0
+if [ -w "$USB_ROOT" ]; then
+  PROBE_FILE="$USB_ROOT/.platypi-write-test.$$"
+  if ( : > "$PROBE_FILE" ) 2>/dev/null; then
+    rm -f "$PROBE_FILE" 2>/dev/null || true
+    USB_WRITABLE=1
+  fi
+fi
+
 echo "========================================================================"
 echo "  PlatyPi OS v${versionName} — Live View Overlay"
 echo "  Host Machine : $DETECTED_PRETTY ($DETECTED_OS / $(uname -m))"
-echo "  Storage Mode : $([ "$PERSIST" = "1" ] && echo "Writable USB Drive ($USB_ROOT/platypi-data)" || echo "RAM Only (Zero Disk Writes)")"
+echo "  Storage Mode : $([ "$PERSIST" = "1" ] && [ "$USB_WRITABLE" = "1" ] && echo "Writable USB Drive ($USB_ROOT/platypi-data)" || echo "RAM Only (Zero Disk Writes)")"
 echo "  Browser URL  : http://127.0.0.1:$PORT"
 echo "========================================================================"
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
-  echo "Node.js : $(command -v node >/dev/null 2>&1 && node -v || echo 'NOT INSTALLED (sudo apt-get install -y nodejs)')"
-  echo "USB Dir : $([ -w "$USB_ROOT" ] && echo 'Writable' || echo 'Read-only mount')"
+  echo "Node.js : $([ -n "$NODE_BIN" ] && "$NODE_BIN" -v || echo 'NOT INSTALLED (sudo apt-get install -y nodejs)')"
+  echo "Runtime : $([ -f "$SERVER_MJS" ] && echo 'OK (portable-server.mjs)' || echo 'MISSING portable-server.mjs')"
+  echo "Web UI  : $([ -f "$DIST_INDEX" ] && echo 'OK (dist/index.html)' || echo 'MISSING dist/index.html')"
+  echo "USB Dir : $([ "$USB_WRITABLE" = "1" ] && echo 'Writable' || echo 'Read-only mount (will auto-use RAM workspace)')"
   echo "Status  : Compatible overlay check finished."
+  if [ ! -f "$SERVER_MJS" ] || [ ! -f "$DIST_INDEX" ]; then
+    exit 1
+  fi
   exit 0
 fi
 
-if ! command -v node >/dev/null 2>&1; then
+if [ ! -f "$SERVER_MJS" ] || [ ! -f "$DIST_INDEX" ]; then
+  echo "[!] Incomplete PlatyPi OS USB bundle: missing platypi_system/portable-server.mjs or dist/index.html."
+  echo "    Re-download or re-flash the PlatyPi OS USB kit and try again."
+  exit 1
+fi
+
+if [ -z "$NODE_BIN" ]; then
   echo "[!] Node.js is needed on your host to launch PlatyPi OS Live View."
   if command -v apt-get >/dev/null 2>&1; then
     echo "    Run: sudo apt-get update && sudo apt-get install -y nodejs"
@@ -500,39 +534,63 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ "$PERSIST" = "1" ] && [ -w "$USB_ROOT" ]; then
+IS_TEMP_DATA=0
+if [ "$PERSIST" = "1" ] && [ "$USB_WRITABLE" = "1" ]; then
   DATA_DIR="$USB_ROOT/platypi-data"
   mkdir -p "$DATA_DIR"
   echo "[PlatyPi] Writable USB storage active: $DATA_DIR"
 else
   DATA_DIR="$(mktemp -d /tmp/platypi-live.XXXXXX)"
-  trap 'rm -rf "$DATA_DIR"' EXIT
+  IS_TEMP_DATA=1
   echo "[PlatyPi] Ephemeral RAM workspace active: $DATA_DIR (cleaned on exit)"
 fi
 
 export PORT="$PORT"
+export HOST="127.0.0.1"
 export PLATYPI_MODE="live"
 export PLATYPI_HOST_OS="$DETECTED_OS"
 export PLATYPI_DATA_DIR="$DATA_DIR"
 export PLATYPI_USB_ROOT="$USB_ROOT"
-export NO_OPEN="1"
 
-(
-  for _ in $(seq 1 30); do
-    if command -v curl >/dev/null 2>&1 && curl -sf "http://127.0.0.1:$PORT" >/dev/null 2>&1; then
-      break
+if [ "$OPEN_KIOSK" = "1" ]; then
+  # Avoid double-opening a browser tab; wait cleanly until the local server answers
+  export NO_OPEN="1"
+  (
+    for _ in $(seq 1 50); do
+      if command -v curl >/dev/null 2>&1 && curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.3
+    done
+    if command -v chromium >/dev/null 2>&1; then
+      chromium --app="http://127.0.0.1:$PORT" --noerrdialogs --disable-infobars >/dev/null 2>&1 &
+    elif command -v chromium-browser >/dev/null 2>&1; then
+      chromium-browser --app="http://127.0.0.1:$PORT" --noerrdialogs --disable-infobars >/dev/null 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true
     fi
-    sleep 0.3
-  done
-  if [ "$OPEN_KIOSK" = "1" ] && command -v chromium >/dev/null 2>&1; then
-    chromium --app="http://127.0.0.1:$PORT" --noerrdialogs --disable-infobars >/dev/null 2>&1 &
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true
+  ) &
+else
+  # Let portable-server.mjs open the exact bound URL (even if port auto-increments on EADDRINUSE)
+  export NO_OPEN="0"
+fi
+
+SERVER_PID=""
+cleanup() {
+  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
   fi
-) &
+  if [ "$IS_TEMP_DATA" -eq 1 ] && [ -n "$DATA_DIR" ]; then
+    rm -rf "$DATA_DIR" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
 
 cd "$USB_ROOT/platypi_system"
-exec node "$USB_ROOT/platypi_system/portable-server.mjs"
+"$NODE_BIN" "$SERVER_MJS" &
+SERVER_PID=$!
+wait "$SERVER_PID"
 `;
 }
 
@@ -638,6 +696,11 @@ else
   echo "[1/5] Offline mode (--skip-apt) — skipping apt-get."
 fi
 
+if [ ! -f "$USB_ROOT/platypi_system/portable-server.mjs" ] || [ ! -f "$USB_ROOT/platypi_system/dist/index.html" ]; then
+  echo "[!] Incomplete PlatyPi OS USB bundle: missing platypi_system/portable-server.mjs or dist/index.html."
+  exit 1
+fi
+
 echo "[2/5] Copying PlatyPi OS runtime & USB data to $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR"
 cp -Rf "$USB_ROOT/platypi_system/." "$INSTALL_DIR/"
@@ -653,6 +716,20 @@ if [ -d "$USB_ROOT/captures" ]; then
   cp -Rf "$USB_ROOT/captures/." "$INSTALL_DIR/captures/"
 fi
 chmod -R a+rX "$INSTALL_DIR"
+
+NODE_BIN="$(command -v node || true)"
+if [ -z "$NODE_BIN" ]; then
+  for cand in /usr/bin/node /usr/local/bin/node; do
+    if [ -x "$cand" ]; then
+      NODE_BIN="$cand"
+      break
+    fi
+  done
+fi
+if [ -z "$NODE_BIN" ]; then
+  echo "[!] Node.js was not found on this system. Install Node.js 18+ (sudo apt-get install -y nodejs) and re-run."
+  exit 1
+fi
 
 if [ "$ENABLE_UDEV" = "1" ] && [ -f "$USB_ROOT/platypi_os/99-platypi-rf.rules" ]; then
   echo "[3/5] Installing passive RF / BLE / SDR udev rules..."
@@ -674,13 +751,15 @@ echo "[4/5] Creating 'platypi-os' command and systemd service..."
 cat > /usr/local/bin/platypi-os <<EOF
 #!/usr/bin/env bash
 export PORT="$PORT"
+export HOST="127.0.0.1"
+export NODE_ENV="production"
 export PLATYPI_HOST_OS="$OS_ID"
 cd "$INSTALL_DIR"
-exec node "$INSTALL_DIR/portable-server.mjs"
+exec "$NODE_BIN" "$INSTALL_DIR/portable-server.mjs"
 EOF
 chmod +x /usr/local/bin/platypi-os
 
-if [ "$ENABLE_SYSTEMD" = "1" ]; then
+if [ "$ENABLE_SYSTEMD" = "1" ] && command -v systemctl >/dev/null 2>&1; then
   cat > /etc/systemd/system/platypi.service <<EOF
 [Unit]
 Description=PlatyPi OS Overlay Service ($OS_PRETTY)
@@ -690,23 +769,26 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_DIR
+Environment=HOST=127.0.0.1
 Environment=PORT=$PORT
 Environment=NO_OPEN=1
+Environment=NODE_ENV=production
 Environment=PLATYPI_HOST_OS=$OS_ID
 Environment=PLATYPI_TOR=$ENABLE_TOR
-ExecStart=/usr/bin/node $INSTALL_DIR/portable-server.mjs
+ExecStart=$NODE_BIN $INSTALL_DIR/portable-server.mjs
 Restart=always
 RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable --now platypi.service || true
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now platypi.service 2>/dev/null || true
 fi
 
 if [ "$ENABLE_DESKTOP" = "1" ]; then
   echo "[5/5] Adding PlatyPi OS icon to desktop & Applications menu..."
+  mkdir -p /usr/share/applications
   cat > /usr/share/applications/platypi-os.desktop <<EOF
 [Desktop Entry]
 Type=Application
@@ -720,6 +802,11 @@ EOF
     cp -f /usr/share/applications/platypi-os.desktop "/home/$REAL_USER/Desktop/PlatyPi-OS.desktop"
     chown "$REAL_USER:$REAL_USER" "/home/$REAL_USER/Desktop/PlatyPi-OS.desktop"
     chmod +x "/home/$REAL_USER/Desktop/PlatyPi-OS.desktop"
+  fi
+  if [ "${config.enableKioskAutolaunch ? '1' : '0'}" = "1" ] && [ -n "$REAL_USER" ] && [ -d "/home/$REAL_USER" ]; then
+    mkdir -p "/home/$REAL_USER/.config/autostart"
+    cp -f /usr/share/applications/platypi-os.desktop "/home/$REAL_USER/.config/autostart/platypi-os.desktop"
+    chown -R "$REAL_USER:$REAL_USER" "/home/$REAL_USER/.config/autostart"
   fi
 fi
 

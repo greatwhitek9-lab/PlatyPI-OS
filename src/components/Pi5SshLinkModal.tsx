@@ -12,6 +12,7 @@ import {
   Smartphone,
   Terminal,
   Unlink,
+  Watch,
   Wifi,
   X,
 } from 'lucide-react';
@@ -21,6 +22,8 @@ import {
   DEFAULT_LINUX_LINK_HOST,
   DEFAULT_LINUX_PROBE_CANDIDATES,
   DEFAULT_PI5_PROBE_CANDIDATES,
+  DEFAULT_WATCH_LINK_HOST,
+  DEFAULT_WATCH_PROBE_CANDIDATES,
   DEFAULT_WINDOWS_LINK_HOST,
   DEFAULT_WINDOWS_PROBE_CANDIDATES,
   isAllowedPi5LinkHost,
@@ -58,6 +61,7 @@ export interface Pi5SshLinkModalProps {
   isDeviceOnline?: boolean;
   onSaveOnlineServerOrigin?: (rawOrigin: string) => void;
   onOpenPhoneDisplayConsole?: () => void;
+  onOpenWatchMode?: () => void;
 }
 
 export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
@@ -78,6 +82,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   isDeviceOnline = true,
   onSaveOnlineServerOrigin,
   onOpenPhoneDisplayConsole,
+  onOpenWatchMode,
 }) => {
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [copiedTunnel, setCopiedTunnel] = useState(false);
@@ -94,6 +99,18 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   useEffect(() => {
     setServerDraft(onlineServerOrigin);
   }, [onlineServerOrigin]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open || !showQrCard) return;
@@ -130,17 +147,28 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   const targetKind: HostLinkTargetKind = resolveHostLinkTargetKind(config.targetKind);
   const isWin = targetKind === 'windows';
   const isLinux = targetKind === 'linux';
-  const deviceLabel = isWin ? 'Windows PC' : isLinux ? 'Linux Host' : 'Raspberry Pi 5';
-  const deviceShort = isWin ? 'Windows PC' : isLinux ? 'Linux' : 'Pi 5';
+  const isWatch = targetKind === 'galaxy-watch';
+  const deviceLabel = isWatch
+    ? 'Samsung Galaxy Watch'
+    : isWin
+      ? 'Windows PC'
+      : isLinux
+        ? 'Linux Host'
+        : 'Raspberry Pi 5';
+  const deviceShort = isWatch ? 'Galaxy Watch' : isWin ? 'Windows PC' : isLinux ? 'Linux' : 'Pi 5';
   const activeHost = presence?.host || config.host;
   const activeSshUser = presence?.sshUser || config.sshUser;
   const activeSshPort = presence?.sshPort || config.sshPort;
   const activeHttpPort = presence?.httpPort || config.httpPort;
   const pairTargetUrl = useMemo(() => {
-    if (hostPairingEntries.length > 0) return hostPairingEntries[0].pairUrl;
-    const safeHost = isAllowedPi5LinkHost(activeHost) ? activeHost.trim().toLowerCase() : '10.42.0.1';
+    if (hostPairingEntries.length > 0 && !isWatch) return hostPairingEntries[0].pairUrl;
+    const safeHost = isAllowedPi5LinkHost(activeHost)
+      ? activeHost.trim().toLowerCase()
+      : isWatch
+        ? DEFAULT_WATCH_LINK_HOST
+        : '10.42.0.1';
     return `http://${safeHost}:${activeHttpPort}/?pair=1&host=${encodeURIComponent(safeHost)}&port=${activeHttpPort}&kind=${targetKind}`;
-  }, [hostPairingEntries, activeHost, activeHttpPort, targetKind]);
+  }, [hostPairingEntries, activeHost, activeHttpPort, targetKind, isWatch]);
   const qrDataUrl = useMemo(() => {
     if (!showQrCard) return '';
     try {
@@ -161,15 +189,19 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
   const winShowIpCmd = buildWindowsShowIpUrlsCommand(activeHttpPort);
   const linuxAllowCmd = `sudo ufw allow ${activeHttpPort}/tcp && sudo ufw allow ${activeSshPort}/tcp`;
   const linuxShowIpCmd = `hostname -I && curl -s http://127.0.0.1:${activeHttpPort}/api/host-link/info | head -c 240`;
-  const probeCandidates = isWin
-    ? DEFAULT_WINDOWS_PROBE_CANDIDATES
-    : isLinux
-      ? DEFAULT_LINUX_PROBE_CANDIDATES
-      : DEFAULT_PI5_PROBE_CANDIDATES;
+  const watchAdbInstallCmd = `adb connect ${activeHost}:5555 && adb install -r PlatyPi-GalaxyWatch.apk`;
+  const watchForwardCmd = `adb forward tcp:${activeHttpPort} tcp:${activeHttpPort}`;
+  const probeCandidates = isWatch
+    ? DEFAULT_WATCH_PROBE_CANDIDATES
+    : isWin
+      ? DEFAULT_WINDOWS_PROBE_CANDIDATES
+      : isLinux
+        ? DEFAULT_LINUX_PROBE_CANDIDATES
+        : DEFAULT_PI5_PROBE_CANDIDATES;
   const hostValid = isAllowedPi5LinkHost(config.host);
   const isPi5Ready = Boolean(
     presence?.online &&
-      (isWin || isLinux ? presence?.httpReady || presence?.sshAvailable : presence?.sshAvailable)
+      (isWin || isLinux || isWatch ? presence?.httpReady || presence?.sshAvailable : presence?.sshAvailable)
   );
   const statusSummary = buildPi5ConnectionStatusSummary({
     mode,
@@ -182,7 +214,14 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
 
   const handleSwitchTarget = (nextTarget: HostLinkTargetKind) => {
     if (nextTarget === targetKind) return;
-    if (nextTarget === 'windows') {
+    if (nextTarget === 'galaxy-watch') {
+      onUpdateConfig({
+        targetKind: 'galaxy-watch',
+        host: DEFAULT_WATCH_LINK_HOST,
+        httpPort: 3000,
+      });
+      setGuideTarget('galaxy-watch');
+    } else if (nextTarget === 'windows') {
       onUpdateConfig({
         targetKind: 'windows',
         host: DEFAULT_WINDOWS_LINK_HOST,
@@ -325,6 +364,19 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
               >
                 <Terminal className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>Linux (Kali/Parrot)</span>
+              </button>
+              <button
+                type="button"
+                data-testid="host-link-target-galaxy-watch"
+                onClick={() => handleSwitchTarget('galaxy-watch')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  isWatch
+                    ? 'bg-[#14B8A6] text-[#042F2E]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Watch className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Galaxy Watch :3000</span>
               </button>
             </div>
           </div>
@@ -473,93 +525,132 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
             </div>
           </div>
 
-          {/* SSH Command Box */}
-          <div className="p-3.5 rounded-lg bg-[#090D12] border border-[#1E293B] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                PlatyPi OS SSH Link Command
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleCopySsh()}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white"
+          {/* SSH Command Box (for Pi 5, Windows, and Linux; Galaxy Watch uses HTTP :3000 + Wireless ADB) */}
+          {!isWatch && (
+            <div className="p-3.5 rounded-lg bg-[#090D12] border border-[#1E293B] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                  PlatyPi OS SSH Link Command
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySsh()}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white"
+                >
+                  {copiedSsh ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedSsh ? 'Copied' : 'Copy SSH'}</span>
+                </button>
+              </div>
+              <div
+                data-testid="pi5-ssh-command-preview"
+                className="font-mono text-xs text-[#F8FAFC] bg-[#0B0F14] border border-[#24303D] rounded-md px-3 py-2 flex items-center justify-between gap-2"
               >
-                {copiedSsh ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedSsh ? 'Copied' : 'Copy SSH'}</span>
-              </button>
-            </div>
-            <div
-              data-testid="pi5-ssh-command-preview"
-              className="font-mono text-xs text-[#F8FAFC] bg-[#0B0F14] border border-[#24303D] rounded-md px-3 py-2 flex items-center justify-between gap-2"
-            >
-              <span className="truncate">{sshCommand}</span>
-              <span className="text-[11px] text-slate-400 shrink-0">
-                TCP :{activeSshPort}
-              </span>
-            </div>
+                <span className="truncate">{sshCommand}</span>
+                <span className="text-[11px] text-slate-400 shrink-0">
+                  TCP :{activeSshPort}
+                </span>
+              </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                Encrypted SSH Tunnel (→ localhost:3000)
-              </span>
-              <button
-                type="button"
-                data-testid="pi5-ssh-copy-tunnel-btn"
-                onClick={() => void handleCopyTunnel()}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38BDF8] hover:text-white shrink-0"
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                  Encrypted SSH Tunnel (→ localhost:3000)
+                </span>
+                <button
+                  type="button"
+                  data-testid="pi5-ssh-copy-tunnel-btn"
+                  onClick={() => void handleCopyTunnel()}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38BDF8] hover:text-white shrink-0"
+                >
+                  {copiedTunnel ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedTunnel ? 'Copied' : 'Copy Tunnel'}</span>
+                </button>
+              </div>
+              <div
+                data-testid="pi5-ssh-tunnel-preview"
+                className="font-mono text-xs text-[#38BDF8] bg-[#0B0F14] border border-[#24303D] rounded-md px-3 py-2 truncate"
+                title={sshTunnelCommand}
               >
-                {copiedTunnel ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedTunnel ? 'Copied' : 'Copy Tunnel'}</span>
-              </button>
+                {sshTunnelCommand}
+              </div>
             </div>
-            <div
-              data-testid="pi5-ssh-tunnel-preview"
-              className="font-mono text-xs text-[#38BDF8] bg-[#0B0F14] border border-[#24303D] rounded-md px-3 py-2 truncate"
-              title={sshTunnelCommand}
-            >
-              {sshTunnelCommand}
-            </div>
-          </div>
+          )}
 
-          {/* Windows PC or Linux Firewall & IP Helpers */}
-          {(isWin || isLinux) && (
+          {/* Windows PC, Linux, or Galaxy Watch Helpers */}
+          {(isWin || isLinux || isWatch) && (
             <div
-              data-testid={isWin ? 'windows-link-helper-box' : 'linux-link-helper-box'}
+              data-testid={
+                isWatch
+                  ? 'watch-link-helper-box'
+                  : isWin
+                    ? 'windows-link-helper-box'
+                    : 'linux-link-helper-box'
+              }
               className="p-3.5 rounded-lg bg-[#08151A] border border-[#14B8A6]/40 space-y-2"
             >
-              <div className="text-[11px] font-mono uppercase tracking-wider text-[#5EEAD4]">
-                {isWin
-                  ? 'Windows PC Setup (Run in Admin PowerShell)'
-                  : 'Linux Workstation Setup (Kali / Parrot / Ubuntu Terminal)'}
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-[#5EEAD4]">
+                  {isWatch
+                    ? 'Samsung Galaxy Watch Host :3000 (ADB over Wi-Fi)'
+                    : isWin
+                      ? 'Windows PC Setup (Run in Admin PowerShell)'
+                      : 'Linux Workstation Setup (Kali / Parrot / Ubuntu Terminal)'}
+                </div>
+                {isWatch && onOpenWatchMode && (
+                  <button
+                    type="button"
+                    data-testid="modal-open-watch-mode-btn"
+                    onClick={() => {
+                      onClose();
+                      onOpenWatchMode();
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    Open Watch Mode
+                  </button>
+                )}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-300">
-                    Allow Android Link (TCP :{activeHttpPort})
+                    {isWatch
+                      ? 'Sideload Watch APK via Wireless ADB'
+                      : `Allow Android Link (TCP :${activeHttpPort})`}
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(isWin ? winFirewallCmd : linuxAllowCmd, setCopiedFw)}
+                    onClick={() =>
+                      void handleCopyText(
+                        isWatch ? watchAdbInstallCmd : isWin ? winFirewallCmd : linuxAllowCmd,
+                        setCopiedFw
+                      )
+                    }
                     className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5EEAD4] hover:text-white"
                   >
                     {copiedFw ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedFw ? 'Copied' : 'Copy Rule'}</span>
+                    <span>{copiedFw ? 'Copied' : 'Copy Cmd'}</span>
                   </button>
                 </div>
                 <div className="font-mono text-[10px] text-slate-200 bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
-                  {isWin ? winFirewallCmd : linuxAllowCmd}
+                  {isWatch ? watchAdbInstallCmd : isWin ? winFirewallCmd : linuxAllowCmd}
                 </div>
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-300">
-                    {isWin
-                      ? 'Show Your PC Pairing URLs (LAN / Hotspot / Tailscale)'
-                      : 'Show Linux LAN / Tailscale IP & Pairing Endpoint'}
+                    {isWatch
+                      ? 'Optional USB/ADB Port 3000 Bridge'
+                      : isWin
+                        ? 'Show Your PC Pairing URLs (LAN / Hotspot / Tailscale)'
+                        : 'Show Linux LAN / Tailscale IP & Pairing Endpoint'}
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(isWin ? winShowIpCmd : linuxShowIpCmd, setCopiedIpCmd)}
+                    onClick={() =>
+                      void handleCopyText(
+                        isWatch ? watchForwardCmd : isWin ? winShowIpCmd : linuxShowIpCmd,
+                        setCopiedIpCmd
+                      )
+                    }
                     className="inline-flex items-center gap-1 text-[11px] font-mono text-[#38BDF8] hover:text-white"
                   >
                     {copiedIpCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -567,7 +658,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   </button>
                 </div>
                 <div className="font-mono text-[10px] text-[#38BDF8] bg-[#0B0F14] border border-[#24303D] rounded px-2.5 py-1.5 overflow-x-auto whitespace-nowrap">
-                  {isWin ? winShowIpCmd : linuxShowIpCmd}
+                  {isWatch ? watchForwardCmd : isWin ? winShowIpCmd : linuxShowIpCmd}
                 </div>
               </div>
             </div>
@@ -604,11 +695,13 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                   htmlFor="pi5-ssh-host-input"
                   className="block text-[11px] font-mono text-slate-400 mb-1 whitespace-nowrap"
                 >
-                  {isWin
-                    ? 'PC Host / IP / Tailscale'
-                    : isLinux
-                      ? 'Linux Host / IP / Tailscale'
-                      : 'Pi 5 Host / IP (.local or LAN)'}
+                  {isWatch
+                    ? 'Watch Wi-Fi IP / Host'
+                    : isWin
+                      ? 'PC Host / IP / Tailscale'
+                      : isLinux
+                        ? 'Linux Host / IP / Tailscale'
+                        : 'Pi 5 Host / IP (.local or LAN)'}
                 </label>
                 <input
                   id="pi5-ssh-host-input"
@@ -793,6 +886,7 @@ export const Pi5SshLinkModal: React.FC<Pi5SshLinkModalProps> = ({
                       { id: 'pi-os', label: 'Pi 5 (PlatyPi OS)' },
                       { id: 'windows-pc', label: 'Windows PC (On the Go)' },
                       { id: 'android-apk', label: 'Android APK' },
+                      { id: 'galaxy-watch', label: 'Galaxy Watch :3000' },
                       { id: 'linux-kali', label: 'Linux / Kali / Termux' },
                     ] as const
                   ).map((item) => (

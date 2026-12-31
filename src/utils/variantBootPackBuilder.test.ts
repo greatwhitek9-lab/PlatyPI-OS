@@ -38,5 +38,18 @@ test('Every variant boot pack includes root USB/HD launchers, GRUB/ISO bootloade
     assert.ok(summary.some((s) => s.section === 'drivers' && s.fileCount >= 30));
     assert.ok(summary.some((s) => s.section === 'tor'));
     assert.ok(summary.some((s) => s.section === 'pentest'));
+
+    const bootSh = String(entries.find((e) => e.path === 'BOOT-PLATYPI.sh')?.content ?? '');
+    assert.match(bootSh, /dist\/index\.html/);
+    assert.match(bootSh, /trap cleanup EXIT INT TERM/);
+    assert.doesNotMatch(bootSh, /sleep 1\.5/);
+
+    const bootBat = String(entries.find((e) => e.path === 'BOOT-PLATYPI.bat')?.content ?? '');
+    assert.match(bootBat, /dist\\index\.html/);
+    assert.doesNotMatch(bootBat, /start "" "http:\/\/127\.0\.0\.1:3000"/);
+
+    const liveIsoSh = String(entries.find((e) => e.path === 'boot/live-build-iso.sh')?.content ?? '');
+    assert.match(liveIsoSh, /multi-user\.target\.wants\/platypi-os\.service/);
+    assert.match(liveIsoSh, /etc\/xdg\/autostart\/platypi-os\.desktop/);
   }
 });

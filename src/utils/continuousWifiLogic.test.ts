@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildActiveCaptiveCommandBundle,
+  buildWifiBandSweepPlan,
   CAPTIVE_WIFI_COMMANDS,
   classifyCaptiveWifiCandidate,
+  filterContinuousRecordsByBands,
   mergeContinuousWifiSweep,
+  normalizeWifiBandList,
   parsePersistedContinuousState,
+  resolveWifiBandAndFrequency,
+  summarizeWifiBandCounts,
   togglePersistentCommandId,
-} from './continuousWifiLogic';
+  wifiChannelToFrequencyMhz,
+} from './continuousWifiLogic.ts';
 
 test('classifyCaptiveWifiCandidate flags open guest hotspots and unencrypted APs', () => {
   const hotel = classifyCaptiveWifiCandidate('Marriott_Guest_WiFi', 'Open');
@@ -86,16 +92,19 @@ test('togglePersistentCommandId and buildActiveCaptiveCommandBundle preserve ON/
 
   const emptyBundle = buildActiveCaptiveCommandBundle([]);
   assert.match(emptyBundle, /No captive Wi-Fi commands are currently toggled ON/);
-  assert.ok(CAPTIVE_WIFI_COMMANDS.length >= 4);
+  assert.ok(CAPTIVE_WIFI_COMMANDS.some((c) => c.id === 'openwrt-triband-sweep'));
 });
 
-test('parsePersistedContinuousState restores enabled=true and armed commands safely', () => {
+test('parsePersistedContinuousState restores enabled=true, sweepBands, and armed commands safely', () => {
   const saved = JSON.stringify({
     config: {
       enabled: true,
       intervalSec: 5,
       autoSaveToCaptures: true,
       activeCommandIds: ['win-captive-ncsi', 'pi5-nmcli-captive', 'unknown-id'],
+      sweepBands: ['5ghz', '6ghz'],
+      pscOnly6Ghz: false,
+      includeDfs5Ghz: false,
     },
     records: [],
     sweepCount: 4,
@@ -105,5 +114,61 @@ test('parsePersistedContinuousState restores enabled=true and armed commands saf
   assert.equal(restored.config.enabled, true);
   assert.equal(restored.config.intervalSec, 5);
   assert.deepEqual(restored.config.activeCommandIds, ['win-captive-ncsi', 'pi5-nmcli-captive']);
+  assert.deepEqual(restored.config.sweepBands, ['5ghz', '6ghz']);
+  assert.equal(restored.config.pscOnly6Ghz, false);
+  assert.equal(restored.config.includeDfs5Ghz, false);
   assert.equal(restored.sweepCount, 4);
+});
+
+test('5 GHz and 6 GHz channel frequency resolution and sweep plan generation work accurately', () => {
+  assert.equal(wifiChannelToFrequencyMhz(36, '5ghz'), 5180);
+  assert.equal(wifiChannelToFrequencyMhz(149, '5ghz'), 5745);
+  assert.equal(wifiChannelToFrequencyMhz(37, '6ghz'), 6135);
+  assert.equal(wifiChannelToFrequencyMhz(229, '6ghz'), 7095);
+
+  const res6e = resolveWifiBandAndFrequency({ channel: 5, bandHint: '6 GHz' });
+  assert.equal(res6e.bandId, '6ghz');
+  assert.equal(res6e.bandLabel, '6 GHz');
+  assert.equal(res6e.frequencyMhz, 5975);
+
+  assert.deepEqual(normalizeWifiBandList('5,6e'), ['5ghz', '6ghz']);
+
+  const pscPlan = buildWifiBandSweepPlan(['5ghz', '6ghz'], {
+    pscOnly6Ghz: true,
+    includeDfs5Ghz: false,
+    interfaceName: 'phy0-ap0',
+  });
+  assert.equal(pscPlan.bandBreakdown['2.4ghz'], 0);
+  assert.equal(pscPlan.bandBreakdown['5ghz'], 12);
+  assert.equal(pscPlan.bandBreakdown['6ghz'], 15);
+  assert.match(pscPlan.iwScanCommand, /^iw dev phy0-ap0 scan freq /);
+  assert.ok(pscPlan.frequenciesMhz.includes(5180));
+  assert.ok(pscPlan.frequenciesMhz.includes(6135));
+  assert.ok(!pscPlan.frequenciesMhz.includes(5260)); // DFS excluded
+
+  const fullPlan = buildWifiBandSweepPlan(['5ghz', '6ghz'], {
+    pscOnly6Ghz: false,
+    includeDfs5Ghz: true,
+  });
+  assert.equal(fullPlan.bandBreakdown['5ghz'], 28);
+  assert.equal(fullPlan.bandBreakdown['6ghz'], 59);
+});
+
+test('mergeContinuousWifiSweep filters by allowedBands and summarizes counts across 2.4/5/6 GHz', () => {
+  const merged = mergeContinuousWifiSweep(
+    [],
+    [
+      { label: 'Legacy24', identifier: '00:11:22:33:44:01', band: '2.4 GHz', channelOrUuid: 'CH 1', rssiDbm: -60 },
+      { label: 'Office5G', identifier: '00:11:22:33:44:02', band: '5 GHz', channelOrUuid: 'CH 149', rssiDbm: -55 },
+      { label: 'Fast6E', identifier: '00:11:22:33:44:03', band: '6 GHz', channelOrUuid: 'CH 37', frequencyMhz: 6135, rssiDbm: -52 },
+    ],
+    '2026-12-27T14:50:00.000Z',
+    ['5ghz', '6ghz']
+  );
+
+  assert.equal(merged.records.length, 2);
+  assert.deepEqual(merged.bandCounts, { '2.4ghz': 0, '5ghz': 1, '6ghz': 1 });
+  const counts = summarizeWifiBandCounts(merged.records);
+  assert.equal(counts['6ghz'], 1);
+  assert.equal(filterContinuousRecordsByBands(merged.records, ['6ghz']).length, 1);
 });

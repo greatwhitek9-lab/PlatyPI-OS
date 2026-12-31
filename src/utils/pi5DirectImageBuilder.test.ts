@@ -107,12 +107,16 @@ test('standalone config.txt, cmdline.txt, bare-metal baker, and Pi Imager repo J
 
   const cmdline = generateStandalonePi5CmdlineTxt(nvmeConfig, 'deadbeef-02');
   assert.match(cmdline, /root=PARTUUID=deadbeef-02/);
+  assert.match(cmdline, /rootdelay=5/);
   assert.match(cmdline, /modules-load=dwc2,g_ether/);
 
   const bakerSh = generateZeroPiOsStandaloneBakerSh(nvmeConfig, '1.1.0');
   assert.match(bakerSh, /mmdebstrap/);
   assert.match(bakerSh, /linux-image-rpi-2712/);
   assert.match(bakerSh, /Bypassing Raspberry Pi OS/i);
+  assert.match(bakerSh, /rootdelay=5/);
+  assert.match(bakerSh, /partprobe "\$LOOP_DEV"/);
+  assert.match(bakerSh, /platypi-firstboot\.service/);
 
   const zeroWorkflow = generateZeroPiOsGithubWorkflowYml(nvmeConfig);
   assert.match(zeroWorkflow, /actions\/setup-node@v4/);

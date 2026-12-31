@@ -118,12 +118,17 @@ test('Kit ZIP and Live/Install/Writer scripts support Kali & Parrot host overlay
   assert.match(liveSh, /--persistent/);
   assert.match(liveSh, /--ram/);
   assert.match(liveSh, /--check/);
+  assert.match(liveSh, /DIST_INDEX="\$USB_ROOT\/platypi_system\/dist\/index\.html"/);
+  assert.match(liveSh, /trap cleanup EXIT INT TERM/);
+  assert.doesNotMatch(liveSh, /^exec node /m);
 
   const installSh = generateLinuxInstallerSh(DEFAULT_LINUX_USB_CONFIG, '1.1.0');
   assert.match(installSh, /kali/);
   assert.match(installSh, /parrot/);
   assert.match(installSh, /--skip-apt/);
   assert.match(installSh, /--uninstall/);
+  assert.match(installSh, /ExecStart=\$NODE_BIN \$INSTALL_DIR\/portable-server\.mjs/);
+  assert.match(installSh, /dist\/index\.html/);
 
   const writerSh = generateLinuxWriteUsbSh(DEFAULT_LINUX_USB_CONFIG, '1.1.0');
   assert.match(writerSh, /PlatyPi-OS-Writable-USB-amd64-arm64\.img\.gz/);

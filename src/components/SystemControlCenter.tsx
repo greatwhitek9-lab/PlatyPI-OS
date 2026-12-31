@@ -1061,6 +1061,33 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="control-download-watch-apk"
+                  onClick={async () => {
+                    setActionFeedback({
+                      tone: 'ok',
+                      text: 'Packaging verified signed PlatyPi-GalaxyWatch.apk (Wear OS Port 3000 Host)...',
+                    });
+                    const res = await downloadFromEndpoint(
+                      '/api/watch-apk',
+                      'PlatyPi-GalaxyWatch.apk'
+                    );
+                    if (res.ok) {
+                      const sizeLabel = formatDownloadSize(res.bytes);
+                      setActionFeedback({
+                        tone: 'ok',
+                        text: `Verified signed Watch APK ready: ${res.filename}${sizeLabel ? ` (${sizeLabel})` : ''}.`,
+                      });
+                    } else {
+                      setActionFeedback({ tone: 'warn', text: res.error });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/50 bg-teal-500/15 px-3.5 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-500/25 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" />
+                  Download Galaxy Watch APK
+                </button>
+                <button
+                  type="button"
                   onClick={() => void runVerification()}
                   disabled={verifyLoading}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 whitespace-nowrap"

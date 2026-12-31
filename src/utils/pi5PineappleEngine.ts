@@ -7,6 +7,11 @@
  * and iptables routing configurations for educational wireless infrastructure testing.
  */
 
+import {
+  buildWifiBandSweepPlan,
+  type WifiBandId,
+} from './continuousWifiLogic.ts';
+
 export type PineappleMode = 'captive-portal' | 'evil-twin' | 'karma-probe' | 'hardened-ap';
 
 export interface PineappleConfigOptions {
@@ -15,7 +20,7 @@ export interface PineappleConfigOptions {
   upstreamInterface: string;
   ssid: string;
   channel: number;
-  hwMode: 'g' | 'a';
+  hwMode: 'g' | 'a' | 'ax6';
   ipSubnet: string;
   dhcpStart: number;
   dhcpEnd: number;
@@ -23,6 +28,9 @@ export interface PineappleConfigOptions {
   captivePortalPort: number;
   karmaResponseRateMs: number;
   bssid: string;
+  sweepBands: WifiBandId[];
+  pscOnly6Ghz: boolean;
+  includeDfs5Ghz: boolean;
 }
 
 export const DEFAULT_PINEAPPLE_CONFIG: PineappleConfigOptions = {
@@ -30,8 +38,8 @@ export const DEFAULT_PINEAPPLE_CONFIG: PineappleConfigOptions = {
   interfaceName: 'wlan0',
   upstreamInterface: 'eth0',
   ssid: 'PlatyPi-OpenWrt-Lab',
-  channel: 6,
-  hwMode: 'g',
+  channel: 36,
+  hwMode: 'a',
   ipSubnet: '192.168.42',
   dhcpStart: 10,
   dhcpEnd: 150,
@@ -39,6 +47,9 @@ export const DEFAULT_PINEAPPLE_CONFIG: PineappleConfigOptions = {
   captivePortalPort: 8080,
   karmaResponseRateMs: 50,
   bssid: '02:00:00:42:00:01',
+  sweepBands: ['5ghz', '6ghz'],
+  pscOnly6Ghz: true,
+  includeDfs5Ghz: true,
 };
 
 export interface PineappleGeneratedAssets {
@@ -47,32 +58,38 @@ export interface PineappleGeneratedAssets {
   networkUci: string;
   firewallRulesSh: string;
   karmaDaemonPy: string;
+  bandSweepSh: string;
   setupScriptSh: string;
 }
 
 export function generateHostapdConf(cfg: PineappleConfigOptions): string {
-  const isHardened = cfg.mode === 'hardened-ap';
+  const is6Ghz = cfg.hwMode === 'ax6';
+  const isHardened = cfg.mode === 'hardened-ap' || is6Ghz;
+  const hostapdHwMode = is6Ghz ? 'a' : cfg.hwMode;
   return `# /etc/hostapd/hostapd.conf - PlatyPiOS OpenWrt / Pi 5 AP
 interface=${cfg.interfaceName}
 driver=nl80211
 ssid=${cfg.ssid}
-hw_mode=${cfg.hwMode}
+hw_mode=${hostapdHwMode}
 channel=${cfg.channel}
 bssid=${cfg.bssid}
 macaddr_acl=0
 auth_algs=1
 ignore_broadcast_ssid=0
 
-# 802.11n high throughput
-ieee80211n=1
+# ${is6Ghz ? '802.11ax 6 GHz (Wi-Fi 6E)' : cfg.hwMode === 'a' ? '802.11n/ac/ax 5 GHz' : '802.11n 2.4 GHz'} high throughput
+${is6Ghz ? `ieee80211ax=1
+op_class=131
+he_6ghz_reg_pwr_type=0
+he_oper_chwidth=1` : `ieee80211n=1
 wmm_enabled=1
-ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]`}
 
 ${
   isHardened
-    ? `# Hardened WPA2/WPA3 Personal Security
+    ? `# ${is6Ghz ? 'Mandatory WPA3-SAE (required by IEEE 802.11ax on 6 GHz)' : 'Hardened WPA2/WPA3 Personal Security'}
 wpa=2
-wpa_key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE
+wpa_key_mgmt=${is6Ghz ? 'SAE' : 'WPA-PSK WPA-PSK-SHA256 SAE'}
 rsn_pairwise=CCMP
 wpa_passphrase=ChangeThisPlatyPiSecurePass123!
 sae_require_mfp=1
@@ -136,18 +153,19 @@ config interface 'wan'
 
 config wifi-device 'radio0'
 \toption type 'mac80211'
+\toption band '${cfg.hwMode === 'ax6' ? '6g' : cfg.hwMode === 'a' ? '5g' : '2g'}'
 \toption channel '${cfg.channel}'
-\toption hwmode '11${cfg.hwMode}'
+\toption hwmode '11${cfg.hwMode === 'ax6' ? 'a' : cfg.hwMode}'
 \toption path 'platform/axi/10011000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0'
-\toption htmode 'HT20'
+\toption htmode '${cfg.hwMode === 'ax6' ? 'HE160' : cfg.hwMode === 'a' ? 'VHT80' : 'HT20'}'
 
 config wifi-iface 'default_radio0'
 \toption device 'radio0'
 \toption network 'lan'
 \toption mode 'ap'
 \toption ssid '${cfg.ssid}'
-\toption encryption '${cfg.mode === 'hardened-ap' ? 'psk2' : 'none'}'
-`;
+\toption encryption '${cfg.hwMode === 'ax6' ? 'sae' : cfg.mode === 'hardened-ap' ? 'sae-mixed' : 'none'}'
+${cfg.hwMode === 'ax6' ? "\toption ieee80211w '2'\n" : ''}`;
 }
 
 export function generateFirewallRulesSh(cfg: PineappleConfigOptions): string {
@@ -298,6 +316,45 @@ echo "==========================================================================
 `;
 }
 
+export function generateBandSweepScriptSh(cfg: PineappleConfigOptions): string {
+  const plan = buildWifiBandSweepPlan(cfg.sweepBands, {
+    pscOnly6Ghz: cfg.pscOnly6Ghz,
+    includeDfs5Ghz: cfg.includeDfs5Ghz,
+    interfaceName: cfg.interfaceName,
+  });
+  return `#!/bin/sh
+# ==============================================================================
+# PlatyPi OpenWrt Continuous Multi-Band Frequency Sweep (Read-Only)
+# Active Bands: ${plan.label} (${plan.frequenciesMhz.length} frequencies · ~${plan.estimatedDwellSec}s dwell)
+# 2.4 GHz: ${plan.bandBreakdown['2.4ghz']} ch | 5 GHz: ${plan.bandBreakdown['5ghz']} ch${cfg.includeDfs5Ghz ? ' (incl. DFS)' : ' (non-DFS)'} | 6 GHz: ${plan.bandBreakdown['6ghz']} ch${cfg.pscOnly6Ghz ? ' (PSC)' : ' (full 6E)'}
+# ==============================================================================
+set -eu
+
+IFACE="\${1:-${cfg.interfaceName}}"
+INTERVAL="\${2:-10}"
+OUT_LOG="/tmp/platypi_band_sweep.log"
+
+echo "[*] Starting continuous passive sweep on \$IFACE (${plan.label})"
+echo "[*] Logging observations to \$OUT_LOG (Ctrl+C to stop)"
+
+while true; do
+  TS="\$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  echo "=== SWEEP \$TS [${plan.label}] ===" | tee -a "\$OUT_LOG"
+  if command -v iw >/dev/null 2>&1; then
+    iw dev "\$IFACE" scan freq ${plan.frequenciesMhz.join(' ')} 2>/dev/null \\
+      | grep -E "^BSS|freq:|signal:|SSID:|primary channel:" \\
+      | tee -a "\$OUT_LOG" || echo "[WARN] Interface \$IFACE rejected one or more band freqs (check regdom/6E support)"
+  elif command -v iwinfo >/dev/null 2>&1; then
+    iwinfo "\$IFACE" scan | tee -a "\$OUT_LOG"
+  else
+    echo "[ERROR] Neither iw nor iwinfo found. Install: opkg install iw-full" >&2
+    exit 1
+  fi
+  sleep "\$INTERVAL"
+done
+`;
+}
+
 export function generateAllPineappleAssets(cfg: PineappleConfigOptions): PineappleGeneratedAssets {
   return {
     hostapdConf: generateHostapdConf(cfg),
@@ -305,6 +362,7 @@ export function generateAllPineappleAssets(cfg: PineappleConfigOptions): Pineapp
     networkUci: generateNetworkUci(cfg),
     firewallRulesSh: generateFirewallRulesSh(cfg),
     karmaDaemonPy: generateKarmaDaemonPy(cfg),
+    bandSweepSh: generateBandSweepScriptSh(cfg),
     setupScriptSh: generateSetupScriptSh(cfg),
   };
 }

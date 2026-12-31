@@ -68,22 +68,43 @@ fi
 
 # 1. Direct zero-copy launch straight from the USB stick when Node.js is available
 if [ "$MODE" != "--install" ] && command -v node >/dev/null 2>&1 && [ -f "$ROOT_DIR/platypi_system/portable-server.mjs" ]; then
+  if [ ! -f "$ROOT_DIR/platypi_system/dist/index.html" ]; then
+    echo "[!] Missing platypi_system/dist/index.html — re-extract the full PlatyPi USB archive."
+    exit 1
+  fi
   PORT="\${PLATYPI_PORT:-3000}"
   URL="http://127.0.0.1:\${PORT}"
   echo "[PlatyPiOS] Running directly from USB stick at $URL (no disk copy needed)..."
-  (
-    sleep 1.5
-    if command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "$URL" >/dev/null 2>&1 || true
-    elif command -v open >/dev/null 2>&1; then
-      open "$URL" >/dev/null 2>&1 || true
-    fi
-  ) &
+  IS_TEMP_DATA=0
+  if [ -w "$ROOT_DIR" ]; then
+    DATA_DIR="$ROOT_DIR/platypi-data"
+    mkdir -p "$DATA_DIR" 2>/dev/null || DATA_DIR="$(mktemp -d /tmp/platypi-live.XXXXXX)"
+  else
+    DATA_DIR="$(mktemp -d /tmp/platypi-live.XXXXXX)"
+    IS_TEMP_DATA=1
+  fi
   cd "$ROOT_DIR/platypi_system"
   export PLATYPI_USB_ROOT="$ROOT_DIR"
+  export PLATYPI_DATA_DIR="$DATA_DIR"
   export PLATYPI_EDITION="${editionId}"
+  export HOST="127.0.0.1"
   export PORT="$PORT"
-  exec node "$ROOT_DIR/platypi_system/portable-server.mjs"
+  export NO_OPEN="0"
+  SERVER_PID=""
+  cleanup() {
+    if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+      kill "$SERVER_PID" 2>/dev/null || true
+      wait "$SERVER_PID" 2>/dev/null || true
+    fi
+    if [ "$IS_TEMP_DATA" -eq 1 ] && [ -n "$DATA_DIR" ]; then
+      rm -rf "$DATA_DIR" 2>/dev/null || true
+    fi
+  }
+  trap cleanup EXIT INT TERM
+  node "$ROOT_DIR/platypi_system/portable-server.mjs" &
+  SERVER_PID=$!
+  wait "$SERVER_PID"
+  exit $?
 fi
 
 # 2. Automatic fallback to OS-specific portable runner inside this variant folder
@@ -133,14 +154,21 @@ REM 1. Direct zero-copy launch straight from the USB stick when Node.js is avail
 where node >nul 2>nul
 if %errorlevel%==0 (
   if exist "%~dp0platypi_system\\portable-server.mjs" (
-    echo [PlatyPiOS] Starting directly off USB stick at http://127.0.0.1:3000 ...
-    start "" "http://127.0.0.1:3000"
+    if not exist "%~dp0platypi_system\\dist\\index.html" (
+      echo [!] Missing platypi_system\\dist\\index.html - re-extract the full PlatyPi USB archive.
+      pause
+      exit /b 1
+    )
+    echo [PlatyPiOS] Starting directly off USB stick (browser opens once ready)...
     set "PLATYPI_USB_ROOT=%~dp0"
     set "PLATYPI_EDITION=${editionId}"
+    set "NO_OPEN=0"
     pushd "%~dp0platypi_system"
     node "%~dp0platypi_system\\portable-server.mjs"
+    set "PLATYPI_EXIT=%errorlevel%"
     popd
-    exit /b 0
+    if not "%PLATYPI_EXIT%"=="0" pause
+    exit /b %PLATYPI_EXIT%
   )
 )
 
@@ -452,7 +480,7 @@ lb config \\
   --iso-application "${spec.name} v${versionName}" \\
   --iso-volume "${spec.provisionOptions.targetLabel}"
 
-mkdir -p config/package-lists config/includes.chroot/opt/platypi-os config/includes.chroot/etc/systemd/system
+mkdir -p config/package-lists config/includes.chroot/opt/platypi-os config/includes.chroot/etc/systemd/system/multi-user.target.wants config/includes.chroot/etc/xdg/autostart
 echo "${pkgList}" > config/package-lists/platypi.list.chroot
 cp -Rf "$VARIANT_DIR/." config/includes.chroot/opt/platypi-os/
 
@@ -465,12 +493,28 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/platypi-os/platypi_system
-ExecStart=/usr/bin/node /opt/platypi-os/platypi_system/portable-server.mjs
-Restart=on-failure
+Environment=HOST=0.0.0.0
+Environment=PORT=3000
+Environment=NO_OPEN=1
+Environment=NODE_ENV=production
+ExecStart=/bin/sh -c 'NODE_BIN=$(command -v node || echo /usr/bin/node); exec "$NODE_BIN" /opt/platypi-os/platypi_system/portable-server.mjs'
+Restart=always
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+ln -sf /etc/systemd/system/platypi-os.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/platypi-os.service
+
+cat > config/includes.chroot/etc/xdg/autostart/platypi-os.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=PlatyPi OS
+Comment=Auto-launch PlatyPi OS cockpit when Live desktop starts
+Exec=/bin/sh -c 'for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/api/health >/dev/null 2>&1 && break; sleep 0.5; done; xdg-open http://127.0.0.1:3000'
+Terminal=false
+X-GNOME-Autostart-enabled=true
+DESKTOP
 
 lb build
 OUT_ISO="$VARIANT_DIR/${spec.folderName}-v${versionName}-amd64.iso"

@@ -8,18 +8,30 @@ import {
   transformLandmarkPoint,
 } from '../utils/livingGotchiMotion';
 
+import { DEFAULT_GOTCHI_APPEARANCES, type GotchiAppearance } from '../utils/cyberpunkThemes';
+import { resolveModelTier } from '../utils/gotchiHeadAnchors';
+import {
+  composeGotchiPortraitCanvas,
+  type EquippedGearTiers,
+} from '../utils/gotchiPortraitTransforms';
+
 interface LivingGotchiCanvasProps {
   companionId: CompanionId;
   companionName: string;
   stageTitle: string;
+  stage?: number;
   imageSrc: string;
   imageFilter: string;
+  appearance?: GotchiAppearance;
+  equippedTiers?: EquippedGearTiers;
   action: LivingActionState;
   mood: CompanionMood;
   pointerTarget: { x: number; y: number };
   onPet: () => void;
   onImageError?: () => void;
   frameCapFps?: number;
+  /** Optional zero-rerender callback invoked each animation frame with normalized head delta */
+  onHeadPoseTransform?: (dxNorm: number, dyNorm: number, tiltRad: number) => void;
 }
 
 const CANVAS_SIZE = 576;
@@ -71,21 +83,29 @@ function getActionDurationMs(action: LivingActionState): number {
   }
 }
 
+const DEFAULT_GEAR_TIERS: EquippedGearTiers = { head: 1, rig: 1, module: 1 };
+
 export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
   companionId,
   companionName,
   stageTitle,
+  stage = 1,
   imageSrc,
   imageFilter,
+  appearance,
+  equippedTiers = DEFAULT_GEAR_TIERS,
   action,
   mood,
   pointerTarget,
   onPet,
   onImageError,
   frameCapFps = DEFAULT_FRAME_FPS,
+  onHeadPoseTransform,
 }) => {
+  const resolvedAppearance = appearance ?? DEFAULT_GOTCHI_APPEARANCES[companionId];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const composedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imageReady, setImageReady] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -97,6 +117,7 @@ export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
     mood,
     pointerTarget,
     frameCapFps,
+    onHeadPoseTransform,
   });
   propsRef.current = {
     companionId,
@@ -105,6 +126,7 @@ export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
     mood,
     pointerTarget,
     frameCapFps,
+    onHeadPoseTransform,
   };
 
   const smoothPointerRef = useRef({ x: 0, y: 0 });
@@ -147,6 +169,33 @@ export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
       cancelled = true;
     };
   }, [imageSrc, onImageError]);
+
+  // Bake skin tint, hair/crest transformations, headwear, and modular gear onto offscreen canvas
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!imageReady || !img || !img.complete || img.naturalWidth === 0) return;
+    composedCanvasRef.current = composeGotchiPortraitCanvas(img, CANVAS_SIZE, {
+      companionId,
+      stage,
+      modelTier: resolveModelTier(stage, imageSrc),
+      appearance: resolvedAppearance,
+      equippedTiers,
+      imageFilter,
+    });
+  }, [
+    imageReady,
+    companionId,
+    stage,
+    imageSrc,
+    imageFilter,
+    resolvedAppearance.skinTone,
+    resolvedAppearance.skinFinish,
+    resolvedAppearance.hairStyle,
+    resolvedAppearance.headwear,
+    equippedTiers.head,
+    equippedTiers.rig,
+    equippedTiers.module,
+  ]);
 
   // Main living-character animation loop
   useEffect(() => {
@@ -207,17 +256,28 @@ export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
         reducedMotion: reduced,
       });
 
+      if (propsRef.current.onHeadPoseTransform) {
+        const headPt = transformLandmarkPoint(0.5, rig.headY, rig, pose);
+        propsRef.current.onHeadPoseTransform(
+          headPt.x - 0.5,
+          headPt.y - rig.headY,
+          0
+        );
+      }
+
       const W = CANVAS_SIZE;
       const H = CANVAS_SIZE;
-      const srcW = img.naturalWidth;
-      const srcH = img.naturalHeight;
+      const composed = composedCanvasRef.current;
+      const sourceDrawable: CanvasImageSource = composed ?? img;
+      const srcW = composed ? composed.width : img.naturalWidth;
+      const srcH = composed ? composed.height : img.naturalHeight;
 
       ctx.save();
       ctx.fillStyle = '#0B0F14';
       ctx.fillRect(0, 0, W, H);
 
-      // Apply user's Skin Tone & Finish filter directly to portrait rendering
-      ctx.filter = filterCss && filterCss !== 'none' ? filterCss : 'none';
+      // Filter already baked into composed canvas; only apply dynamically on fallback raw img
+      ctx.filter = !composed && filterCss && filterCss !== 'none' ? filterCss : 'none';
 
       // Draw articulated horizontal slices with 1.5px vertical overlap to eliminate any seam lines.
       // Base slices below rig.pedestalY stay anchored at exact dx=0, dy=0, scaleX=1.
@@ -234,7 +294,7 @@ export const LivingGotchiCanvas: React.FC<LivingGotchiCanvasProps> = ({
 
         // Slight +1.5px overlap prevents subpixel seams during vertical breathing
         ctx.drawImage(
-          img,
+          sourceDrawable,
           0,
           i * sliceSrcH,
           srcW,

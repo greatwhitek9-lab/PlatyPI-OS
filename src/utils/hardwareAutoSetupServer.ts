@@ -17,6 +17,7 @@ import {
   buildHardwareModeSetupScript,
   getModeOption,
   HARDWARE_SETUP_PROFILES,
+  isModeAvailableForProfile,
   matchProfileInBusLines,
   parseHciconfigOutput,
   parseIwDevOutput,
@@ -76,6 +77,18 @@ function listSerialDeviceNodes(): string[] {
   }
 }
 
+function isLinuxIfacePromiscuous(ifaceName: string): boolean {
+  if (process.platform !== 'linux' || !SAFE_IFACE_REGEX.test(ifaceName)) return false;
+  try {
+    const flagsRaw = fs.readFileSync(`/sys/class/net/${ifaceName}/flags`, 'utf8').trim();
+    const flagsVal = Number.parseInt(flagsRaw, 16);
+    // Linux IFF_PROMISC == 0x100
+    return Number.isFinite(flagsVal) && (flagsVal & 0x100) !== 0;
+  } catch {
+    return false;
+  }
+}
+
 function findMatchingSysfsWifiIface(profileUsbIds: string[], candidates: ReturnType<typeof parseIwDevOutput>): ReturnType<typeof parseIwDevOutput>[number] | null {
   if (candidates.length === 0) return null;
   if (process.platform === 'linux' && profileUsbIds.length > 0) {
@@ -100,6 +113,64 @@ function findMatchingSysfsWifiIface(profileUsbIds: string[], candidates: ReturnT
     }
   }
   return null;
+}
+
+interface WindowsNetAdapterInfo {
+  Name?: string;
+  InterfaceDescription?: string;
+  Status?: string;
+}
+
+async function queryWindowsUsbAndNetAdapters(): Promise<{
+  usbLines: string[];
+  netAdapters: WindowsNetAdapterInfo[];
+}> {
+  const usbLines: string[] = [];
+  let netAdapters: WindowsNetAdapterInfo[] = [];
+
+  const [pnpRes, netRes] = await Promise.all([
+    runSafeCommand(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 48 | ForEach-Object { "$($_.Class) | $($_.FriendlyName) | $($_.InstanceId)" }',
+      ],
+      4000
+    ),
+    runSafeCommand(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-NetAdapter -Physical | Select-Object Name, InterfaceDescription, Status | ConvertTo-Json -Compress',
+      ],
+      4000
+    ),
+  ]);
+
+  if (pnpRes.ok) {
+    for (const raw of pnpRes.stdout.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      // Convert USB\VID_0BDA&PID_8812 to also contain 0bda:8812 so matchProfileInBusLines hits both
+      const vidPid = /vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/i.exec(line);
+      usbLines.push(vidPid ? `${line} (${vidPid[1].toLowerCase()}:${vidPid[2].toLowerCase()})` : line);
+    }
+  }
+
+  if (netRes.ok && netRes.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(netRes.stdout.trim());
+      netAdapters = Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+
+  return { usbLines, netAdapters };
 }
 
 function findMatchingSysfsSerial(profileUsbIds: string[], serialNodes: string[]): string | null {
@@ -170,6 +241,8 @@ export async function detectAndConfigureHardwareItem(
   let hostSupportsDirectUsb = false;
 
   // 1. Hardware Bus Detection (strictly non-destructive)
+  let winNetAdapters: WindowsNetAdapterInfo[] = [];
+
   if (isLinux) {
     const [hasLsusb, hasLspci, hasLsmod, hasIw, hasHciconfig] = await Promise.all([
       hasBinary('lsusb'),
@@ -230,23 +303,10 @@ export async function detectAndConfigureHardwareItem(
       serialNodes = listSerialDeviceNodes();
     }
   } else if (platform === 'win32') {
-    const pnpRes = await runSafeCommand(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 40 -ExpandProperty FriendlyName',
-      ],
-      3500
-    );
-    if (pnpRes.ok) {
-      usbLines = pnpRes.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      hostSupportsDirectUsb = usbLines.length > 0;
-    }
+    const winData = await queryWindowsUsbAndNetAdapters();
+    usbLines = winData.usbLines;
+    winNetAdapters = winData.netAdapters;
+    hostSupportsDirectUsb = usbLines.length > 0 || winNetAdapters.length > 0;
   }
 
   // Strictly match against OS hardware bus — NEVER guess or fake connectivity
@@ -264,9 +324,12 @@ export async function detectAndConfigureHardwareItem(
       detected = true;
       detectedVia = 'iw';
       interfaceName = sysfsMatch.name;
-      currentMode = sysfsMatch.type;
+      currentMode =
+        sysfsMatch.type === 'managed' && isLinuxIfacePromiscuous(sysfsMatch.name)
+          ? 'promiscuous'
+          : sysfsMatch.type;
       matchedDeviceLine =
-        matchedDeviceLine ?? `${sysfsMatch.name} (${sysfsMatch.phy}, ${sysfsMatch.type})`;
+        matchedDeviceLine ?? `${sysfsMatch.name} (${sysfsMatch.phy}, ${currentMode})`;
     } else if (detected) {
       // Bus matched the exact USB/PCI hardware; select best matching interface name for it
       const candidate =
@@ -275,8 +338,26 @@ export async function detectAndConfigureHardwareItem(
         wifiInterfaces[0];
       if (candidate) {
         interfaceName = candidate.name;
-        currentMode = candidate.type;
+        currentMode =
+          candidate.type === 'managed' && isLinuxIfacePromiscuous(candidate.name)
+            ? 'promiscuous'
+            : candidate.type;
       }
+    }
+  } else if (platform === 'win32' && profile.category === 'wifi' && winNetAdapters.length > 0) {
+    const hints = profile.usbMatchHints.map((h) => h.toLowerCase());
+    const matchedNet = winNetAdapters.find((n) => {
+      const desc = `${n.Name ?? ''} ${n.InterfaceDescription ?? ''}`.toLowerCase();
+      return hints.some((h) => h.length >= 3 && desc.includes(h));
+    });
+    if (matchedNet) {
+      detected = true;
+      detectedVia = detectedVia === 'none' ? 'usb' : detectedVia;
+      interfaceName = matchedNet.Name ?? null;
+      currentMode = matchedNet.Status === 'Up' ? 'managed' : 'down';
+      matchedDeviceLine =
+        matchedDeviceLine ??
+        `${matchedNet.Name ?? 'Wi-Fi'} (${matchedNet.InterfaceDescription ?? profile.chipset})`;
     }
   } else if (profile.category === 'ble' && detected && hciInterfaces.length > 0) {
     const externalHci = hciInterfaces.find((h) => h.name !== 'hci0') ?? hciInterfaces[0];
@@ -438,8 +519,17 @@ export async function detectAndConfigureHardwareItem(
   let modeApplied = false;
   let needsElevation = false;
 
+  const modeAvailability = isModeAvailableForProfile(profile, mode.id, platform);
+
   if (detected && executeModeSwitch && driverStatus !== 'missing') {
-    if (isLinux && isElevated) {
+    if (!modeAvailability.available) {
+      steps.push({
+        id: 'mode',
+        label: 'Mode Setup',
+        status: 'warn',
+        detail: modeAvailability.reason ?? `${mode.shortLabel} mode is not available for ${profile.displayName} on ${platform}.`,
+      });
+    } else if (isLinux && isElevated) {
       for (const mod of availableUnloadedModules) {
         if (SAFE_MODULE_NAME_REGEX.test(mod)) {
           await runSafeCommand('modprobe', [mod], 4000);
@@ -447,35 +537,70 @@ export async function detectAndConfigureHardwareItem(
       }
 
       if (profile.category === 'wifi' && interfaceName && SAFE_IFACE_REGEX.test(interfaceName)) {
-        const desiredIwMode = mode.id === 'managed' ? 'managed' : 'monitor';
-        if (currentMode === desiredIwMode) {
-          modeApplied = true;
-          steps.push({
-            id: 'mode',
-            label: 'Mode Setup',
-            status: 'ok',
-            detail: `${interfaceName} is already in ${desiredIwMode} mode.`,
-          });
-        } else {
-          await runSafeCommand('ip', ['link', 'set', interfaceName, 'down'], 3000);
-          const setRes = await runSafeCommand('iw', ['dev', interfaceName, 'set', 'type', desiredIwMode], 3500);
-          await runSafeCommand('ip', ['link', 'set', interfaceName, 'up'], 3000);
-          if (setRes.ok) {
-            currentMode = desiredIwMode;
+        if (mode.id === 'promiscuous') {
+          if (currentMode === 'promiscuous') {
             modeApplied = true;
             steps.push({
               id: 'mode',
               label: 'Mode Setup',
               status: 'ok',
-              detail: `Switched ${interfaceName} into ${desiredIwMode} mode.`,
+              detail: `${interfaceName} is already in promiscuous mode.`,
             });
           } else {
+            await runSafeCommand('ip', ['link', 'set', interfaceName, 'down'], 3000);
+            const managedRes = await runSafeCommand('iw', ['dev', interfaceName, 'set', 'type', 'managed'], 3500);
+            await runSafeCommand('ip', ['link', 'set', interfaceName, 'up'], 3000);
+            const promiscRes = await runSafeCommand('ip', ['link', 'set', interfaceName, 'promisc', 'on'], 3000);
+            if (managedRes.ok && promiscRes.ok) {
+              currentMode = 'promiscuous';
+              modeApplied = true;
+              steps.push({
+                id: 'mode',
+                label: 'Mode Setup',
+                status: 'ok',
+                detail: `Switched ${interfaceName} into promiscuous mode (IFF_PROMISC enabled).`,
+              });
+            } else {
+              steps.push({
+                id: 'mode',
+                label: 'Mode Setup',
+                status: 'error',
+                detail: `Could not enable promiscuous mode on ${interfaceName} (${promiscRes.stderr.trim().slice(0, 120) || managedRes.stderr.trim().slice(0, 120) || 'adapter busy'}).`,
+              });
+            }
+          }
+        } else {
+          const desiredIwMode = mode.id === 'managed' ? 'managed' : 'monitor';
+          if (currentMode === desiredIwMode) {
+            modeApplied = true;
             steps.push({
               id: 'mode',
               label: 'Mode Setup',
-              status: 'error',
-              detail: `Could not switch ${interfaceName} to ${desiredIwMode} mode (${setRes.stderr.trim().slice(0, 120) || 'adapter busy'}).`,
+              status: 'ok',
+              detail: `${interfaceName} is already in ${desiredIwMode === 'managed' ? 'regular (managed)' : desiredIwMode} mode.`,
             });
+          } else {
+            await runSafeCommand('ip', ['link', 'set', interfaceName, 'down'], 3000);
+            const setRes = await runSafeCommand('iw', ['dev', interfaceName, 'set', 'type', desiredIwMode], 3500);
+            await runSafeCommand('ip', ['link', 'set', interfaceName, 'promisc', 'off'], 2500);
+            await runSafeCommand('ip', ['link', 'set', interfaceName, 'up'], 3000);
+            if (setRes.ok) {
+              currentMode = desiredIwMode;
+              modeApplied = true;
+              steps.push({
+                id: 'mode',
+                label: 'Mode Setup',
+                status: 'ok',
+                detail: `Switched ${interfaceName} into ${desiredIwMode === 'managed' ? 'regular (managed)' : desiredIwMode} mode.`,
+              });
+            } else {
+              steps.push({
+                id: 'mode',
+                label: 'Mode Setup',
+                status: 'error',
+                detail: `Could not switch ${interfaceName} to ${desiredIwMode} mode (${setRes.stderr.trim().slice(0, 120) || 'adapter busy'}).`,
+              });
+            }
           }
         }
       } else if (profile.category === 'ble' && interfaceName && SAFE_HCI_REGEX.test(interfaceName)) {
@@ -612,6 +737,55 @@ export async function detectAndConfigureHardwareItem(
     setupScriptContent: script.content,
     modeCommandPreview: script.commandPreview,
     checkedAt,
+    officialDriverUrl: driverInstallPlan?.officialUrl ?? null,
+  };
+}
+
+function classifyUnlistedUsbDevice(line: string): {
+  category: HardwareCategoryId;
+  chipset: string;
+  label: string;
+  vidPid: string | null;
+} | null {
+  const lower = line.toLowerCase();
+  // Skip root hubs, mice, keyboards, storage, audio headsets unless explicitly radio/serial hardware
+  if (/(root hub|linux foundation|keyboard|mouse|hid|mass storage|flash drive|webcam|camera)/i.test(lower)) {
+    return null;
+  }
+  const vidPidMatch = /([0-9a-f]{4}:[0-9a-f]{4})/i.exec(line);
+  const vidPid = vidPidMatch ? vidPidMatch[1].toLowerCase() : null;
+
+  const isWifi = /(wireless|wi-fi|wifi|802\.11|wlan|mediatek|atheros|realtek.*(?:88|81|76|au|bu|cu)|ralink)/i.test(lower);
+  const isBle = /(bluetooth|ble|hci|csr|nordic|ubertooth)/i.test(lower);
+  const isSdr = /(sdr|hackrf|rtl28|cc1111|sub-ghz|lora|meshtastic)/i.test(lower);
+  const isGps = /(gnss|gps|u-blox|ublox|nfc|proxmark|rfid)/i.test(lower);
+  const isSerial = /(uart|serial|cp210|ch340|ftdi|ft232)/i.test(lower);
+
+  if (!isWifi && !isBle && !isSdr && !isGps && !isSerial) {
+    return null;
+  }
+
+  const category: HardwareCategoryId = isWifi
+    ? 'wifi'
+    : isBle
+    ? 'ble'
+    : isSdr
+    ? 'sdr'
+    : isGps
+    ? 'gps'
+    : 'mcu';
+
+  const cleanLabel = line
+    .replace(/^Bus\s+\d+\s+Device\s+\d+:\s+ID\s+[0-9a-f]{4}:[0-9a-f]{4}\s*/i, '')
+    .replace(/\|/g, ' · ')
+    .trim()
+    .slice(0, 80);
+
+  return {
+    category,
+    chipset: vidPid ? `USB ${vidPid}` : 'External USB',
+    label: cleanLabel || `External ${category.toUpperCase()} Adapter`,
+    vidPid,
   };
 }
 
@@ -631,6 +805,8 @@ export async function scanAllHostAttachedHardware(params?: {
   let wifiInterfaces = parseIwDevOutput('');
   let hciInterfaces = parseHciconfigOutput('');
   let serialNodes: string[] = [];
+
+  let winNetAdapters: WindowsNetAdapterInfo[] = [];
 
   if (isLinux) {
     const [hasLsusb, hasLspci, hasIw, hasHciconfig] = await Promise.all([
@@ -674,34 +850,40 @@ export async function scanAllHostAttachedHardware(params?: {
     }
     serialNodes = listSerialDeviceNodes();
   } else if (platform === 'win32') {
-    const pnpRes = await runSafeCommand(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 40 -ExpandProperty FriendlyName',
-      ],
-      3500
-    );
-    if (pnpRes.ok) {
-      usbLines = pnpRes.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-    }
+    const winData = await queryWindowsUsbAndNetAdapters();
+    usbLines = winData.usbLines;
+    winNetAdapters = winData.netAdapters;
   }
 
   const detectedResults: HardwareAutoSetupResult[] = [];
+  const matchedBusLines = new Set<string>();
+  const matchedWifiIfaces = new Set<string>();
+  const matchedHciIfaces = new Set<string>();
   const profiles = Object.values(HARDWARE_SETUP_PROFILES);
 
   for (const profile of profiles) {
     const busMatch = matchProfileInBusLines(profile, usbLines, pciLines);
     let isDetected = busMatch.detected;
+    if (busMatch.matchedLine) {
+      matchedBusLines.add(busMatch.matchedLine);
+    }
 
     if (!isDetected && profile.category === 'wifi' && wifiInterfaces.length > 0) {
       const sysfsMatch = findMatchingSysfsWifiIface(profile.usbIds, wifiInterfaces);
       if (sysfsMatch) {
+        isDetected = true;
+        matchedWifiIfaces.add(sysfsMatch.name);
+      }
+    }
+
+    if (!isDetected && platform === 'win32' && profile.category === 'wifi' && winNetAdapters.length > 0) {
+      const hints = profile.usbMatchHints.map((h) => h.toLowerCase());
+      if (
+        winNetAdapters.some((n) => {
+          const desc = `${n.Name ?? ''} ${n.InterfaceDescription ?? ''}`.toLowerCase();
+          return hints.some((h) => h.length >= 3 && desc.includes(h));
+        })
+      ) {
         isDetected = true;
       }
     }
@@ -724,8 +906,163 @@ export async function scanAllHostAttachedHardware(params?: {
         executeModeSwitch: false,
         confirmedDriverInstall: false,
       });
+      if (evaluated.interfaceName) {
+        if (profile.category === 'wifi') matchedWifiIfaces.add(evaluated.interfaceName);
+        if (profile.category === 'ble') matchedHciIfaces.add(evaluated.interfaceName);
+      }
       detectedResults.push(evaluated);
     }
+  }
+
+  // Also detect any unlisted physical external Wi-Fi, BLE, or USB RF/Serial adapter so it still
+  // auto-adds to the checklist and offers Monitor / Regular / Promiscuous mode controls.
+  for (const line of usbLines) {
+    if (matchedBusLines.has(line)) continue;
+    const classified = classifyUnlistedUsbDevice(line);
+    if (!classified) continue;
+    const safeSuffix = (classified.vidPid ?? line)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32);
+    const dynamicId = `ext-${classified.category}-${safeSuffix || 'usb'}`;
+    if (detectedResults.some((r) => r.itemId === dynamicId)) continue;
+
+    const evaluated = await detectAndConfigureHardwareItem({
+      itemId: dynamicId,
+      name: classified.label,
+      chipset: classified.chipset,
+      category: classified.category,
+      executeModeSwitch: false,
+      confirmedDriverInstall: false,
+      targetOs,
+    });
+    evaluated.detected = true;
+    evaluated.detectedVia = 'usb';
+    evaluated.matchedDeviceLine = line;
+    evaluated.isUnlistedExternal = true;
+    evaluated.state = evaluated.needsElevation ? 'needs-privilege' : 'detected-ready';
+    evaluated.message = `External adapter detected: ${classified.label} (${classified.chipset}).`;
+    detectedResults.push(evaluated);
+  }
+
+  // Also expose any unmatched external USB wireless interface (e.g. wlx* or wlan1+) on Linux
+  for (const iface of wifiInterfaces) {
+    if (matchedWifiIfaces.has(iface.name)) continue;
+    if (iface.name === 'wlan0') continue;
+    const dynamicId = `ext-wifi-${iface.name.toLowerCase().replace(/[^a-z0-9_-]/g, '')}`;
+    if (detectedResults.some((r) => r.itemId === dynamicId)) continue;
+    const profile = resolveSetupProfileForItem({
+      id: dynamicId,
+      name: `External Wi-Fi Adapter (${iface.name})`,
+      chipset: iface.phy,
+      category: 'wifi',
+    });
+    const modeOpt = getModeOption(profile, 'monitor');
+    const script = buildHardwareModeSetupScript({
+      profile,
+      mode: modeOpt,
+      interfaceName: iface.name,
+      driverPlan: null,
+    });
+    const currentMode =
+      iface.type === 'managed' && isLinuxIfacePromiscuous(iface.name) ? 'promiscuous' : iface.type;
+    detectedResults.push({
+      ok: true,
+      itemId: dynamicId,
+      displayName: `External Wi-Fi Adapter (${iface.name})`,
+      chipset: iface.phy,
+      category: 'wifi',
+      state: 'detected-ready',
+      detected: true,
+      detectedVia: 'iw',
+      matchedDeviceLine: `${iface.name} (${iface.phy}, ${currentMode})`,
+      interfaceName: iface.name,
+      currentMode,
+      targetMode: modeOpt.id,
+      targetModeLabel: modeOpt.label,
+      modeApplied: false,
+      needsElevation: typeof process.getuid === 'function' ? process.getuid() !== 0 : false,
+      driverStatus: 'installed',
+      needsDriverConfirmation: false,
+      driverInstallPlan: null,
+      hostPlatform: platform,
+      hostSupportsDirectUsb: true,
+      isElevated: typeof process.getuid === 'function' ? process.getuid() === 0 : false,
+      message: `Device found — ${iface.name} (${currentMode}) ready for Monitor / Regular / Promiscuous switching.`,
+      steps: [
+        {
+          id: 'detect',
+          label: 'Hardware Detection',
+          status: 'ok',
+          detail: `Detected wireless interface ${iface.name} (${iface.phy}) in ${currentMode} mode.`,
+        },
+      ],
+      setupScriptFilename: script.filename,
+      setupScriptContent: script.content,
+      modeCommandPreview: script.commandPreview,
+      checkedAt: new Date().toISOString(),
+      isUnlistedExternal: true,
+      officialDriverUrl: null,
+    });
+  }
+
+  // Also expose any external Bluetooth USB adapter (hci1+) on Linux if unmatched
+  for (const hci of hciInterfaces) {
+    if (matchedHciIfaces.has(hci.name) || hci.name === 'hci0') continue;
+    const dynamicId = `ext-ble-${hci.name}`;
+    if (detectedResults.some((r) => r.itemId === dynamicId)) continue;
+    const profile = resolveSetupProfileForItem({
+      id: dynamicId,
+      name: `External Bluetooth / BLE Adapter (${hci.name})`,
+      chipset: 'USB HCI',
+      category: 'ble',
+    });
+    const modeOpt = getModeOption(profile, 'hci-up');
+    const script = buildHardwareModeSetupScript({
+      profile,
+      mode: modeOpt,
+      interfaceName: hci.name,
+      driverPlan: null,
+    });
+    detectedResults.push({
+      ok: true,
+      itemId: dynamicId,
+      displayName: `External Bluetooth / BLE Adapter (${hci.name})`,
+      chipset: 'USB HCI',
+      category: 'ble',
+      state: 'detected-ready',
+      detected: true,
+      detectedVia: 'hci',
+      matchedDeviceLine: `${hci.name} (${hci.isUp ? 'UP' : 'DOWN'})`,
+      interfaceName: hci.name,
+      currentMode: hci.isUp ? 'hci-up' : 'down',
+      targetMode: modeOpt.id,
+      targetModeLabel: modeOpt.label,
+      modeApplied: false,
+      needsElevation: typeof process.getuid === 'function' ? process.getuid() !== 0 : false,
+      driverStatus: 'installed',
+      needsDriverConfirmation: false,
+      driverInstallPlan: null,
+      hostPlatform: platform,
+      hostSupportsDirectUsb: true,
+      isElevated: typeof process.getuid === 'function' ? process.getuid() === 0 : false,
+      message: `Device found — ${hci.name} Bluetooth adapter detected.`,
+      steps: [
+        {
+          id: 'detect',
+          label: 'Hardware Detection',
+          status: 'ok',
+          detail: `Detected Bluetooth interface ${hci.name}.`,
+        },
+      ],
+      setupScriptFilename: script.filename,
+      setupScriptContent: script.content,
+      modeCommandPreview: script.commandPreview,
+      checkedAt: new Date().toISOString(),
+      isUnlistedExternal: true,
+      officialDriverUrl: null,
+    });
   }
 
   return detectedResults;

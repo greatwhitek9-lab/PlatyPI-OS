@@ -34,15 +34,18 @@ import {
   type HardwareCategoryId,
   type HardwareItemDefinition,
   type SavedHardwareInventoryState,
+  PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT,
 } from '../utils/hardwareInventoryEngine';
 import {
   loadHardwareSetupStatuses,
+  PLATYPI_HARDWARE_SETUP_CHANGED_EVENT,
   removeHardwareSetupStatus,
   resolveSetupProfileForItem,
   saveHardwareSetupStatus,
   type HardwareAutoSetupResult,
   type HardwareTaskModeId,
 } from '../utils/hardwareAutoSetupEngine';
+import { setHardwareManagerOpen } from '../utils/hardwareManagerLogic';
 import { HardwareAutoSetupCard } from './HardwareAutoSetupCard';
 import { downloadTextFile } from '../utils/browserDownload';
 
@@ -123,6 +126,27 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
   useEffect(() => {
     saveHardwareInventory(inventoryState);
   }, [inventoryState]);
+
+  useEffect(() => {
+    const handleInv = (e: Event) => {
+      const custom = e as CustomEvent<SavedHardwareInventoryState>;
+      if (custom.detail) {
+        setInventoryState(custom.detail);
+      }
+    };
+    const handleSetup = (e: Event) => {
+      const custom = e as CustomEvent<Record<string, HardwareAutoSetupResult>>;
+      if (custom.detail) {
+        setSetupStatuses(custom.detail);
+      }
+    };
+    window.addEventListener(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, handleInv);
+    window.addEventListener(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, handleSetup);
+    return () => {
+      window.removeEventListener(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, handleInv);
+      window.removeEventListener(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, handleSetup);
+    };
+  }, []);
 
   useEffect(() => {
     for (const cat of HARDWARE_INVENTORY_CATEGORIES) {
@@ -742,7 +766,16 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="hw-open-manager-btn"
+              onClick={() => setHardwareManagerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-cyan-500/40 bg-cyan-950/40 text-cyan-200 hover:bg-cyan-900/50 transition-colors whitespace-nowrap"
+            >
+              <Usb className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+              <span>Hardware Manager Window</span>
+            </button>
             <button
               type="button"
               data-testid="hw-scan-bus-btn"

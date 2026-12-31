@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Loader2,
@@ -809,21 +811,47 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-[#11161D] border border-[#24303D] rounded-lg self-start md:self-auto">
-          {COMPANION_PROFILES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => onSelectCompanion(c.id)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                activeCompanion === c.id
-                  ? 'bg-[#E65C2E] text-white'
-                  : 'text-[#9FB0C3] hover:text-white'
-              }`}
-            >
-              {c.name}
-            </button>
-          ))}
+        <div className="flex items-center gap-1 p-1 bg-[#11161D] border border-[#24303D] rounded-lg max-w-full overflow-hidden">
+          <button
+            type="button"
+            aria-label="Scroll previous Gotchi"
+            onClick={() => {
+              const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+              const prevIdx = (idx - 1 + COMPANION_PROFILES.length) % COMPANION_PROFILES.length;
+              onSelectCompanion(COMPANION_PROFILES[prevIdx].id);
+            }}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#24303D] text-[#9FB0C3] hover:text-white"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <div className="flex items-center gap-1 overflow-x-auto snap-x scroll-smooth">
+            {COMPANION_PROFILES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onSelectCompanion(c.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 snap-start ${
+                  activeCompanion === c.id
+                    ? 'bg-[#E65C2E] text-white'
+                    : 'text-[#9FB0C3] hover:text-white'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Scroll next Gotchi"
+            onClick={() => {
+              const idx = COMPANION_PROFILES.findIndex((p) => p.id === activeCompanion);
+              const nextIdx = (idx + 1) % COMPANION_PROFILES.length;
+              onSelectCompanion(COMPANION_PROFILES[nextIdx].id);
+            }}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#24303D] text-[#9FB0C3] hover:text-white"
+          >
+            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 

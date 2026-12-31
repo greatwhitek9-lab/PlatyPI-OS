@@ -13,6 +13,7 @@ import {
   buildWebViewMainActivityDex,
   generateApkSigningIdentity,
 } from './apkBuilder.ts';
+import { buildPlatyPiWatchDex } from './apkDexUsbModule.ts';
 
 function adler32(data: Uint8Array): number {
   let s1 = 1;
@@ -824,5 +825,197 @@ describe('apkBuilder', () => {
     }
 
     assert.equal(aputObjectCount, 2, 'Expected both MainActivity.onActivityResult and UsbMassStorageBridge.finishFileSave to emit aput-object (0x4d)');
+  });
+
+  it('builds valid Wear OS Watch DEX with embedded WatchHttpServer on port 3000 passing Dalvik checks', () => {
+    const dex = buildPlatyPiWatchDex(
+      'file:///android_asset/www/index.html?watch=1&touch=1',
+      'app.platypi.watch',
+      3000
+    );
+    assert.equal(dex.subarray(0, 8).toString('ascii'), 'dex\n035\0');
+    assert.equal(dex.readUInt32LE(32), dex.length, 'Watch DEX file_size header mismatch');
+    const classDefsCount = dex.readUInt32LE(96);
+    assert.equal(classDefsCount, 6, 'Watch DEX must contain 6 sorted classes including WatchHttpServer and WatchBridge');
+
+    const readUleb128 = (off: number): [number, number] => {
+      let res = 0;
+      let shift = 0;
+      let p = off;
+      while (true) {
+        const b = dex[p++];
+        res |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) return [res, p];
+        shift += 7;
+      }
+    };
+    const opLen = (op: number): number => {
+      if (
+        [0x00, 0x01, 0x04, 0x07, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x1d, 0x1e, 0x21, 0x27, 0x28].includes(op) ||
+        (op >= 0x7b && op <= 0x8f) ||
+        (op >= 0xb0 && op <= 0xcf)
+      ) {
+        return 1;
+      }
+      if (
+        [0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29].includes(op) ||
+        (op >= 0x2d && op <= 0x3d) ||
+        (op >= 0x44 && op <= 0x6d) ||
+        (op >= 0x90 && op <= 0xaf) ||
+        (op >= 0xd0 && op <= 0xe2)
+      ) {
+        return 2;
+      }
+      if ([0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c].includes(op) || (op >= 0x6e && op <= 0x78)) {
+        return 3;
+      }
+      if (op === 0x18) return 5;
+      throw new Error(`Unknown Dalvik opcode 0x${op.toString(16)}`);
+    };
+
+    const stringCount = dex.readUInt32LE(56);
+    const stringIdsOff = dex.readUInt32LE(60);
+    const strings: string[] = [];
+    for (let i = 0; i < stringCount; i++) {
+      const [, start] = readUleb128(dex.readUInt32LE(stringIdsOff + i * 4));
+      let end = start;
+      while (dex[end] !== 0) end++;
+      strings.push(dex.subarray(start, end).toString('utf8'));
+    }
+
+    for (const required of ['PlatyPiWatch', '/api/watch/state', '/api/host-link/info', 'platypi_watch_state.json']) {
+      assert.ok(strings.includes(required), `Watch DEX missing required string: ${required}`);
+    }
+
+    const typeCount = dex.readUInt32LE(64);
+    const typeIdsOff = dex.readUInt32LE(68);
+    const types: string[] = [];
+    for (let i = 0; i < typeCount; i++) {
+      types.push(strings[dex.readUInt32LE(typeIdsOff + i * 4)]);
+    }
+
+    const classDefsOff = dex.readUInt32LE(100);
+    for (let c = 0; c < classDefsCount; c++) {
+      const clsName = types[dex.readUInt32LE(classDefsOff + c * 32)];
+      let p = dex.readUInt32LE(classDefsOff + c * 32 + 24);
+      const [sf, p1] = readUleb128(p);
+      const [inf, p2] = readUleb128(p1);
+      const [dm, p3] = readUleb128(p2);
+      const [vm, p4] = readUleb128(p3);
+      p = p4;
+      for (let i = 0; i < sf + inf; i++) {
+        [, p] = readUleb128(p);
+        [, p] = readUleb128(p);
+      }
+      for (const cnt of [dm, vm]) {
+        for (let i = 0; i < cnt; i++) {
+          [, p] = readUleb128(p);
+          [, p] = readUleb128(p);
+          const [codeOff, np] = readUleb128(p);
+          p = np;
+          const regs = dex.readUInt16LE(codeOff);
+          const ins = dex.readUInt16LE(codeOff + 2);
+          const outs = dex.readUInt16LE(codeOff + 4);
+          const insnsSize = dex.readUInt32LE(codeOff + 12);
+          assert.ok(ins <= regs, `${clsName} ins > regs`);
+          let pc = 0;
+          while (pc < insnsSize) {
+            const word = dex.readUInt16LE(codeOff + 16 + pc * 2);
+            const op = word & 0xff;
+            const ln = opLen(op);
+            assert.ok(pc + ln <= insnsSize, `${clsName} pc=${pc}: truncated opcode 0x${op.toString(16)}`);
+            if (op >= 0x6e && op <= 0x72) {
+              const argCount = (word >>> 12) & 0xf;
+              assert.ok(argCount <= outs, `${clsName} pc=${pc}: outs < argCount`);
+            }
+            pc += ln;
+          }
+          assert.equal(pc, insnsSize, `${clsName} instruction walk did not terminate cleanly`);
+        }
+      }
+    }
+  });
+
+  it('builds a signed Wear OS PlatyPi-GalaxyWatch.apk with watch feature and valid APK signatures', () => {
+    const iconPng = fs.existsSync('public/pwa-512x512.png')
+      ? fs.readFileSync('public/pwa-512x512.png')
+      : Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
+    const identity = generateApkSigningIdentity('PlatyPi Watch Signing', 'PlatyPi');
+    const built = buildSignedAndroidApk({
+      packageId: 'app.platypi.watch',
+      appName: 'PlatyPi Watch',
+      versionName: '1.1.0',
+      versionCode: 10100,
+      targetUrl: 'file:///android_asset/www/index.html?watch=1&touch=1',
+      iconPng512: iconPng,
+      assets: [{ path: 'assets/www/index.html', content: '<html><body>Watch</body></html>' }],
+      signingKeyPem: identity.privateKeyPem,
+      signingCertDer: identity.certificateDer,
+      isWatch: true,
+      watchHostPort: 3000,
+    });
+
+    assert.equal(built.filename, 'PlatyPi-GalaxyWatch.apk');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'platypi-watch-apk-'));
+    const apkPath = path.join(tmpDir, 'PlatyPi-GalaxyWatch.apk');
+    fs.writeFileSync(apkPath, built.buffer);
+    try {
+      const unzipOut = execFileSync('unzip', ['-t', apkPath], { encoding: 'utf8' });
+      assert.match(unzipOut, /No errors detected in compressed data/);
+      const zipEntries = execFileSync('unzip', ['-Z1', apkPath], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      assert.equal(
+        zipEntries.some((entry) => entry.startsWith('lib/') || entry.endsWith('.so')),
+        false,
+        'Watch APK should be universal DEX with zero native .so libraries so it runs on both armeabi-v7a and arm64-v8a'
+      );
+      const manifestBuf = execFileSync('unzip', ['-p', apkPath, 'AndroidManifest.xml']);
+      const utf16Text = manifestBuf.toString('utf16le');
+      assert.ok(utf16Text.includes('android.hardware.type.watch'));
+      assert.ok(utf16Text.includes('com.google.android.wearable.standalone'));
+      assert.ok(utf16Text.includes('app.platypi.watch'));
+      assert.ok(!utf16Text.includes('USB_DEVICE_ATTACHED'), 'Watch APK manifest must omit phone USB OTG intent filter');
+
+      // Parse AXML StringPool + uses-sdk integer attributes to verify exact minSdk=30 / targetSdk=35
+      const spOff = 8;
+      const spSize = manifestBuf.readUInt32LE(spOff + 4);
+      const strCount = manifestBuf.readUInt32LE(spOff + 8);
+      const strsStart = manifestBuf.readUInt32LE(spOff + 20);
+      const strings: string[] = [];
+      for (let i = 0; i < strCount; i++) {
+        const entryOff = spOff + strsStart + manifestBuf.readUInt32LE(spOff + 28 + i * 4);
+        const charLen = manifestBuf.readUInt16LE(entryOff);
+        strings.push(manifestBuf.subarray(entryOff + 2, entryOff + 2 + charLen * 2).toString('utf16le'));
+      }
+      const resMapOff = spOff + spSize;
+      const resMapSize = manifestBuf.readUInt32LE(resMapOff + 4);
+      let cursor = resMapOff + resMapSize;
+      const usesSdk: Record<string, number> = {};
+      while (cursor < manifestBuf.length) {
+        const chunkType = manifestBuf.readUInt16LE(cursor);
+        const chunkSize = manifestBuf.readUInt32LE(cursor + 4);
+        if (chunkType === 0x0102) {
+          const nameIdx = manifestBuf.readInt32LE(cursor + 20);
+          if (strings[nameIdx] === 'uses-sdk') {
+            const attrCount = manifestBuf.readUInt16LE(cursor + 28);
+            const attrStart = cursor + 36;
+            for (let a = 0; a < attrCount; a++) {
+              const aOff = attrStart + a * 20;
+              const aName = strings[manifestBuf.readInt32LE(aOff + 4)];
+              const aData = manifestBuf.readInt32LE(aOff + 16);
+              usesSdk[aName] = aData;
+            }
+          }
+        }
+        cursor += chunkSize;
+      }
+      assert.equal(usesSdk.minSdkVersion, 30, 'Watch APK minSdkVersion must be 30 (Wear OS 3.0 / Galaxy Watch 4+)');
+      assert.equal(usesSdk.targetSdkVersion, 35, 'Watch APK targetSdkVersion must be 35 (Android 15 / Wear OS 6)');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

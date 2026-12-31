@@ -50,7 +50,9 @@ export type PlatyPiToolOsRepo =
   | 'kali-parrot'
   | 'kali'
   | 'parrot'
-  | 'windows';
+  | 'windows'
+  | 'stryker-oss'
+  | 'android';
 
 export type PlatyPiOsRepoFilter =
   | 'all'
@@ -58,6 +60,8 @@ export type PlatyPiOsRepoFilter =
   | 'kali'
   | 'parrot'
   | 'windows'
+  | 'stryker-oss'
+  | 'android'
   | 'platypios';
 
 export type WindowsSupportTier = 'native' | 'windows-only' | 'wsl-or-pi5' | 'linux-only';
@@ -147,7 +151,7 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     name: 'Gotchi Cockpit & Pi 5 Dashboard',
     tabId: 'studio',
     category: 'AI & Companion',
-    summary: 'Dynamic 7-Gotchi avatar stage, Pi 5 frame pacing, live telemetry strip, and Field Operations.',
+    summary: 'Dynamic 8-Gotchi avatar stage, Pi 5 frame pacing, live telemetry strip, and Field Operations.',
     requiredPermissions: [],
     probeBinaries: ['node', 'vcgencmd'],
     pi5AptPackages: ['nodejs'],
@@ -800,17 +804,17 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     id: 'kali-wifi-air-prowler',
     name: 'Platypus Air-Prowler',
     osRepo: 'kali-parrot',
-    kaliEquivalent: 'Kismet, Wifite2, Reaver & Bully',
+    kaliEquivalent: 'Kismet, Wifite 1/2/3, Reaver & Bully',
     kaliDomain: 'Wireless Attacks',
-    parrotEquivalent: 'Parrot Kismet, Wifite2 & Reaver',
+    parrotEquivalent: 'Parrot Kismet, Wifite 1/2/3 & Reaver',
     tabId: 'radar',
     category: 'RF & Wireless',
-    summary: 'Headless continuous Wi-Fi/BT/SDR wardriving daemon (Kismet), automated lab WPA/WPS auditing, and Fern Wi-Fi.',
+    summary: 'Headless continuous Wi-Fi/BT/SDR wardriving daemon (Kismet), Wifite 1 (legacy)/2/3 lab posture auditing, and Fern Wi-Fi. For native Windows USB Wi-Fi auditing, use Wifit3 (derv82/wifit3) with Zadig WinUSB.',
     requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
-    probeBinaries: ['kismet', 'wifite', 'reaver', 'bully', 'fern-wifi-cracker'],
+    probeBinaries: ['kismet', 'wifite', 'wifite2', 'wifite3', 'wifit3', 'reaver', 'bully', 'fern-wifi-cracker'],
     pi5AptPackages: ['kismet', 'wifite', 'reaver', 'bully', 'fern-wifi-cracker'],
     cliStarterCommand: 'kismet --version',
-    keywords: ['kismet', 'wifite', 'wifite2', 'reaver', 'bully', 'fern', 'wireless', 'wifi', 'wps', 'wardrive', 'parrot'],
+    keywords: ['kismet', 'wifite', 'wifite1', 'wifite2', 'wifite3', 'wifit3', 'reaver', 'bully', 'fern', 'wireless', 'wifi', 'wps', 'wardrive', 'parrot', 'pi5', 'wsl2'],
   },
   {
     id: 'kali-sniff-koala-stealth',
@@ -997,19 +1001,40 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     id: 'parrot-airgeddon-prowler',
     name: 'Dingo Air-Matrix',
     osRepo: 'kali-parrot',
-    kaliEquivalent: 'Airgeddon & Wifite2',
+    kaliEquivalent: 'Airgeddon & Wifite 1 / 2 / 3',
     kaliDomain: 'Wireless Attacks',
-    parrotEquivalent: 'Parrot Airgeddon, Wifite2 & Pixiewps',
+    parrotEquivalent: 'Parrot Airgeddon, Wifite 1/2/3 & Pixiewps',
     parrotDomain: 'Wireless Auditing',
+    windowsNote: 'Wifite 1/2 & Airgeddon require a Linux wireless stack (run via Kali/Parrot WSL2 + usbipd-win or Raspberry Pi 5). For native Windows 10/11 USB support without WSL2, use Wifit3 (derv82/wifit3) with WinUSB/Zadig.',
     tabId: 'radar',
     category: 'RF & Wireless',
-    summary: 'Unified wireless audit orchestrator wrapping Airgeddon, Wifite2, and Pixiewps multi-mode checks for authorized labs.',
+    summary: 'Unified wireless audit catalog covering Airgeddon, Wifite v1 (legacy Python 2), Wifite2 (Python 3 apt package), Wifit3/Wifite3, and Pixiewps for authorized lab verification.',
     requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
-    probeBinaries: ['airgeddon', 'wifite', 'pixiewps', 'iw'],
+    probeBinaries: ['airgeddon', 'wifite', 'wifite2', 'wifite3', 'wifit3', 'pixiewps', 'iw'],
     pi5AptPackages: ['wifite', 'pixiewps', 'iw', 'aircrack-ng'],
     parrotAptPackages: ['airgeddon', 'wifite', 'pixiewps', 'iw'],
     cliStarterCommand: 'wifite --help',
-    keywords: ['parrot', 'kali', 'airgeddon', 'wifite', 'pixiewps', 'wifi', 'wireless', 'dingo'],
+    keywords: ['parrot', 'kali', 'windows', 'wsl2', 'pi5', 'airgeddon', 'wifite', 'wifite1', 'wifite2', 'wifite3', 'wifit3', 'pixiewps', 'wifi', 'wireless', 'dingo'],
+  },
+  {
+    id: 'wifit3-native-windows',
+    name: 'Dingo Wifit3 (Native Windows USB)',
+    osRepo: 'kali-parrot',
+    kaliEquivalent: 'Wifit3 / Wifite 3 (derv82/wifit3)',
+    kaliDomain: 'Wireless Attacks',
+    parrotEquivalent: 'Wifit3 Cross-Platform USB Auditor',
+    parrotDomain: 'Wireless Auditing',
+    windowsSupport: 'native',
+    windowsNote: 'Native Windows 10/11 support via prebuilt wifit3-windows-x64.exe or Python 3 (uv run wifit3) + PyUSB + Zadig WinUSB driver. Works directly with supported USB Wi-Fi adapters (AR9271, MT7921AU / Panda PAU0F AXE3000, RTL8812AU) — no WSL2 or NDIS monitor-mode driver needed.',
+    tabId: 'radar',
+    category: 'RF & Wireless',
+    summary: 'Cross-platform pure-Python 3 rewrite of Wifite (derv82/wifit3) that talks directly to supported USB Wi-Fi adapters in userland via PyUSB/WinUSB on Windows 10/11, Kali Linux, Parrot OS, macOS, and Raspberry Pi 5.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['wifit3', 'wifit3-windows-x64.exe', 'wifite3'],
+    pi5AptPackages: ['python3', 'libusb-1.0-0'],
+    parrotAptPackages: ['python3', 'libusb-1.0-0'],
+    cliStarterCommand: 'wifit3 --help',
+    keywords: ['windows', 'native', 'wifite', 'wifite3', 'wifit3', 'derv82', 'pyusb', 'winusb', 'zadig', 'mt7921au', 'pau0f', 'ar9271', 'rtl8812au', 'kali', 'parrot', 'pi5', 'usb', 'wifi', 'wireless'],
   },
 
   // --- Dedicated Windows OS-Only Tools & Hardware Drivers ---
@@ -1130,16 +1155,16 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     name: 'Koala Zadig WinUSB-Binder (SDR)',
     osRepo: 'windows',
     windowsSupport: 'windows-only',
-    windowsNote: 'Windows-only WinUSB/libusbK driver installer for RTL-SDR, HackRF & Ubertooth.',
+    windowsNote: 'Windows-only WinUSB/libusbK driver installer for Wifit3 (Wifite 3) USB Wi-Fi adapters, RTL-SDR, HackRF & Ubertooth.',
     tabId: 'drivers',
     category: 'RF & Wireless',
     summary:
-      'Replaces generic Windows USB drivers with WinUSB or libusbK so RTL-SDR Blog V3/V4, HackRF One, Ubertooth One, and DFU bootloaders work natively.',
+      'Replaces generic Windows USB drivers with WinUSB or libusbK so Wifit3 (native Windows USB Wi-Fi adapters such as AR9271, MT7921AU / Panda PAU0F, RTL8812AU), RTL-SDR Blog V3/V4, HackRF One, Ubertooth One, and DFU bootloaders work natively.',
     requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
     probeBinaries: ['zadig.exe', 'pnputil.exe'],
     pi5AptPackages: [],
     cliStarterCommand: 'winget install --id akeo.ie.Zadig -e',
-    keywords: ['windows', 'driver', 'zadig', 'winusb', 'libusb', 'rtlsdr', 'hackrf', 'ubertooth', 'sdr', 'dfu'],
+    keywords: ['windows', 'driver', 'zadig', 'winusb', 'libusb', 'wifit3', 'wifite3', 'rtlsdr', 'hackrf', 'ubertooth', 'sdr', 'dfu'],
   },
   {
     id: 'win-driver-usb-serial-pack',
@@ -1189,6 +1214,514 @@ export const PLATYPI_TOOL_CATALOG: PlatyPiToolSpec[] = [
     cliStarterCommand: 'winget install --id RaspberryPiFoundation.RaspberryPiImager -e',
     keywords: ['windows', 'imager', 'raspberry pi', 'microsd', 'nvme', 'flash', 'sd card', 'pi5', 'win32', 'winget'],
   },
+
+  // --- StrykerOSS (Android Open-Source Mobile Security Suite — github.com/stryker-project/StrykerOSS, GPLv3) ---
+  {
+    id: 'stryker-core-engine',
+    name: 'StrykerOSS Core Manager',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Debian arm64 Container / Docker / QEMU Engine',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Android app engine (github.com/zalexdev/strykerapp — Debian/Docker/QEMU). On desktop, use WSL2 or linked Pi 5 SSH bridge.',
+    tabId: 'control-center',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Controls StrykerOSS Android (github.com/zalexdev/strykerapp) background Linux engines (rooted Debian/Docker container stack or rootless mode), SSH bridge, and core diagnostic logs.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['adb', 'ssh', 'qemu-system-aarch64'],
+    pi5AptPackages: ['adb', 'openssh-client', 'qemu-system-arm'],
+    cliStarterCommand: 'adb devices -l',
+    keywords: ['stryker', 'strykeross', 'strykerapp', 'android', 'docker', 'debian', 'chroot', 'qemu', 'uml', 'rootless', 'core', 'ssh', 'zalexdev', 'gplv3'],
+  },
+  {
+    id: 'stryker-nmap-scanner',
+    name: 'StrykerOSS Nmap & LAN Discovery',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Nmap & Local Subnet Host Mapper',
+    kaliDomain: 'Information Gathering',
+    windowsSupport: 'native',
+    windowsNote: 'Nmap runs natively on Windows/Linux/Pi 5 and inside StrykerOSS on Android.',
+    tabId: 'defense',
+    category: 'Web & Recon',
+    summary:
+      'Maps active hosts, open TCP/UDP ports, and OS/service banners across your authorized local subnet from Android or Pi 5.',
+    requiredPermissions: ['networkAccess'],
+    probeBinaries: ['nmap'],
+    pi5AptPackages: ['nmap'],
+    cliStarterCommand: 'nmap --version && nmap -sn 127.0.0.1',
+    keywords: ['stryker', 'strykeross', 'android', 'nmap', 'lan', 'discovery', 'ports', 'subnet', 'recon'],
+  },
+  {
+    id: 'stryker-wifi-scanner',
+    name: 'StrykerOSS Wi-Fi Networks Scanner',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'iwlist / airodump-ng Passive Survey',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Uses Android/Linux wireless interfaces or external monitor-mode USB Wi-Fi adapters.',
+    tabId: 'radar',
+    category: 'RF & Wireless',
+    summary:
+      'Scans nearby 2.4/5/6 GHz SSIDs, BSSIDs, security encryption types, channels, and signal strength from StrykerOSS mobile wireless adapters.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['iw', 'nmcli', 'airodump-ng'],
+    pi5AptPackages: ['iw', 'aircrack-ng', 'wireless-tools'],
+    cliStarterCommand: 'iw dev',
+    keywords: ['stryker', 'strykeross', 'android', 'wifi', 'scanner', 'ssid', 'bssid', 'channel', 'monitor'],
+  },
+  {
+    id: 'stryker-handshake-mgr',
+    name: 'StrykerOSS Handshake Manager',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'hcxdumptool / aircrack-ng Vault',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Exported .cap/.pcapng files can be inspected in Wireshark on Windows; live capture needs Linux/Android/Pi 5.',
+    tabId: 'captures',
+    category: 'RF & Wireless',
+    summary:
+      'Organizes, renames, validates, and exports authorized WPA/WPA2/PMKID capture files for offline audit verification in Wireshark or Hashcat.',
+    requiredPermissions: ['filesystemWrites', 'deviceAccess'],
+    probeBinaries: ['tshark', 'aircrack-ng'],
+    pi5AptPackages: ['tshark', 'aircrack-ng'],
+    cliStarterCommand: 'aircrack-ng --help | head -n 5',
+    keywords: ['stryker', 'strykeross', 'android', 'handshake', 'wpa', 'wpa2', 'pmkid', 'pcap', 'cap', 'export'],
+  },
+  {
+    id: 'stryker-wps-auditor',
+    name: 'StrykerOSS WPS Posture Auditor',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Reaver / Bully / PixieWPS Lab Audit',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Requires Linux/Android monitor-mode Wi-Fi hardware; strictly for owned router WPS hardening checks.',
+    tabId: 'defense',
+    category: 'RF & Wireless',
+    summary:
+      'Audits whether owned lab routers still expose vulnerable Wi-Fi Protected Setup (WPS/Pixie Dust) modes so they can be disabled and hardened.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['reaver', 'wash', 'iw'],
+    pi5AptPackages: ['reaver', 'pixiewps', 'iw'],
+    cliStarterCommand: 'wash -h 2>&1 | head -n 5',
+    keywords: ['stryker', 'strykeross', 'android', 'wps', 'pixie dust', 'pin', 'router', 'audit', 'hardening'],
+  },
+  {
+    id: 'stryker-nuclei-web',
+    name: 'StrykerOSS Nuclei & Web Scanner',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Nuclei Template Scanner',
+    kaliDomain: 'Web Application Analysis',
+    windowsSupport: 'native',
+    windowsNote: 'Nuclei ships native Windows/Linux/ARM64 binaries and runs inside StrykerOSS on Android.',
+    tabId: 'bounty',
+    category: 'Web & Recon',
+    summary:
+      'Runs fast, template-based passive security header and misconfiguration checks against authorized web apps and lab APIs.',
+    requiredPermissions: ['networkAccess'],
+    probeBinaries: ['nuclei', 'curl'],
+    pi5AptPackages: ['curl', 'nuclei'],
+    cliStarterCommand: 'nuclei -version 2>&1 || curl --version | head -n 1',
+    keywords: ['stryker', 'strykeross', 'android', 'nuclei', 'web', 'scanner', 'templates', 'headers', 'bounty'],
+  },
+  {
+    id: 'stryker-hydra-audit',
+    name: 'StrykerOSS Hydra Auth Auditor',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'THC-Hydra Credential Resilience Check',
+    kaliDomain: 'Password Attacks',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Run via StrykerOSS on Android, WSL2, or linked Pi 5 against authorized lab services only.',
+    tabId: 'terminal',
+    category: 'Web & Recon',
+    summary:
+      'Checks default-password resilience across SSH, FTP, and HTTP lab endpoints you explicitly own and manage.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['hydra'],
+    pi5AptPackages: ['hydra'],
+    cliStarterCommand: 'hydra -h 2>&1 | head -n 5',
+    keywords: ['stryker', 'strykeross', 'android', 'hydra', 'auth', 'ssh', 'ftp', 'http', 'password', 'audit'],
+  },
+  {
+    id: 'stryker-msf-console',
+    name: 'StrykerOSS Metasploit Framework',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Metasploit Framework (msfconsole)',
+    kaliDomain: 'Exploitation Tools',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Runs inside StrykerOSS Debian/QEMU on Android, WSL2, or linked Pi 5.',
+    tabId: 'terminal',
+    category: 'CLI & Automation',
+    summary:
+      'Integrates Metasploit Framework validation modules for controlled vulnerability verification inside authorized home/lab environments.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['msfconsole'],
+    pi5AptPackages: ['metasploit-framework'],
+    cliStarterCommand: 'msfconsole --version',
+    keywords: ['stryker', 'strykeross', 'android', 'metasploit', 'msfconsole', 'validation', 'lab', 'cve'],
+  },
+  {
+    id: 'stryker-searchsploit',
+    name: 'StrykerOSS SearchSploit DB',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Exploit-DB Offline Search (searchsploit)',
+    kaliDomain: 'Vulnerability Analysis',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Runs offline in StrykerOSS on Android, Linux/Pi 5, or WSL2.',
+    tabId: 'defense',
+    category: 'Web & Recon',
+    summary:
+      'Searches offline Exploit-DB advisories and CVE remediation references with zero cloud dependency during field audits.',
+    requiredPermissions: [],
+    probeBinaries: ['searchsploit'],
+    pi5AptPackages: ['exploitdb'],
+    cliStarterCommand: 'searchsploit --help | head -n 5',
+    keywords: ['stryker', 'strykeross', 'android', 'searchsploit', 'exploitdb', 'cve', 'offline', 'advisory'],
+  },
+  {
+    id: 'stryker-ble-scanner',
+    name: 'StrykerOSS Bluetooth LE Toolkit',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'BlueZ / Bleak BLE Scanner & GATT Audit',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Use Android BLE in StrykerOSS, or PlatyPi Complete BLE Tool Suite on Windows/Linux/Pi 5.',
+    tabId: 'ble-audio',
+    category: 'RF & Wireless',
+    summary:
+      'Scans nearby Bluetooth Low Energy advertisements and inspects authorized GATT services directly from StrykerOSS on Android.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['bluetoothctl', 'hcitool'],
+    pi5AptPackages: ['bluez', 'bluez-tools'],
+    cliStarterCommand: 'bluetoothctl --version',
+    keywords: ['stryker', 'strykeross', 'android', 'ble', 'bluetooth', 'gatt', 'bluez', 'beacon', 'scanner'],
+  },
+  {
+    id: 'stryker-whisperpair-audit',
+    name: 'StrykerOSS WhisperPair Auditor',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'BLE Fast Pair Exposure Audit (CVE-2025-36911)',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Use StrykerOSS (github.com/zalexdev/strykerapp) on Android or PlatyPi Complete BLE Tool Suite to audit owned headphones.',
+    tabId: 'ble-audio',
+    category: 'RF & Wireless',
+    summary:
+      'Defensive security research check from StrykerOSS for identifying Google Fast Pair / Bluetooth LE pairing exposure (CVE-2025-36911) on audio devices you own so firmware can be updated.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['bluetoothctl', 'btmon'],
+    pi5AptPackages: ['bluez', 'bluez-tools'],
+    cliStarterCommand: 'bluetoothctl --version',
+    keywords: ['stryker', 'strykeross', 'strykerapp', 'android', 'whisperpair', 'fast pair', 'cve-2025-36911', 'ble', 'bluetooth', 'audio', 'audit'],
+  },
+  {
+    id: 'stryker-geomac-changer',
+    name: 'StrykerOSS GeoMAC / MAC Changer',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'macchanger Privacy Randomizer',
+    kaliDomain: 'Privacy & Anonymity',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Linux/Android interface MAC randomization tool (rooted Android or Pi 5).',
+    tabId: 'tor',
+    category: 'Defense & Privacy',
+    summary:
+      'Randomizes or resets network interface MAC addresses to reduce passive probe-request tracking across public Wi-Fi.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['macchanger', 'ip'],
+    pi5AptPackages: ['macchanger', 'iproute2'],
+    cliStarterCommand: 'ip -brief link',
+    keywords: ['stryker', 'strykeross', 'android', 'geomac', 'macchanger', 'spoof', 'randomize', 'privacy'],
+  },
+  {
+    id: 'stryker-usb-hid-arsenal',
+    name: 'StrykerOSS USB / HID Arsenal',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'USB Gadget / BadUSB Lab Diagnostics',
+    kaliDomain: 'Hardware Hacking',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Requires Android Linux USB gadget kernel support or Raspberry Pi 5 USB-C OTG gadget mode.',
+    tabId: 'hardware',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Authorized USB gadget and HID keystroke-defense test harness for auditing workstation USB lockouts and endpoint policy.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['lsusb', 'adb'],
+    pi5AptPackages: ['usbutils'],
+    cliStarterCommand: 'lsusb',
+    keywords: ['stryker', 'strykeross', 'android', 'hid', 'badusb', 'rubber ducky', 'usb', 'gadget', 'otg'],
+  },
+  {
+    id: 'stryker-vnc-terminal',
+    name: 'StrykerOSS Terminal & VNC Desktop',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'Termux/NeoTerm Bridge & XServer VNC',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'native',
+    windowsNote: 'Connect from Windows/macOS via any VNC client or SSH terminal to your Android device or Pi 5.',
+    tabId: 'terminal',
+    category: 'CLI & Automation',
+    summary:
+      'Interactive shell bridge and optional graphical VNC/XServer desktop session into the StrykerOSS Debian environment.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['bash', 'ssh', 'vncserver'],
+    pi5AptPackages: ['openssh-client', 'tigervnc-standalone-server'],
+    cliStarterCommand: 'uname -a && whoami',
+    keywords: ['stryker', 'strykeross', 'android', 'terminal', 'vnc', 'xserver', 'neoterm', 'shell', 'desktop'],
+  },
+  {
+    id: 'stryker-wordlists-mgr',
+    name: 'StrykerOSS Wordlists Manager',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'SecLists & Custom Dictionary Manager',
+    kaliDomain: 'Password Attacks',
+    windowsSupport: 'native',
+    windowsNote: 'Text wordlists and custom dictionary generation run natively on Windows, Linux, Pi 5, and Android.',
+    tabId: 'terminal',
+    category: 'CLI & Automation',
+    summary:
+      'Downloads, generates, edits, and organizes custom audit dictionaries shared between StrykerOSS and PlatyPi CLI labs.',
+    requiredPermissions: ['filesystemWrites'],
+    probeBinaries: ['wc', 'grep'],
+    pi5AptPackages: ['seclists', 'coreutils'],
+    cliStarterCommand: 'ls -lh ~/wordlists 2>/dev/null || echo "No local ~/wordlists yet"',
+    keywords: ['stryker', 'strykeross', 'android', 'wordlists', 'dictionary', 'seclists', 'rockyou', 'manager'],
+  },
+  {
+    id: 'stryker-monitorer',
+    name: 'Stryker Monitorer (4-in-1 Wi-Fi)',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'stryker-project/monitorer Chipset Tool',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Android/Linux helper for USB Wi-Fi chipset IDs, monitor mode toggling, and .ko kernel modules.',
+    tabId: 'drivers',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Companion 4-in-1 utility checking Wi-Fi chipset compatibility, toggling monitor mode, managing kernel modules (.ko), and identifying USB adapters.',
+    requiredPermissions: ['deviceAccess', 'externalToolLaunches'],
+    probeBinaries: ['iw', 'lsusb', 'lsmod'],
+    pi5AptPackages: ['iw', 'usbutils', 'kmod'],
+    cliStarterCommand: 'iw list | grep -E "monitor|Band" | head -n 12',
+    keywords: ['stryker', 'strykeross', 'monitorer', 'android', 'wifi', 'monitor mode', 'ko', 'kernel module', 'chipset'],
+  },
+  {
+    id: 'stryker-simpleusb',
+    name: 'Stryker SimpleUSB Inspector',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'stryker-project/simpleusb OTG Lister',
+    kaliDomain: 'Hardware Hacking',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Android/Linux OTG USB architecture & chipset inspector; use Device Manager / usbipd on Windows.',
+    tabId: 'hardware',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Lightweight helper utility exposing connected USB OTG device architectures, VID:PID descriptors, and chipset hints.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['lsusb', 'usb-devices'],
+    pi5AptPackages: ['usbutils'],
+    cliStarterCommand: 'lsusb -t',
+    keywords: ['stryker', 'strykeross', 'simpleusb', 'android', 'usb', 'otg', 'vid', 'pid', 'chipset'],
+  },
+  {
+    id: 'stryker-megacut',
+    name: 'Stryker MegaCut LAN Guard',
+    osRepo: 'stryker-oss',
+    kaliEquivalent: 'stryker-project/megacut LAN Utility',
+    kaliDomain: 'Defense & Privacy',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Python LAN inventory & connection management tool for authorized local test segments.',
+    tabId: 'defense',
+    category: 'Defense & Privacy',
+    summary:
+      'Python-based local network device discovery and connection-control study tool for auditing segmentation on owned Wi-Fi LANs.',
+    requiredPermissions: ['networkAccess'],
+    probeBinaries: ['python3', 'ip'],
+    pi5AptPackages: ['python3', 'iproute2'],
+    cliStarterCommand: 'ip neigh show',
+    keywords: ['stryker', 'strykeross', 'megacut', 'android', 'python', 'lan', 'arp', 'devices', 'network'],
+  },
+
+  // --- Android OS Mobile & Companion Tool Suite (Rootless, Termux, OTG & ADB) ---
+  {
+    id: 'android-termux-shell',
+    name: 'Termux Linux Environment',
+    osRepo: 'android',
+    kaliEquivalent: 'Android POSIX Terminal & pkg Manager',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'native',
+    windowsNote: 'Connect from Windows/Linux via SSH (port 8022) or ADB shell into your Android Termux runtime.',
+    tabId: 'terminal',
+    category: 'CLI & Automation',
+    summary:
+      'Open-source Android terminal emulator providing a local Linux userland (Python, Node, OpenSSH, Git, Nmap) with zero root required.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['adb', 'ssh', 'python3'],
+    pi5AptPackages: ['adb', 'openssh-client'],
+    cliStarterCommand: 'adb shell pm list packages com.termux',
+    keywords: ['android', 'termux', 'shell', 'linux', 'ssh', 'rootless', 'f-droid', 'cli'],
+  },
+  {
+    id: 'android-termux-api',
+    name: 'Termux:API Sensor Bridge',
+    osRepo: 'android',
+    kaliEquivalent: 'termux-location / termux-wifi-scaninfo',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Bridges live Android GPS, Wi-Fi scan info, battery, and notifications directly to PlatyPiOS.',
+    tabId: 'radar',
+    category: 'RF & Wireless',
+    summary:
+      'Exposes phone hardware sensors (GPS/GNSS, Wi-Fi scan results, battery, vibrator, TTS) safely to Termux scripts and PlatyPiOS.',
+    requiredPermissions: ['deviceAccess', 'networkAccess'],
+    probeBinaries: ['termux-location', 'termux-wifi-scaninfo'],
+    pi5AptPackages: ['adb'],
+    cliStarterCommand: 'termux-wifi-scaninfo',
+    keywords: ['android', 'termux-api', 'gps', 'wifi', 'sensors', 'battery', 'bridge'],
+  },
+  {
+    id: 'android-termux-usb',
+    name: 'Termux:USB OTG Passthrough',
+    osRepo: 'android',
+    kaliEquivalent: 'Rootless libusb OTG File Descriptor Bridge',
+    kaliDomain: 'Hardware Hacking',
+    windowsSupport: 'linux-only',
+    windowsNote: 'Android-specific OTG USB permission bridge; use usbipd-win on Windows hosts instead.',
+    tabId: 'drivers',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Passes external USB OTG adapters (Ubertooth One, RTL-SDR, HackRF, nRF52840, Heltec T114) into rootless Termux CLI tools.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['termux-usb', 'lsusb'],
+    pi5AptPackages: ['usbutils', 'libusb-1.0-0'],
+    cliStarterCommand: 'termux-usb -l',
+    keywords: ['android', 'termux-usb', 'otg', 'libusb', 'sdr', 'ubertooth', 'usb', 'adapter'],
+  },
+  {
+    id: 'android-adb-wireless',
+    name: 'ADB Wireless Debugging Bridge',
+    osRepo: 'android',
+    kaliEquivalent: 'Android Debug Bridge (adb over TCP/TLS)',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'native',
+    windowsNote: 'Works natively on Windows, Linux, macOS, and Pi 5 using platform-tools adb.',
+    tabId: 'control-center',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Pairs and links Android 11+ phones over Wi-Fi or USB so PlatyPiOS can verify StrykerOSS status, pull logs, and push kits.',
+    requiredPermissions: ['deviceAccess', 'networkAccess'],
+    probeBinaries: ['adb'],
+    pi5AptPackages: ['adb'],
+    cliStarterCommand: 'adb devices -l',
+    keywords: ['android', 'adb', 'wireless debugging', 'pair', 'bridge', 'usb', 'stryker'],
+  },
+  {
+    id: 'android-shizuku-bridge',
+    name: 'Shizuku Elevated API Bridge',
+    osRepo: 'android',
+    kaliEquivalent: 'Rootless ADB-Backed System API Daemon',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'native',
+    windowsNote: 'Activate once via Wireless Debugging or desktop ADB; grants apps controlled system API access without root.',
+    tabId: 'control-center',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Lets authorized Android security apps (like rootless managers and packet tools) invoke elevated Android APIs safely via ADB.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['adb'],
+    pi5AptPackages: ['adb'],
+    cliStarterCommand: 'adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh',
+    keywords: ['android', 'shizuku', 'rootless', 'adb', 'api', 'daemon', 'permissions'],
+  },
+  {
+    id: 'android-nethunter-rootless',
+    name: 'Kali NetHunter Rootless / KeX',
+    osRepo: 'android',
+    kaliEquivalent: 'Kali NetHunter CHROOT + VNC KeX Desktop',
+    kaliDomain: 'System & Environment',
+    windowsSupport: 'wsl-or-pi5',
+    windowsNote: 'Android companion ARM64 Kali userland; connect desktop view with any VNC/KeX client.',
+    tabId: 'terminal',
+    category: 'CLI & Automation',
+    summary:
+      'Runs full Kali Linux ARM64 packages inside proot on unrooted Android phones with optional KeX desktop graphics.',
+    requiredPermissions: ['externalToolLaunches'],
+    probeBinaries: ['nh', 'adb'],
+    pi5AptPackages: ['tigervnc-viewer', 'adb'],
+    cliStarterCommand: 'nh -r whoami',
+    keywords: ['android', 'nethunter', 'kali', 'kex', 'proot', 'rootless', 'arm64', 'vnc'],
+  },
+  {
+    id: 'android-nrf-connect',
+    name: 'nRF Connect for Mobile (BLE)',
+    osRepo: 'android',
+    kaliEquivalent: 'BLE Advertisement & GATT Client Inspector',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'native',
+    windowsNote: 'Pairs with Nordic nRF Connect Desktop on Windows/Linux/macOS or PlatyPi Complete BLE Tool Suite.',
+    tabId: 'ble-audio',
+    category: 'RF & Wireless',
+    summary:
+      'Gold-standard Android BLE scanner, advertisement parser, DFU updater, and GATT read/notify inspector for owned peripherals.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['adb'],
+    pi5AptPackages: ['bluez'],
+    cliStarterCommand: 'adb shell pm list packages no.nordicsemi.android.mcp',
+    keywords: ['android', 'nrf', 'nrf connect', 'ble', 'gatt', 'dfu', 'bluetooth', 'nordic'],
+  },
+  {
+    id: 'android-wigle-wardrive',
+    name: 'WiGLE WiFi Wardriving Logger',
+    osRepo: 'android',
+    kaliEquivalent: 'Passive GPS + Wi-Fi/BLE/Cell Survey App',
+    kaliDomain: 'Wireless Attacks',
+    windowsSupport: 'native',
+    windowsNote: 'Export CSV/KML logs from Android and import directly into PlatyPi Radar & Wardrive Vault.',
+    tabId: 'radar',
+    category: 'RF & Wireless',
+    summary:
+      'Maps nearby Wi-Fi APs (2.4/5/6 GHz), Bluetooth beacons, and cell towers tagged with live phone GPS coordinates.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['adb'],
+    pi5AptPackages: ['adb'],
+    cliStarterCommand: 'adb shell pm list packages net.wigle.wigleandroid',
+    keywords: ['android', 'wigle', 'wardrive', 'gps', 'wifi', 'ble', 'csv', 'kml'],
+  },
+  {
+    id: 'android-pcapdroid',
+    name: 'PCAPdroid Traffic Monitor',
+    osRepo: 'android',
+    kaliEquivalent: 'No-Root VPN-API PCAP Capture & TLS Inspector',
+    kaliDomain: 'Sniffing & Spoofing',
+    windowsSupport: 'native',
+    windowsNote: 'Streams live PCAP over HTTP/UDP straight into Wireshark on Windows, Linux, or Pi 5.',
+    tabId: 'captures',
+    category: 'Packet & Crypto',
+    summary:
+      'Captures per-app network packets on unrooted Android via local VPNService and exports standard .pcap files for Wireshark.',
+    requiredPermissions: ['networkAccess', 'filesystemWrites'],
+    probeBinaries: ['tshark', 'adb'],
+    pi5AptPackages: ['tshark', 'wireshark'],
+    cliStarterCommand: 'adb shell pm list packages com.emanuelef.remote_capture',
+    keywords: ['android', 'pcapdroid', 'pcap', 'wireshark', 'no-root', 'capture', 'network', 'privacy'],
+  },
+  {
+    id: 'android-usb-serial-otg',
+    name: 'Android USB Serial / UART Terminal',
+    osRepo: 'android',
+    kaliEquivalent: 'CDC-ACM / CP210x / CH340 Field Console',
+    kaliDomain: 'Hardware Hacking',
+    windowsSupport: 'native',
+    windowsNote: 'Complements PlatyPi Web Serial console for Heltec T114, ESP32, PandwaRF, and Flipper Zero.',
+    tabId: 'hardware',
+    category: 'Pi 5 OS & Hardware',
+    summary:
+      'Connects Android USB-C OTG directly to microcontrollers, Meshtastic nodes, routers, and UART debug headers in the field.',
+    requiredPermissions: ['deviceAccess'],
+    probeBinaries: ['adb', 'picocom'],
+    pi5AptPackages: ['picocom', 'screen'],
+    cliStarterCommand: 'adb shell ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null || echo "No OTG serial tty exposed"',
+    keywords: ['android', 'serial', 'uart', 'otg', 'heltec', 'esp32', 'meshtastic', 'ch340', 'cp210x'],
+  },
 ];
 
 export const PLATYPI_KEYBOARD_SHORTCUTS: PlatyPiKeyboardShortcut[] = [
@@ -1196,7 +1729,7 @@ export const PLATYPI_KEYBOARD_SHORTCUTS: PlatyPiKeyboardShortcut[] = [
   { keys: 'Alt + A', action: 'Open Accessibility & Keyboard Settings Center', scope: 'Global' },
   { keys: 'Tab (from top)', action: 'Reveal & activate "Skip to main content" link', scope: 'Global' },
   { keys: 'Alt + 1 … Alt + 9', action: 'Jump directly to Cockpit, Radar, Captures, Audio, Defense, Arena, Kali CLI, Tor, or Pi 5 OS', scope: 'Global' },
-  { keys: 'Left / Right / Home / End', action: 'Switch between all 7 Gotchi companions or modal tabs', scope: 'Tablists' },
+  { keys: 'Left / Right / Home / End', action: 'Switch between all 8 Gotchi companions or modal tabs', scope: 'Tablists' },
   { keys: 'Up / Down + Enter', action: 'Select and launch any tool from the All Tools search box', scope: 'Tool Hub' },
   { keys: 'Escape', action: 'Close open dialogs or mobile menus and restore focus', scope: 'Dialogs' },
 ];
@@ -1275,6 +1808,10 @@ export function formatToolOsRepoLabel(repo: PlatyPiToolOsRepo): string {
       return 'Parrot OS';
     case 'windows':
       return 'Windows OS';
+    case 'stryker-oss':
+      return 'StrykerOSS (Android)';
+    case 'android':
+      return 'Android OS';
     default:
       return 'PlatyPiOS Core';
   }
@@ -1494,7 +2031,11 @@ export const WINDOWS_TOOL_SUPPORT_BY_ID: Record<
   },
   'parrot-airgeddon-prowler': {
     tier: 'linux-only',
-    note: 'Requires Linux monitor-mode Wi-Fi drivers & airgeddon bash stack (Pi 5 / Linux).',
+    note: 'Airgeddon & Wifite 1/2 require Linux monitor-mode drivers (Pi 5 / WSL2). Use Dingo Wifit3 for native Windows USB Wi-Fi support.',
+  },
+  'wifit3-native-windows': {
+    tier: 'native',
+    note: 'Native Windows 10/11 support via wifit3-windows-x64.exe or Python 3 (uv run wifit3) + PyUSB + Zadig WinUSB for supported USB Wi-Fi adapters (AR9271, MT7921AU, RTL8812AU).',
   },
   'win-sysinternals-suite': {
     tier: 'windows-only',
@@ -1526,7 +2067,7 @@ export const WINDOWS_TOOL_SUPPORT_BY_ID: Record<
   },
   'win-driver-zadig-winusb': {
     tier: 'windows-only',
-    note: 'Windows-only WinUSB/libusbK driver installer for RTL-SDR, HackRF & Ubertooth.',
+    note: 'Windows-only WinUSB/libusbK driver installer for Wifit3 (Wifite 3) USB Wi-Fi adapters, RTL-SDR, HackRF & Ubertooth.',
   },
   'win-driver-usb-serial-pack': {
     tier: 'windows-only',
@@ -1539,6 +2080,119 @@ export const WINDOWS_TOOL_SUPPORT_BY_ID: Record<
   'win-driver-rpimager-win': {
     tier: 'windows-only',
     note: 'Official Windows microSD/NVMe/USB flasher for writing PlatyPi OS images to Pi 5.',
+  },
+  // StrykerOSS Android suite explicit Windows compatibility mappings
+  'stryker-core-engine': {
+    tier: 'wsl-or-pi5',
+    note: 'Android app engine (Debian chroot / QEMU / UML). On desktop, use WSL2 or linked Pi 5 SSH bridge.',
+  },
+  'stryker-nmap-scanner': {
+    tier: 'native',
+    note: 'Nmap runs natively on Windows/Linux/Pi 5 and inside StrykerOSS on Android.',
+  },
+  'stryker-wifi-scanner': {
+    tier: 'linux-only',
+    note: 'Uses Android/Linux wireless interfaces or external monitor-mode USB Wi-Fi adapters.',
+  },
+  'stryker-handshake-mgr': {
+    tier: 'wsl-or-pi5',
+    note: 'Exported .cap/.pcapng files can be inspected in Wireshark on Windows; live capture needs Linux/Android/Pi 5.',
+  },
+  'stryker-wps-auditor': {
+    tier: 'linux-only',
+    note: 'Requires Linux/Android monitor-mode Wi-Fi hardware; strictly for owned router WPS hardening checks.',
+  },
+  'stryker-nuclei-web': {
+    tier: 'native',
+    note: 'Nuclei ships native Windows/Linux/ARM64 binaries and runs inside StrykerOSS on Android.',
+  },
+  'stryker-hydra-audit': {
+    tier: 'wsl-or-pi5',
+    note: 'Run via StrykerOSS on Android, WSL2, or linked Pi 5 against authorized lab services only.',
+  },
+  'stryker-msf-console': {
+    tier: 'wsl-or-pi5',
+    note: 'Runs inside StrykerOSS Debian/QEMU on Android, WSL2, or linked Pi 5.',
+  },
+  'stryker-searchsploit': {
+    tier: 'wsl-or-pi5',
+    note: 'Runs offline in StrykerOSS on Android, Linux/Pi 5, or WSL2.',
+  },
+  'stryker-ble-scanner': {
+    tier: 'wsl-or-pi5',
+    note: 'Use Android BLE in StrykerOSS, or PlatyPi Complete BLE Tool Suite on Windows/Linux/Pi 5.',
+  },
+  'stryker-whisperpair-audit': {
+    tier: 'wsl-or-pi5',
+    note: 'Use StrykerOSS (zalexdev/strykerapp) on Android or PlatyPi BLE Tool Suite to check owned Fast Pair devices.',
+  },
+  'stryker-geomac-changer': {
+    tier: 'linux-only',
+    note: 'Linux/Android interface MAC randomization tool (rooted Android or Pi 5).',
+  },
+  'stryker-usb-hid-arsenal': {
+    tier: 'linux-only',
+    note: 'Requires Android Linux USB gadget kernel support or Raspberry Pi 5 USB-C OTG gadget mode.',
+  },
+  'stryker-vnc-terminal': {
+    tier: 'native',
+    note: 'Connect from Windows/macOS via any VNC client or SSH terminal to your Android device or Pi 5.',
+  },
+  'stryker-wordlists-mgr': {
+    tier: 'native',
+    note: 'Text wordlists and custom dictionary generation run natively on Windows, Linux, Pi 5, and Android.',
+  },
+  'stryker-monitorer': {
+    tier: 'linux-only',
+    note: 'Android/Linux helper for USB Wi-Fi chipset IDs, monitor mode toggling, and .ko kernel modules.',
+  },
+  'stryker-simpleusb': {
+    tier: 'wsl-or-pi5',
+    note: 'Android/Linux OTG USB architecture & chipset inspector; use Device Manager / usbipd on Windows.',
+  },
+  'stryker-megacut': {
+    tier: 'wsl-or-pi5',
+    note: 'Python LAN inventory & connection management tool for authorized local test segments.',
+  },
+  'android-termux-shell': {
+    tier: 'native',
+    note: 'Connect from Windows/Linux via SSH (port 8022) or ADB shell into your Android Termux runtime.',
+  },
+  'android-termux-api': {
+    tier: 'wsl-or-pi5',
+    note: 'Bridges live Android GPS, Wi-Fi scan info, battery, and notifications directly to PlatyPiOS.',
+  },
+  'android-termux-usb': {
+    tier: 'linux-only',
+    note: 'Android-specific OTG USB permission bridge; use usbipd-win on Windows hosts instead.',
+  },
+  'android-adb-wireless': {
+    tier: 'native',
+    note: 'Works natively on Windows, Linux, macOS, and Pi 5 using platform-tools adb.',
+  },
+  'android-shizuku-bridge': {
+    tier: 'native',
+    note: 'Activate once via Wireless Debugging or desktop ADB; grants apps controlled system API access without root.',
+  },
+  'android-nethunter-rootless': {
+    tier: 'wsl-or-pi5',
+    note: 'Android companion ARM64 Kali userland; connect desktop view with any VNC/KeX client.',
+  },
+  'android-nrf-connect': {
+    tier: 'native',
+    note: 'Pairs with Nordic nRF Connect Desktop on Windows/Linux/macOS or PlatyPi Complete BLE Tool Suite.',
+  },
+  'android-wigle-wardrive': {
+    tier: 'native',
+    note: 'Export CSV/KML logs from Android and import directly into PlatyPi Radar & Wardrive Vault.',
+  },
+  'android-pcapdroid': {
+    tier: 'native',
+    note: 'Streams live PCAP over HTTP/UDP straight into Wireshark on Windows, Linux, or Pi 5.',
+  },
+  'android-usb-serial-otg': {
+    tier: 'native',
+    note: 'Complements PlatyPi Web Serial console for Heltec T114, ESP32, PandwaRF, and Flipper Zero.',
   },
 };
 
@@ -1624,7 +2278,10 @@ export function filterPlatyPiTools(
       return false;
     }
     const repo = getToolOsRepo(tool);
-    if (osRepoFilter === 'kali-or-parrot' && (repo === 'platypios' || repo === 'windows')) {
+    if (
+      osRepoFilter === 'kali-or-parrot' &&
+      (repo === 'platypios' || repo === 'windows' || repo === 'stryker-oss' || repo === 'android')
+    ) {
       return false;
     }
     if (osRepoFilter === 'kali' && repo !== 'kali' && repo !== 'kali-parrot') {
@@ -1634,6 +2291,12 @@ export function filterPlatyPiTools(
       return false;
     }
     if (osRepoFilter === 'windows' && repo !== 'windows') {
+      return false;
+    }
+    if (osRepoFilter === 'stryker-oss' && repo !== 'stryker-oss') {
+      return false;
+    }
+    if (osRepoFilter === 'android' && repo !== 'android') {
       return false;
     }
     if (osRepoFilter === 'platypios' && repo !== 'platypios') {

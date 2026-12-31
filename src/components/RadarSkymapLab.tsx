@@ -3,6 +3,7 @@ import {
   Activity,
   Bluetooth,
   Camera,
+  Compass,
   Copy,
   Cpu,
   Download,
@@ -44,7 +45,20 @@ import {
   LiveRfDetection,
   liveDetectionToRfContact,
 } from '../utils/liveSignalEngine';
-import { ContinuousWifiRecord } from '../utils/continuousWifiLogic';
+import {
+  ContinuousWifiRecord,
+  filterContinuousRecordsByBands,
+  summarizeWifiBandCounts,
+  WIFI_BAND_ORDER,
+  WIFI_BAND_SPECS,
+  WifiBandId,
+} from '../utils/continuousWifiLogic';
+import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  logGotchiEvent,
+  startGotchiRun,
+} from '../utils/gotchiLiveFeedEngine';
 import {
   buildLocalWirelessReport,
   formatUserLocationBadge,
@@ -71,6 +85,7 @@ import { RadarTelemetryChartsPanel } from './RadarTelemetryChartsPanel';
 import { SpectrumAnalyzerPanel } from './SpectrumAnalyzerPanel';
 import { PassiveWardrivePanel } from './PassiveWardrivePanel';
 import { MeshtasticMeshPanel } from './MeshtasticMeshPanel';
+import { MobileRfSurveyLab } from './MobileRfSurveyLab';
 import { WardriveRelaySummary } from '../utils/meshtasticMeshLogic';
 import type { CaptureRecord } from '../data/seedData';
 import type { LiveSatelliteTrack, SatelliteGroupFilter } from '../utils/satelliteTrackerEngine';
@@ -79,7 +94,7 @@ import {
   type HostLocationFix,
 } from '../utils/hostHardwareFallback';
 
-type RadarSubSection = '3d-spatial' | 'spectrum' | 'wardrive' | 'meshtastic';
+type RadarSubSection = '3d-spatial' | 'rf-survey' | 'spectrum' | 'wardrive' | 'meshtastic';
 
 interface RadarSkymapLabProps {
   captures?: CaptureRecord[];
@@ -90,6 +105,10 @@ interface RadarSkymapLabProps {
   continuousIsSweeping?: boolean;
   onToggleContinuousEnabled?: () => void;
   onRunContinuousWifiSweep?: () => void;
+  continuousSweepBands?: WifiBandId[];
+  continuousPscOnly6Ghz?: boolean;
+  continuousIncludeDfs5Ghz?: boolean;
+  onToggleContinuousSweepBand?: (band: WifiBandId) => void;
   onOpenApiKeysPage?: () => void;
   sharedFusedDetections?: FusedRfDetection[];
   activeFusedGps?: FusedGpsFix | null;
@@ -118,6 +137,10 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
   continuousIsSweeping = false,
   onToggleContinuousEnabled,
   onRunContinuousWifiSweep,
+  continuousSweepBands,
+  continuousPscOnly6Ghz = true,
+  continuousIncludeDfs5Ghz = true,
+  onToggleContinuousSweepBand,
   onOpenApiKeysPage,
   sharedFusedDetections = [],
   activeFusedGps = null,
@@ -216,10 +239,24 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
     setLonInput(String(Number(activeFusedGps.lon.toFixed(6))));
   }, [activeFusedGps]);
 
-  // Multi-Source Sensor Fusion: combine Continuous Wi-Fi + Host/USB Wi-Fi & BLE + Heltec T114 v2 Platypus/Companion
+  const activeSweepBands = useMemo(
+    () => (continuousSweepBands && continuousSweepBands.length > 0 ? continuousSweepBands : WIFI_BAND_ORDER),
+    [continuousSweepBands]
+  );
+
+  const continuousBandCounts = useMemo(
+    () => summarizeWifiBandCounts(continuousRecords),
+    [continuousRecords]
+  );
+
+  // Multi-Source Sensor Fusion: combine Continuous Wi-Fi (filtered to active bands) + Host/USB Wi-Fi & BLE + Heltec T114 v2 Platypus/Companion
   const allFusedDetections: FusedRfDetection[] = useMemo(() => {
-    const fromContinuous = continuousWifiRecordsToFusedDetections(
+    const bandFilteredContinuous = filterContinuousRecordsByBands(
       continuousRecords,
+      activeSweepBands
+    );
+    const fromContinuous = continuousWifiRecordsToFusedDetections(
+      bandFilteredContinuous,
       activeFusedGps
     );
     const fromLocal = liveRfDetections.map((d) =>
@@ -230,7 +267,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       [...sharedFusedDetections, ...fromLocal],
       activeFusedGps
     );
-  }, [continuousRecords, sharedFusedDetections, liveRfDetections, activeFusedGps]);
+  }, [continuousRecords, activeSweepBands, sharedFusedDetections, liveRfDetections, activeFusedGps]);
 
   const fusionSummary = useMemo(
     () => summarizeFusionSources(allFusedDetections, detectedOsAdapters),
@@ -462,8 +499,30 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
     []
   );
 
-  const runLiveFusionScan = useCallback(async () => {
+  const runLiveFusionScan = useCallback(async (opts?: { autoOpen?: boolean }) => {
     setScanningFusion(true);
+    const runId = startGotchiRun({
+      title: 'Multi-Adapter Sensor Fusion Scan',
+      mode: 'multi-tool',
+      gotchiName: 'Platygotchi',
+      toolName: 'Fusion Radio Scanner',
+      tools: ['Host Wi-Fi Radio', 'BLE Adapter', 'GNSS / Location Fix'],
+      command: 'GET /api/live/fusion-scan',
+      plainEnglishStep: formatPlainEnglishStep(
+        'Platygotchi',
+        'Fusion Radio Scanner',
+        'probing attached Wi-Fi, BLE, and GPS adapters',
+        `bands=${activeSweepBands.join(',')}`
+      ),
+      input: {
+        activeBands: activeSweepBands,
+        pscOnly6Ghz: continuousPscOnly6Ghz,
+        includeDfs5Ghz: continuousIncludeDfs5Ghz,
+        hasGpsAnchor: Boolean(activeFusedGps),
+      },
+      progressTotal: 3,
+      autoOpen: opts?.autoOpen ?? false,
+    });
     try {
       const res = await fetch('/api/live/fusion-scan');
       const data = (await res.json()) as {
@@ -490,6 +549,13 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
 
       const adapters = Array.isArray(data.adapters) ? data.adapters : [];
       onUpdateOsAdapters?.(adapters);
+      logGotchiEvent(runId, {
+        kind: 'output',
+        toolName: 'Host Adapter Inventory',
+        summary: `Detected ${adapters.length} radio/adapter interface(s) on this host.`,
+        payload: adapters.map((a) => ({ name: a.name, kind: a.kind, interface: a.interfaceOrPort })),
+        progressDone: 1,
+      });
 
       let latestGps = activeFusedGps;
       const incomingGps = data.gpsFix ?? data.gps ?? null;
@@ -506,6 +572,17 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         };
         latestGps = gpsFix;
         onUpdateFusedGps?.(gpsFix);
+        logGotchiEvent(runId, {
+          kind: 'step',
+          toolName: 'GNSS / Location Fix',
+          summary: formatPlainEnglishStep(
+            'Platygotchi',
+            'GNSS / Location Fix',
+            'locking coordinates',
+            `${gpsFix.lat.toFixed(4)}, ${gpsFix.lon.toFixed(4)}`
+          ),
+          progressDone: 2,
+        });
       }
 
       const rawDetections = Array.isArray(data.detections) ? data.detections : [];
@@ -539,10 +616,24 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
         }
       }
 
-      setWifiScanStatus(
+      const summaryNote =
         data.note ||
-          `Multi-adapter fusion scan inspected ${adapters.length} radio(s) and fused ${normalizedFused.length} live detection(s).`
-      );
+        `Multi-adapter fusion scan inspected ${adapters.length} radio(s) and fused ${normalizedFused.length} live detection(s).`;
+      setWifiScanStatus(summaryNote);
+      finishGotchiRun(runId, {
+        status: adapters.length > 0 || normalizedFused.length > 0 ? 'completed' : 'warning',
+        summary: summaryNote,
+        output: {
+          adapterCount: adapters.length,
+          fusedDetections: normalizedFused.length,
+          sample: normalizedFused.slice(0, 6).map((d) => ({
+            id: d.identifier,
+            label: d.label,
+            band: d.band,
+            rssiDbm: d.rssiDbm,
+          })),
+        },
+      });
       if (normalizedFused.length > 0 || adapters.length > 0) {
         onEarnGuardedXp?.(
           'radar:multi-adapter-fusion',
@@ -554,20 +645,56 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       }
     } catch {
       setWifiScanStatus('Multi-adapter fusion route unreachable (local server check required).');
+      finishGotchiRun(runId, {
+        status: 'error',
+        summary: 'Platygotchi could not reach /api/live/fusion-scan on the host backend.',
+      });
     } finally {
       setScanningFusion(false);
     }
-  }, [activeFusedGps, onEarnGuardedXp, onIngestFusedDetections, onUpdateFusedGps, onUpdateOsAdapters]);
+  }, [
+    activeFusedGps,
+    activeSweepBands,
+    continuousIncludeDfs5Ghz,
+    continuousPscOnly6Ghz,
+    onEarnGuardedXp,
+    onIngestFusedDetections,
+    onUpdateFusedGps,
+    onUpdateOsAdapters,
+  ]);
 
-  const runLiveHostWifiScan = useCallback(async () => {
+  const runLiveHostWifiScan = useCallback(async (opts?: { autoOpen?: boolean }) => {
     setScanningWifi(true);
+    const bandsParam = activeSweepBands.join(',');
+    const url = `/api/live/wifi-scan?bands=${encodeURIComponent(bandsParam)}`;
+    const runId = startGotchiRun({
+      title: 'Live Multi-Band Wi-Fi Sweep',
+      mode: 'full-auto',
+      gotchiName: 'Platygotchi',
+      toolName: 'Host Wi-Fi Radio',
+      command: `GET ${url}`,
+      plainEnglishStep: formatPlainEnglishStep(
+        'Platygotchi',
+        'Host Wi-Fi Radio',
+        'sweeping live wireless channels',
+        activeSweepBands.map((b) => WIFI_BAND_SPECS[b].label).join(' + ')
+      ),
+      input: {
+        bands: activeSweepBands,
+        pscOnly6Ghz: continuousPscOnly6Ghz,
+        includeDfs5Ghz: continuousIncludeDfs5Ghz,
+      },
+      progressTotal: 2,
+      autoOpen: opts?.autoOpen ?? false,
+    });
     try {
       if (onRunContinuousWifiSweep) {
         onRunContinuousWifiSweep();
       }
-      const res = await fetch('/api/live/wifi-scan');
+      const res = await fetch(url);
       const data = (await res.json()) as {
         detections?: LiveRfDetection[];
+        bandCounts?: Record<WifiBandId, number>;
         note?: string;
       };
       const detections = Array.isArray(data.detections) ? data.detections : [];
@@ -582,9 +709,24 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
           )
         );
       }
-      setWifiScanStatus(
-        data.note || `Live Wi-Fi scan detected ${detections.length} nearby access points around you.`
-      );
+      const note =
+        data.note || `Live Wi-Fi scan detected ${detections.length} nearby access points around you.`;
+      setWifiScanStatus(note);
+      finishGotchiRun(runId, {
+        status: detections.length > 0 ? 'completed' : 'warning',
+        summary: note,
+        output: {
+          detections: detections.length,
+          bandCounts: data.bandCounts ?? null,
+          sample: detections.slice(0, 6).map((d) => ({
+            ssid: d.label,
+            bssid: d.identifier,
+            band: d.band,
+            channelOrUuid: d.channelOrUuid,
+            rssiDbm: d.rssiDbm,
+          })),
+        },
+      });
       if (detections.length > 0) {
         onEarnGuardedXp?.(
           'radar:live-wifi-scan',
@@ -596,10 +738,22 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
       }
     } catch {
       setWifiScanStatus('Could not reach host Wi-Fi scan route.');
+      finishGotchiRun(runId, {
+        status: 'error',
+        summary: 'Platygotchi could not reach the host Wi-Fi scan endpoint.',
+      });
     } finally {
       setScanningWifi(false);
     }
-  }, [activeFusedGps, onEarnGuardedXp, onIngestFusedDetections, onRunContinuousWifiSweep]);
+  }, [
+    activeFusedGps,
+    activeSweepBands,
+    continuousIncludeDfs5Ghz,
+    continuousPscOnly6Ghz,
+    onEarnGuardedXp,
+    onIngestFusedDetections,
+    onRunContinuousWifiSweep,
+  ]);
 
   const handleScanAuthorizedWebBle = async () => {
     const nav = navigator as Navigator & {
@@ -760,8 +914,8 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
   };
 
   const handleAutoCollectAllBuiltIn = useCallback(async () => {
-    void runLiveFusionScan();
-    void runLiveHostWifiScan();
+    void runLiveFusionScan({ autoOpen: false });
+    void runLiveHostWifiScan({ autoOpen: false });
     if (userLocation.lat !== null && userLocation.lon !== null) {
       await Promise.all([
         pollLiveAreaAirspace(userLocation.lat, userLocation.lon, radiusNm),
@@ -784,8 +938,8 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
 
   // On mount: automatically fuse built-in/peripheral Wi-Fi + BLE and resolve coordinates -> flights + satellites
   useEffect(() => {
-    void runLiveFusionScan();
-    void runLiveHostWifiScan();
+    void runLiveFusionScan({ autoOpen: false });
+    void runLiveHostWifiScan({ autoOpen: false });
 
     if (userLocation.lat !== null && userLocation.lon !== null) {
       void pollLiveAreaAirspace(userLocation.lat, userLocation.lon, radiusNm);
@@ -879,6 +1033,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
           {(
             [
               ['3d-spatial', '3D Radar & Skymaps', Radar],
+              ['rf-survey', 'RF Survey', Compass],
               ['spectrum', 'HackRF / RTL-SDR', Activity],
               ['wardrive', 'Passive Wardrive', Navigation],
               ['meshtastic', 'Meshtastic Mesh', Radio],
@@ -989,11 +1144,42 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                   </button>
                 )}
 
+                {onToggleContinuousSweepBand && (
+                  <div
+                    role="group"
+                    aria-label="Radar Wi-Fi sweep bands"
+                    className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0B0F14] border border-[#24303D]"
+                  >
+                    {WIFI_BAND_ORDER.map((bandId) => {
+                      const active = activeSweepBands.includes(bandId);
+                      const count = continuousBandCounts[bandId] ?? 0;
+                      const shortLabel = bandId === '2.4ghz' ? '2.4G' : bandId === '5ghz' ? '5G' : '6G';
+                      return (
+                        <button
+                          key={bandId}
+                          type="button"
+                          data-testid={`radar-band-${bandId}`}
+                          aria-pressed={active}
+                          onClick={() => onToggleContinuousSweepBand(bandId)}
+                          title={`Toggle ${WIFI_BAND_SPECS[bandId].label} sweep`}
+                          className={`px-2 py-1 rounded text-[11px] font-mono font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#14B8A6]/20 text-[#5EEAD4] border border-[#14B8A6]/60'
+                              : 'text-[#64748B] border border-transparent hover:text-[#CBD5E1]'
+                          }`}
+                        >
+                          {shortLabel} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   data-testid="radar-fusion-scan-all"
                   disabled={scanningFusion}
-                  onClick={() => void runLiveFusionScan()}
+                  onClick={() => void runLiveFusionScan({ autoOpen: true })}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-[#0B1C1B] hover:bg-[#102B29] border border-[#14B8A6]/60 text-[#5EEAD4] disabled:opacity-50"
                 >
                   <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1003,7 +1189,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                 <button
                   type="button"
                   disabled={scanningWifi || continuousIsSweeping}
-                  onClick={() => void runLiveHostWifiScan()}
+                  onClick={() => void runLiveHostWifiScan({ autoOpen: true })}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-[#161E28] hover:bg-[#1E2A38] border border-[#334155] text-[#14B8A6] disabled:opacity-50"
                 >
                   <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1272,7 +1458,7 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
             continuousSweepCount={continuousSweepCount}
             satelliteCount={aboveHorizonSatellites.length}
             onTriggerSampleSweep={() => {
-              void runLiveHostWifiScan();
+              void runLiveHostWifiScan({ autoOpen: true });
             }}
           />
 
@@ -1917,6 +2103,18 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Dedicated Cyberpunk Mobile RF Site Survey & Geospatial Drive Dashboard */}
+      {subSection === 'rf-survey' && (
+        <MobileRfSurveyLab
+          areaRfContacts={liveRfContacts}
+          userLocation={userLocation}
+          onOpenApiKeysPage={onOpenApiKeysPage}
+          onEarnSurveyXp={(rewardKey, amount, reason) =>
+            onEarnGuardedXp?.(rewardKey, amount, 'one-time', reason)
+          }
+        />
       )}
 
       {/* SUB-VIEW 2: Live HackRF One & RTL-SDR Hardware Spectrum Analyzer */}

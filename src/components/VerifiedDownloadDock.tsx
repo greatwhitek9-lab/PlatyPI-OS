@@ -26,7 +26,7 @@ export const VerifiedDownloadDock: React.FC = () => {
     <aside
       aria-label="Verified file downloads"
       data-testid="verified-download-dock"
-      className="fixed bottom-16 right-3 sm:right-4 z-50 w-[min(390px,calc(100vw-1.5rem))] space-y-1.5 pointer-events-auto"
+      className="fixed bottom-16 right-3 sm:right-4 z-[88] w-[min(390px,calc(100vw-1.5rem))] space-y-1.5 pointer-events-auto"
     >
       {secondaryItems.length > 0 && (
         <div className="rounded-xl border border-[#14B8A6]/45 bg-[#081617]/95 backdrop-blur-md px-3 py-2 shadow-xl space-y-1.5">
@@ -86,12 +86,15 @@ export const VerifiedDownloadDock: React.FC = () => {
 
       {primaryItem && (() => {
         const sizeLabel = formatDownloadSize(primaryItem.totalBytes || primaryItem.loadedBytes);
+        const isAppPrivatePath = Boolean(
+          primaryItem.savedPath && /Android\/data\//i.test(primaryItem.savedPath)
+        );
         return (
           <div
             key={primaryItem.id}
             data-testid={`verified-download-card-${primaryItem.filename}`}
             className={`rounded-xl border p-3.5 shadow-2xl backdrop-blur-md transition-all ${
-              primaryItem.status === 'error'
+              primaryItem.status === 'error' || primaryItem.nativeSaveStatus === 'error'
                 ? 'border-rose-500/60 bg-[#1A0D12]/95 text-rose-100'
                 : primaryItem.status === 'ready'
                   ? 'border-[#14B8A6]/70 bg-[#081617]/95 text-[#EDF2F7]'
@@ -101,13 +104,17 @@ export const VerifiedDownloadDock: React.FC = () => {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
-                  {primaryItem.status === 'downloading' && (
+                  {(primaryItem.status === 'downloading' ||
+                    primaryItem.nativeSaveStatus === 'saving') && (
                     <Loader2 className="w-4 h-4 text-[#5EEAD4] animate-spin shrink-0" aria-hidden="true" />
                   )}
-                  {primaryItem.status === 'ready' && (
-                    <CheckCircle2 className="w-4 h-4 text-[#14B8A6] shrink-0" aria-hidden="true" />
-                  )}
-                  {primaryItem.status === 'error' && (
+                  {primaryItem.status === 'ready' &&
+                    primaryItem.nativeSaveStatus !== 'saving' &&
+                    primaryItem.nativeSaveStatus !== 'error' && (
+                      <CheckCircle2 className="w-4 h-4 text-[#14B8A6] shrink-0" aria-hidden="true" />
+                    )}
+                  {(primaryItem.status === 'error' ||
+                    primaryItem.nativeSaveStatus === 'error') && (
                     <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
                   )}
                   <span className="font-mono text-xs font-semibold truncate text-white">
@@ -138,13 +145,36 @@ export const VerifiedDownloadDock: React.FC = () => {
                 )}
 
                 {primaryItem.status === 'ready' && (
-                  <p className="text-[11px] text-[#CBD5E1] leading-snug">
-                    {primaryItem.zipFallbackObjectUrl
-                      ? 'Verified signed APK ready! Tap Save PlatyPi.apk — or use Save as .zip if your browser or preview blocks direct .apk saves:'
-                      : primaryItem.savedAutomatically
-                        ? 'Binary header verified & saved. Tap below anytime if your browser blocked the auto-save prompt:'
-                        : 'Binary archive verified & ready! Tap below to save the true file immediately:'}
-                  </p>
+                  <div className="space-y-1">
+                    {primaryItem.nativeSaveStatus === 'saving' ? (
+                      <p className="text-[11px] text-[#5EEAD4] leading-snug">
+                        Saving directly to phone Downloads…
+                      </p>
+                    ) : primaryItem.nativeSaveStatus === 'saved' && primaryItem.savedPath ? (
+                      <>
+                        <p className="text-[11px] text-emerald-200 leading-snug font-mono break-all">
+                          Saved to: {primaryItem.savedPath}
+                        </p>
+                        {isAppPrivatePath && (
+                          <p className="text-[10px] text-amber-200/90 leading-snug">
+                            Saved inside app storage because Android Scoped Storage blocked the public folder. Install the latest PlatyPi APK to save straight to Files → Downloads.
+                          </p>
+                        )}
+                      </>
+                    ) : primaryItem.nativeSaveStatus === 'error' && primaryItem.error ? (
+                      <p className="text-[11px] text-rose-200 leading-snug">
+                        Android save failed: {primaryItem.error}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-[#CBD5E1] leading-snug">
+                        {primaryItem.zipFallbackObjectUrl
+                          ? 'Verified signed APK ready! Tap Save PlatyPi.apk — or use Save as .zip if your browser or preview blocks direct .apk saves:'
+                          : primaryItem.savedAutomatically
+                            ? 'Binary header verified & saved. Tap below anytime if your browser blocked the auto-save prompt:'
+                            : 'Binary archive verified & ready! Tap below to save the true file immediately:'}
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 {primaryItem.status === 'error' && primaryItem.error && (
@@ -177,7 +207,11 @@ export const VerifiedDownloadDock: React.FC = () => {
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#051412] transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Save {primaryItem.filename}</span>
+                  <span>
+                    {primaryItem.nativeSaveStatus === 'error'
+                      ? `Retry ${primaryItem.filename}`
+                      : `Save ${primaryItem.filename}`}
+                  </span>
                 </a>
                 {primaryItem.zipFallbackObjectUrl && primaryItem.zipFallbackFilename && (
                   <a

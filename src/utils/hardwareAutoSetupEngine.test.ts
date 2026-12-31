@@ -112,7 +112,30 @@ test('custom hardware item fallback safely resolves modes without throwing', () 
     category: 'wifi',
   });
   assert.equal(profile.defaultMode, 'monitor');
-  assert.equal(profile.availableModes.length, 2);
+  assert.equal(profile.availableModes.length, 3);
+  assert.deepEqual(
+    profile.availableModes.map((m) => m.id),
+    ['monitor', 'managed', 'promiscuous']
+  );
+});
+
+test('isModeAvailableForProfile accurately assesses monitor, regular, and promiscuous mode', async () => {
+  const { isModeAvailableForProfile } = await import('./hardwareAutoSetupEngine.ts');
+  const wifiProfile = { itemId: 'wifi-rtl8812au', category: 'wifi' as const, chipset: 'RTL8812AU' };
+  assert.equal(isModeAvailableForProfile(wifiProfile, 'monitor', 'linux').available, true);
+  assert.equal(isModeAvailableForProfile(wifiProfile, 'managed', 'linux').available, true);
+  assert.equal(isModeAvailableForProfile(wifiProfile, 'promiscuous', 'linux').available, true);
+  assert.equal(isModeAvailableForProfile(wifiProfile, 'monitor', 'darwin').available, false);
+
+  const bleDongle = { itemId: 'ble-csr40', category: 'ble' as const, chipset: 'CSR8510' };
+  assert.equal(isModeAvailableForProfile(bleDongle, 'hci-up', 'linux').available, true);
+  assert.equal(isModeAvailableForProfile(bleDongle, 'passive-ble', 'linux').available, true);
+  const csrPromisc = isModeAvailableForProfile(bleDongle, 'promiscuous', 'linux');
+  assert.equal(csrPromisc.available, false);
+  assert.match(csrPromisc.reason ?? '', /Ubertooth One/i);
+
+  const ubertooth = { itemId: 'ble-ubertooth', category: 'ble' as const, chipset: 'CC2400' };
+  assert.equal(isModeAvailableForProfile(ubertooth, 'promiscuous', 'linux').available, true);
 });
 
 test('detectAndConfigureHardwareItem strictly reports Device not found when USB adapter is absent', async () => {

@@ -37,7 +37,7 @@ export interface OpenWrtTravelRouterPreset {
   ports: string;
   hasWifi: boolean;
   hasUsb: boolean;
-  defaultApBand: '2g' | '5g';
+  defaultApBand: '2g' | '5g' | '6g';
   defaultCountry: string;
   wanDevice: string;
   lanBridgeDevice: string;
@@ -154,7 +154,7 @@ export interface TravelRouterConfig {
   privatePassphrase: string;
   wifiSecurity: TravelWifiSecurity;
   countryCode: string;
-  apBand: '2g' | '5g';
+  apBand: '2g' | '5g' | '6g';
   apChannel: string;
   macRandomize: boolean;
   isolateClients: boolean;
@@ -439,9 +439,10 @@ export function generateTravelNetworkUci(cfg: TravelRouterConfig): string {
 export function generateTravelWirelessUci(cfg: TravelRouterConfig): string {
   const preset = getTravelRouterPreset(cfg.presetId);
   const country = sanitizeUciValue(cfg.countryCode.trim().toUpperCase() || 'US');
-  const htmode = cfg.apBand === '5g' ? 'HE80' : 'HT20';
+  const htmode = cfg.apBand === '6g' ? 'HE160' : cfg.apBand === '5g' ? 'HE80' : 'HT20';
   const channel = sanitizeUciValue(cfg.apChannel || 'auto');
-  const ieee80211w = cfg.wifiSecurity === 'sae' ? '2' : cfg.wifiSecurity === 'sae-mixed' ? '1' : '0';
+  const effectiveSecurity = cfg.apBand === '6g' ? 'sae' : cfg.wifiSecurity;
+  const ieee80211w = effectiveSecurity === 'sae' ? '2' : effectiveSecurity === 'sae-mixed' ? '1' : '0';
 
   if (!preset.hasWifi && cfg.uplinkMode !== 'wwan-repeater') {
     return `# /etc/config/wireless — ${preset.name} has no onboard Wi-Fi radio.\n# Attach a USB Wi-Fi adapter (MT7612U/MT7921AU) and run \`wifi config\` to populate radios.\n`;
@@ -463,7 +464,7 @@ export function generateTravelWirelessUci(cfg: TravelRouterConfig): string {
     "\toption mode 'ap'",
     "\toption network 'lan'",
     `\toption ssid '${sanitizeUciValue(cfg.privateSsid)}'`,
-    `\toption encryption '${cfg.wifiSecurity}'`,
+    `\toption encryption '${effectiveSecurity}'`,
     `\toption key '${sanitizeUciValue(cfg.privatePassphrase)}'`,
     `\toption ieee80211w '${ieee80211w}'`,
     `\toption isolate '${cfg.isolateClients ? '1' : '0'}'`,

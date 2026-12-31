@@ -19,7 +19,8 @@ export type SoundCueId =
   | 'radar-warning-elevated'
   | 'radar-warning-critical'
   | 'os-boot-chime'
-  | 'os-unlock-chime';
+  | 'os-unlock-chime'
+  | 'os-crash-static';
 
 export interface SoundEffectsPreferences {
   enabled: boolean;
@@ -297,6 +298,17 @@ export const SOUND_CUE_PRESETS: Record<SoundCueId, SoundCuePreset> = {
       { offsetSec: 0, durationSec: 0.09, freqHz: 523.25, type: 'triangle', peakGain: 0.1, filterCutoffHz: 2200 },
       { offsetSec: 0.08, durationSec: 0.1, freqHz: 659.25, type: 'triangle', peakGain: 0.105, filterCutoffHz: 2400 },
       { offsetSec: 0.16, durationSec: 0.24, freqHz: 987.77, type: 'sine', peakGain: 0.12 },
+    ],
+  },
+  'os-crash-static': {
+    id: 'os-crash-static',
+    category: 'radar-warning',
+    label: 'Desktop Crash Static Glitch',
+    notes: [
+      { offsetSec: 0.18, durationSec: 0.14, freqHz: 220, endFreqHz: 92, type: 'sawtooth', peakGain: 0.08, filterCutoffHz: 1100 },
+      { offsetSec: 0.36, durationSec: 0.08, freqHz: 980, endFreqHz: 180, type: 'square', peakGain: 0.055, filterCutoffHz: 1900 },
+      { offsetSec: 0.52, durationSec: 0.28, freqHz: 118, endFreqHz: 54, type: 'sawtooth', peakGain: 0.075, filterCutoffHz: 620 },
+      { offsetSec: 0.85, durationSec: 0.18, freqHz: 740, endFreqHz: 85, type: 'triangle', peakGain: 0.06, filterCutoffHz: 1500 },
     ],
   },
 };

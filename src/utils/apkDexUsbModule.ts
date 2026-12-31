@@ -353,6 +353,11 @@ class DalvikAsm {
     this.words.push(fieldIdx & 0xffff);
   }
 
+  sgetObject(dst: number, fieldIdx: number): void {
+    this.words.push(0x62 | (this.assert8(dst) << 8));
+    this.words.push(fieldIdx & 0xffff);
+  }
+
   invokeVirtual(methodIdx: number, args: number[]): void {
     this.emit35c(0x6e, methodIdx, args);
   }
@@ -1122,6 +1127,16 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     'PlatyPi WebView renderer stopped. Tap Back or reopen to retry.',
     'Android',
     'Download',
+    'Download/',
+    '_display_name',
+    'mime_type',
+    'relative_path',
+    'storage',
+    'mediastore',
+    'public-file',
+    'app-private',
+    'platypi-download.bin',
+    'application/octet-stream',
     'path',
     'bytes',
     'filename',
@@ -1154,11 +1169,15 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     'Landroid/webkit/ValueCallback;',
     'Landroid/webkit/WebChromeClient$FileChooserParams;',
     'Landroid/content/Intent;',
+    'Landroid/content/ContentResolver;',
+    'Landroid/content/ContentValues;',
+    'Landroid/provider/MediaStore$Downloads;',
     'Landroid/net/Uri;',
     '[Landroid/net/Uri;',
     '[Ljava/lang/String;',
     'Landroid/os/Environment;',
     'Ljava/io/File;',
+    'Ljava/io/OutputStream;',
     'Ljava/io/FileOutputStream;',
     'Landroid/media/MediaScannerConnection;',
     'Landroid/media/MediaScannerConnection$OnScanCompletedListener;',
@@ -1167,6 +1186,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
 
   const extraFields: DexFieldRef[] = [
     { cls: 'Landroid/os/Build$VERSION;', name: 'SDK_INT', type: 'I' },
+    { cls: 'Landroid/provider/MediaStore$Downloads;', name: 'EXTERNAL_CONTENT_URI', type: 'Landroid/net/Uri;' },
     { cls: activityDesc, name: 'filePathCallback', type: 'Landroid/webkit/ValueCallback;' },
     { cls: activityDesc, name: 'webView', type: 'Landroid/webkit/WebView;' },
     { cls: activityDesc, name: 'safeModeBoot', type: 'Z' },
@@ -1183,8 +1203,9 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     { cls: bridgeDesc, name: 'inEp', type: 'Landroid/hardware/usb/UsbEndpoint;' },
     { cls: bridgeDesc, name: 'outEp', type: 'Landroid/hardware/usb/UsbEndpoint;' },
     { cls: bridgeDesc, name: 'activeDeviceId', type: 'I' },
-    { cls: bridgeDesc, name: 'activeSaveFos', type: 'Ljava/io/FileOutputStream;' },
+    { cls: bridgeDesc, name: 'activeSaveOs', type: 'Ljava/io/OutputStream;' },
     { cls: bridgeDesc, name: 'activeSaveFile', type: 'Ljava/io/File;' },
+    { cls: bridgeDesc, name: 'activeSavePath', type: 'Ljava/lang/String;' },
     { cls: bridgeDesc, name: 'activeSaveBytes', type: 'I' },
   ];
 
@@ -1399,7 +1420,55 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
       ret: 'Ljava/io/File;',
       params: ['Ljava/lang/String;'],
     },
+    {
+      cls: 'Landroid/content/Context;',
+      name: 'getContentResolver',
+      ret: 'Landroid/content/ContentResolver;',
+      params: [],
+    },
+    {
+      cls: 'Landroid/content/ContentValues;',
+      name: '<init>',
+      ret: 'V',
+      params: [],
+    },
+    {
+      cls: 'Landroid/content/ContentValues;',
+      name: 'put',
+      ret: 'V',
+      params: ['Ljava/lang/String;', 'Ljava/lang/String;'],
+    },
+    {
+      cls: 'Landroid/content/ContentResolver;',
+      name: 'insert',
+      ret: 'Landroid/net/Uri;',
+      params: ['Landroid/net/Uri;', 'Landroid/content/ContentValues;'],
+    },
+    {
+      cls: 'Landroid/content/ContentResolver;',
+      name: 'openOutputStream',
+      ret: 'Ljava/io/OutputStream;',
+      params: ['Landroid/net/Uri;'],
+    },
+    {
+      cls: 'Ljava/lang/String;',
+      name: 'concat',
+      ret: 'Ljava/lang/String;',
+      params: ['Ljava/lang/String;'],
+    },
     { cls: 'Ljava/io/File;', name: 'mkdirs', ret: 'Z', params: [] },
+    {
+      cls: 'Ljava/io/File;',
+      name: '<init>',
+      ret: 'V',
+      params: ['Ljava/lang/String;'],
+    },
+    {
+      cls: 'Ljava/io/File;',
+      name: 'getName',
+      ret: 'Ljava/lang/String;',
+      params: [],
+    },
     {
       cls: 'Ljava/io/File;',
       name: '<init>',
@@ -1412,6 +1481,14 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
       ret: 'Ljava/lang/String;',
       params: [],
     },
+    {
+      cls: 'Ljava/io/OutputStream;',
+      name: 'write',
+      ret: 'V',
+      params: ['[B'],
+    },
+    { cls: 'Ljava/io/OutputStream;', name: 'flush', ret: 'V', params: [] },
+    { cls: 'Ljava/io/OutputStream;', name: 'close', ret: 'V', params: [] },
     {
       cls: 'Ljava/io/FileOutputStream;',
       name: '<init>',
@@ -1610,7 +1687,8 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     { name: 'activeDeviceId', type: 'I', accessFlags: 0x0002 },
     { name: 'activeSaveBytes', type: 'I', accessFlags: 0x0002 },
     { name: 'activeSaveFile', type: 'Ljava/io/File;', accessFlags: 0x0002 },
-    { name: 'activeSaveFos', type: 'Ljava/io/FileOutputStream;', accessFlags: 0x0002 },
+    { name: 'activeSaveOs', type: 'Ljava/io/OutputStream;', accessFlags: 0x0002 },
+    { name: 'activeSavePath', type: 'Ljava/lang/String;', accessFlags: 0x0002 },
     { name: 'conn', type: 'Landroid/hardware/usb/UsbDeviceConnection;', accessFlags: 0x0002 },
     { name: 'ctx', type: 'Landroid/content/Context;', accessFlags: 0x0002 },
     { name: 'iface', type: 'Landroid/hardware/usb/UsbInterface;', accessFlags: 0x0002 },
@@ -3136,43 +3214,137 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
 
   // 11. @JavascriptInterface beginFileSave(String filename, String mimeType): String
   const beginSaveAsm = new DalvikAsm();
-  // regs=8: v0..v4 locals, v5(this), v6(filename), v7(mimeType)
+  // regs=10: v0..v6 locals, v7(this), v8(filename), v9(mimeType)
+  // Step 1: safely close any previously open stream
   beginSaveAsm.tryStart();
-  beginSaveAsm.igetObject(0, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
-  beginSaveAsm.ifEqz(0, 'begin_open_new');
-  beginSaveAsm.invokeVirtual(M('Ljava/io/FileOutputStream;', 'close', []), [0]);
+  beginSaveAsm.igetObject(0, 7, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
+  beginSaveAsm.ifEqz(0, 'begin_after_close');
+  beginSaveAsm.invokeVirtual(M('Ljava/io/OutputStream;', 'close', []), [0]);
+  beginSaveAsm.label('begin_after_close');
+  beginSaveAsm.goto16('begin_clear_prev');
+  beginSaveAsm.label('begin_close_catch');
+  beginSaveAsm.tryEndJumpHandler('begin_close_catch');
+  beginSaveAsm.moveException(0);
+  beginSaveAsm.label('begin_clear_prev');
   beginSaveAsm.const4(0, 0);
-  beginSaveAsm.iputObject(0, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  beginSaveAsm.iputObject(0, 7, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
+  beginSaveAsm.iputObject(0, 7, F(bridgeDesc, 'activeSaveFile', 'Ljava/io/File;'));
+  beginSaveAsm.iputObject(0, 7, F(bridgeDesc, 'activeSavePath', 'Ljava/lang/String;'));
 
-  beginSaveAsm.label('begin_open_new');
+  // Step 2: sanitize filename via new File(filename).getName() and mimeType default
+  beginSaveAsm.ifNez(8, 'begin_have_raw_name');
+  beginSaveAsm.constString(8, S('platypi-download.bin'));
+  beginSaveAsm.label('begin_have_raw_name');
+  beginSaveAsm.newInstance(0, T('Ljava/io/File;'));
+  beginSaveAsm.invokeDirect(M('Ljava/io/File;', '<init>', ['Ljava/lang/String;']), [0, 8]);
+  beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'getName', []), [0]);
+  beginSaveAsm.moveResultObject(8);
+  beginSaveAsm.ifEqz(8, 'begin_default_name');
+  beginSaveAsm.invokeVirtual(M('Ljava/lang/String;', 'length', []), [8]);
+  beginSaveAsm.moveResult(0);
+  beginSaveAsm.ifNez(0, 'begin_check_mime');
+  beginSaveAsm.label('begin_default_name');
+  beginSaveAsm.constString(8, S('platypi-download.bin'));
+
+  beginSaveAsm.label('begin_check_mime');
+  beginSaveAsm.ifEqz(9, 'begin_default_mime');
+  beginSaveAsm.invokeVirtual(M('Ljava/lang/String;', 'length', []), [9]);
+  beginSaveAsm.moveResult(0);
+  beginSaveAsm.ifNez(0, 'begin_try_mediastore');
+  beginSaveAsm.label('begin_default_mime');
+  beginSaveAsm.constString(9, S('application/octet-stream'));
+
+  // Step 3: Android 10-15 (API >= 29) Scoped Storage MediaStore.Downloads (visible in Files -> Downloads, zero permissions!)
+  beginSaveAsm.label('begin_try_mediastore');
+  beginSaveAsm.sget(0, F('Landroid/os/Build$VERSION;', 'SDK_INT', 'I'));
+  beginSaveAsm.const16(1, 29);
+  beginSaveAsm.ifLt(0, 1, 'begin_legacy_public');
+
+  beginSaveAsm.tryStart();
+  beginSaveAsm.newInstance(0, T('Landroid/content/ContentValues;'));
+  beginSaveAsm.invokeDirect(M('Landroid/content/ContentValues;', '<init>', []), [0]);
+  beginSaveAsm.constString(1, S('_display_name'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/ContentValues;', 'put', ['Ljava/lang/String;', 'Ljava/lang/String;']),
+    [0, 1, 8]
+  );
+  beginSaveAsm.constString(1, S('mime_type'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/ContentValues;', 'put', ['Ljava/lang/String;', 'Ljava/lang/String;']),
+    [0, 1, 9]
+  );
+  beginSaveAsm.constString(1, S('relative_path'));
+  beginSaveAsm.constString(2, S('Download/'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/ContentValues;', 'put', ['Ljava/lang/String;', 'Ljava/lang/String;']),
+    [0, 1, 2]
+  );
+
+  beginSaveAsm.igetObject(1, 7, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/Context;', 'getContentResolver', []),
+    [1]
+  );
+  beginSaveAsm.moveResultObject(1); // v1 = ContentResolver
+  beginSaveAsm.sgetObject(2, F('Landroid/provider/MediaStore$Downloads;', 'EXTERNAL_CONTENT_URI', 'Landroid/net/Uri;'));
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/ContentResolver;', 'insert', ['Landroid/net/Uri;', 'Landroid/content/ContentValues;']),
+    [1, 2, 0]
+  );
+  beginSaveAsm.moveResultObject(3); // v3 = Uri
+  beginSaveAsm.ifEqz(3, 'begin_ms_fallback');
+  beginSaveAsm.invokeVirtual(
+    M('Landroid/content/ContentResolver;', 'openOutputStream', ['Landroid/net/Uri;']),
+    [1, 3]
+  );
+  beginSaveAsm.moveResultObject(4); // v4 = OutputStream
+  beginSaveAsm.ifEqz(4, 'begin_ms_fallback');
+
+  beginSaveAsm.constString(2, S('Download/'));
+  beginSaveAsm.invokeVirtual(M('Ljava/lang/String;', 'concat', ['Ljava/lang/String;']), [2, 8]);
+  beginSaveAsm.moveResultObject(5); // v5 = "Download/<filename>"
+  beginSaveAsm.const4(1, 0); // activeSaveFile = null (already indexed by MediaStore)
+  beginSaveAsm.constString(6, S('mediastore'));
+  beginSaveAsm.goto16('begin_write_ok');
+
+  beginSaveAsm.label('begin_ms_fallback');
+  beginSaveAsm.goto16('begin_legacy_public');
+  beginSaveAsm.label('begin_mediastore_catch');
+  beginSaveAsm.tryEndJumpHandler('begin_mediastore_catch');
+  beginSaveAsm.moveException(0);
+
+  // Step 4: Android 7-9 public Downloads fallback
+  beginSaveAsm.label('begin_legacy_public');
+  beginSaveAsm.tryStart();
   beginSaveAsm.constString(0, S('Download'));
   beginSaveAsm.invokeStatic(
     M('Landroid/os/Environment;', 'getExternalStoragePublicDirectory', ['Ljava/lang/String;']),
     [0]
   );
-  beginSaveAsm.moveResultObject(0); // downloadDir
+  beginSaveAsm.moveResultObject(0);
   beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'mkdirs', []), [0]);
-  beginSaveAsm.moveResult(1); // discarded boolean
-
+  beginSaveAsm.moveResult(1);
   beginSaveAsm.newInstance(1, T('Ljava/io/File;'));
   beginSaveAsm.invokeDirect(
     M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']),
-    [1, 0, 6]
+    [1, 0, 8]
   );
-
-  beginSaveAsm.newInstance(2, T('Ljava/io/FileOutputStream;'));
+  beginSaveAsm.newInstance(4, T('Ljava/io/FileOutputStream;'));
   beginSaveAsm.invokeDirect(
     M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']),
-    [2, 1]
+    [4, 1]
   );
+  beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'getAbsolutePath', []), [1]);
+  beginSaveAsm.moveResultObject(5);
+  beginSaveAsm.constString(6, S('public-file'));
   beginSaveAsm.goto16('begin_write_ok');
 
-  // Android 10–15 Scoped Storage fallback: app-scoped external Download dir (always writable, zero permissions)
+  // Step 5: Final app-scoped external Download dir fallback
   beginSaveAsm.label('begin_public_catch');
   beginSaveAsm.tryEndJumpHandler('begin_public_catch');
   beginSaveAsm.moveException(0);
   beginSaveAsm.tryStart();
-  beginSaveAsm.igetObject(0, 5, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
+  beginSaveAsm.igetObject(0, 7, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
   beginSaveAsm.constString(1, S('Download'));
   beginSaveAsm.invokeVirtual(
     M('Landroid/content/Context;', 'getExternalFilesDir', ['Ljava/lang/String;']),
@@ -3180,7 +3352,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   );
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.ifNez(0, 'begin_scoped_have_dir');
-  beginSaveAsm.igetObject(0, 5, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
+  beginSaveAsm.igetObject(0, 7, F(bridgeDesc, 'ctx', 'Landroid/content/Context;'));
   beginSaveAsm.invokeVirtual(M('Landroid/content/Context;', 'getFilesDir', []), [0]);
   beginSaveAsm.moveResultObject(0);
 
@@ -3190,13 +3362,16 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   beginSaveAsm.newInstance(1, T('Ljava/io/File;'));
   beginSaveAsm.invokeDirect(
     M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']),
-    [1, 0, 6]
+    [1, 0, 8]
   );
-  beginSaveAsm.newInstance(2, T('Ljava/io/FileOutputStream;'));
+  beginSaveAsm.newInstance(4, T('Ljava/io/FileOutputStream;'));
   beginSaveAsm.invokeDirect(
     M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']),
-    [2, 1]
+    [4, 1]
   );
+  beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'getAbsolutePath', []), [1]);
+  beginSaveAsm.moveResultObject(5);
+  beginSaveAsm.constString(6, S('app-private'));
   beginSaveAsm.goto16('begin_write_ok');
 
   beginSaveAsm.label('begin_save_catch');
@@ -3204,15 +3379,17 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   beginSaveAsm.moveException(0);
   beginSaveAsm.invokeVirtual(M('Ljava/lang/Throwable;', 'getMessage', []), [0]);
   beginSaveAsm.moveResultObject(0);
-  beginSaveAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [5, 0]);
+  beginSaveAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [7, 0]);
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.returnObject(0);
 
   beginSaveAsm.label('begin_write_ok');
-  beginSaveAsm.iputObject(2, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
-  beginSaveAsm.iputObject(1, 5, F(bridgeDesc, 'activeSaveFile', 'Ljava/io/File;'));
+  // Expects v4=OutputStream, v1=File|null, v5=displayPath, v6=storageKind
+  beginSaveAsm.iputObject(4, 7, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
+  beginSaveAsm.iputObject(1, 7, F(bridgeDesc, 'activeSaveFile', 'Ljava/io/File;'));
+  beginSaveAsm.iputObject(5, 7, F(bridgeDesc, 'activeSavePath', 'Ljava/lang/String;'));
   beginSaveAsm.const4(3, 0);
-  beginSaveAsm.iput(3, 5, F(bridgeDesc, 'activeSaveBytes', 'I'));
+  beginSaveAsm.iput(3, 7, F(bridgeDesc, 'activeSaveBytes', 'I'));
 
   beginSaveAsm.newInstance(3, T('Lorg/json/JSONObject;'));
   beginSaveAsm.invokeDirect(M('Lorg/json/JSONObject;', '<init>', []), [3]);
@@ -3224,11 +3401,15 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   );
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.constString(4, S('path'));
-  beginSaveAsm.invokeVirtual(M('Ljava/io/File;', 'getAbsolutePath', []), [1]);
-  beginSaveAsm.moveResultObject(1);
   beginSaveAsm.invokeVirtual(
     M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']),
-    [3, 4, 1]
+    [3, 4, 5]
+  );
+  beginSaveAsm.moveResultObject(0);
+  beginSaveAsm.constString(4, S('storage'));
+  beginSaveAsm.invokeVirtual(
+    M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']),
+    [3, 4, 6]
   );
   beginSaveAsm.moveResultObject(0);
   beginSaveAsm.invokeVirtual(M('Lorg/json/JSONObject;', 'toString', []), [3]);
@@ -3239,7 +3420,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   const appendChunkAsm = new DalvikAsm();
   // regs=7: v0..v4 locals, v5(this), v6(chunkBase64)
   appendChunkAsm.tryStart();
-  appendChunkAsm.igetObject(0, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  appendChunkAsm.igetObject(0, 5, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
   appendChunkAsm.ifNez(0, 'has_active_fos');
   appendChunkAsm.constString(1, S('No active save file'));
   appendChunkAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [5, 1]);
@@ -3254,7 +3435,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   );
   appendChunkAsm.moveResultObject(1); // v1 = data byte[]
   appendChunkAsm.invokeVirtual(
-    M('Ljava/io/FileOutputStream;', 'write', ['[B']),
+    M('Ljava/io/OutputStream;', 'write', ['[B']),
     [0, 1]
   );
   appendChunkAsm.arrayLength(2, 1); // v2 = data.length
@@ -3294,7 +3475,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   const finishSaveAsm = new DalvikAsm();
   // regs=7: v0..v5 locals, v6(this)
   finishSaveAsm.tryStart();
-  finishSaveAsm.igetObject(0, 6, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  finishSaveAsm.igetObject(0, 6, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
   finishSaveAsm.ifNez(0, 'finish_has_fos');
   finishSaveAsm.constString(1, S('No active save file'));
   finishSaveAsm.invokeDirect(M(bridgeDesc, 'errJson', ['Ljava/lang/String;']), [6, 1]);
@@ -3302,12 +3483,14 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
   finishSaveAsm.returnObject(0);
 
   finishSaveAsm.label('finish_has_fos');
-  finishSaveAsm.invokeVirtual(M('Ljava/io/FileOutputStream;', 'flush', []), [0]);
-  finishSaveAsm.invokeVirtual(M('Ljava/io/FileOutputStream;', 'close', []), [0]);
+  finishSaveAsm.invokeVirtual(M('Ljava/io/OutputStream;', 'flush', []), [0]);
+  finishSaveAsm.invokeVirtual(M('Ljava/io/OutputStream;', 'close', []), [0]);
   finishSaveAsm.const4(1, 0);
-  finishSaveAsm.iputObject(1, 6, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  finishSaveAsm.iputObject(1, 6, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
 
+  finishSaveAsm.igetObject(2, 6, F(bridgeDesc, 'activeSavePath', 'Ljava/lang/String;'));
   finishSaveAsm.igetObject(1, 6, F(bridgeDesc, 'activeSaveFile', 'Ljava/io/File;'));
+  finishSaveAsm.ifEqz(1, 'finish_skip_scan');
   finishSaveAsm.invokeVirtual(M('Ljava/io/File;', 'getAbsolutePath', []), [1]);
   finishSaveAsm.moveResultObject(2); // v2 = absPath (String)
 
@@ -3326,6 +3509,10 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     [0, 3, 4, 4]
   );
 
+  finishSaveAsm.label('finish_skip_scan');
+  finishSaveAsm.ifNez(2, 'finish_have_path');
+  finishSaveAsm.constString(2, S('Download/'));
+  finishSaveAsm.label('finish_have_path');
   finishSaveAsm.iget(0, 6, F(bridgeDesc, 'activeSaveBytes', 'I'));
   finishSaveAsm.newInstance(3, T('Lorg/json/JSONObject;'));
   finishSaveAsm.invokeDirect(M('Lorg/json/JSONObject;', '<init>', []), [3]);
@@ -3370,7 +3557,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     [5, 6, 8]
   );
   saveToDownloadsAsm.moveResultObject(0);
-  saveToDownloadsAsm.igetObject(1, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  saveToDownloadsAsm.igetObject(1, 5, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
   saveToDownloadsAsm.ifNez(1, 'save_append');
   saveToDownloadsAsm.returnObject(0);
 
@@ -3380,7 +3567,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
     [5, 7]
   );
   saveToDownloadsAsm.moveResultObject(0);
-  saveToDownloadsAsm.igetObject(1, 5, F(bridgeDesc, 'activeSaveFos', 'Ljava/io/FileOutputStream;'));
+  saveToDownloadsAsm.igetObject(1, 5, F(bridgeDesc, 'activeSaveOs', 'Ljava/io/OutputStream;'));
   saveToDownloadsAsm.ifNez(1, 'save_finish');
   saveToDownloadsAsm.returnObject(0);
 
@@ -3683,7 +3870,7 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
           params: ['Ljava/lang/String;', 'Ljava/lang/String;'],
           accessFlags: 0x0001,
           runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
-          code: beginSaveAsm.finalize(8, 3, 3),
+          code: beginSaveAsm.finalize(10, 3, 3),
         },
         {
           name: 'appendFileChunk',
@@ -3701,6 +3888,1536 @@ export function buildPlatyPiUsbDex(targetUrl: string, packageId = 'app.platypi.c
           runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
           code: finishSaveAsm.finalize(7, 1, 4),
         },
+      ],
+    },
+  ];
+
+  return assembleMultiClassDex({
+    classes,
+    precomputedTables: tables,
+  });
+}
+
+/**
+ * Builds the Wear OS / Samsung Galaxy Watch Dalvik DEX (`classes.dex`):
+ *  - `MainActivity`: configures WebView + starts `WatchHttpServer` listening on `0.0.0.0:3000`
+ *    and exposes `WatchBridge` as `window.PlatyPiWatch`.
+ *  - `WatchHttpServer`: lightweight embedded HTTP/1.1 + CORS static & JSON host on port 3000
+ *    serving all `assets/www/*` files and `/api/health`, `/api/host-link/info`, `/api/watch/state`
+ *    so any mobile phone on Wi-Fi can connect to `http://<watch-ip>:3000` with full PlatyPi capabilities.
+ */
+export function buildPlatyPiWatchDex(
+  targetUrl: string,
+  packageId = 'app.platypi.watch',
+  hostPort = 3000
+): Buffer {
+  const pkgPath = packageId.replace(/\./g, '/');
+  const activityDesc = `L${pkgPath}/MainActivity;`;
+  const bridgeDesc = `L${pkgPath}/WatchBridge;`;
+  const serverDesc = `L${pkgPath}/WatchHttpServer;`;
+  const crashHandlerDesc = `L${pkgPath}/PlatyPiCrashHandler;`;
+  const chromeClientDesc = `L${pkgPath}/PlatyPiWebChromeClient;`;
+  const webViewClientDesc = `L${pkgPath}/PlatyPiWebViewClient;`;
+  const safeModeUrl = targetUrl.includes('?') ? `${targetUrl}&safeMode=1` : `${targetUrl}?safeMode=1`;
+  const defaultStateJson = JSON.stringify({
+    ok: true,
+    companionId: 'platygotchi',
+    port: hostPort,
+    hostEnabled: true,
+  });
+  const defaultHostInfoJson = JSON.stringify({
+    ok: true,
+    running: false,
+    port: hostPort,
+    ips: [],
+    bindError: 'Host info unavailable',
+  });
+  const healthJson = JSON.stringify({
+    ok: true,
+    host: 'galaxy-watch',
+    port: hostPort,
+    mode: 'watch-host',
+  });
+
+  const extraStrings = [
+    targetUrl,
+    safeModeUrl,
+    'PlatyPiWatch',
+    'PlatyPiWatchHttp',
+    'FATAL uncaught Java exception',
+    'platypi_watch_crash.txt',
+    'platypi_watch_state.json',
+    'Unknown crash',
+    'UTF-8',
+    'WebView configured with LAYER_TYPE_SOFTWARE',
+    'WebView initialization failed',
+    'Recovering WebView in LAYER_TYPE_SOFTWARE mode',
+    'WebView renderer process gone',
+    ' ',
+    '..',
+    '/',
+    'www',
+    'www/index.html',
+    'OPTIONS',
+    'POST',
+    'content-length:',
+    '/api/health',
+    '/api/host-link/info',
+    '/api/watch/state',
+    healthJson,
+    defaultStateJson,
+    defaultHostInfoJson,
+    'Watch HTTP bind failed',
+    'http://',
+    ':',
+    '/?touch=1',
+    '/?pair=1&host=',
+    '&port=',
+    '&kind=galaxy-watch',
+    'Galaxy Watch Wi-Fi',
+    'wlan0',
+    'watch-wifi',
+    'wearos',
+    'galaxy-watch',
+    'ok',
+    'running',
+    'port',
+    'bindError',
+    'platform',
+    'detectedOs',
+    'defaultTargetKind',
+    'ips',
+    'pairingUrls',
+    'label',
+    'interfaceName',
+    'address',
+    'kind',
+    'url',
+    'pairUrl',
+    'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n',
+    'HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n',
+    'HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: ',
+    '\r\nConnection: close\r\n\r\n',
+    '.html',
+    '.js',
+    '.css',
+    '.json',
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.svg',
+    '.ico',
+    '.pdf',
+    'text/html; charset=utf-8',
+    'application/javascript; charset=utf-8',
+    'text/css; charset=utf-8',
+    'application/json; charset=utf-8',
+    'image/png',
+    'image/jpeg',
+    'image/svg+xml',
+    'image/x-icon',
+    'application/pdf',
+    'application/octet-stream',
+    '',
+  ];
+
+  const extraTypes = [
+    crashHandlerDesc,
+    chromeClientDesc,
+    webViewClientDesc,
+    'Ljava/lang/Runnable;',
+    'Ljava/lang/Thread;',
+    'Ljava/lang/Thread$UncaughtExceptionHandler;',
+    'Ljava/lang/StringBuilder;',
+    'Ljava/lang/Integer;',
+    'Ljava/lang/CharSequence;',
+    'Landroid/util/Log;',
+    'Landroid/view/Window;',
+    'Landroid/view/View;',
+    'Landroid/view/ViewParent;',
+    'Landroid/view/ViewGroup;',
+    'Landroid/graphics/Paint;',
+    'Landroid/widget/TextView;',
+    'Landroid/content/res/AssetManager;',
+    'Landroid/webkit/WebView;',
+    'Landroid/webkit/WebSettings;',
+    'Landroid/webkit/WebViewClient;',
+    'Landroid/webkit/WebChromeClient;',
+    'Landroid/webkit/ConsoleMessage;',
+    'Landroid/webkit/WebResourceRequest;',
+    'Landroid/webkit/WebResourceError;',
+    'Landroid/webkit/JavascriptInterface;',
+    'Landroid/webkit/RenderProcessGoneDetail;',
+    'Ljava/net/ServerSocket;',
+    'Ljava/net/Socket;',
+    'Ljava/net/SocketAddress;',
+    'Ljava/net/InetSocketAddress;',
+    'Ljava/net/NetworkInterface;',
+    'Ljava/net/InetAddress;',
+    'Ljava/net/Inet4Address;',
+    'Ljava/util/Enumeration;',
+    'Ljava/io/File;',
+    'Ljava/io/InputStream;',
+    'Ljava/io/OutputStream;',
+    'Ljava/io/FileInputStream;',
+    'Ljava/io/FileOutputStream;',
+    'Ljava/io/ByteArrayOutputStream;',
+    'Ljava/io/BufferedOutputStream;',
+    'Ljava/io/InputStreamReader;',
+    'Ljava/io/Reader;',
+    'Ljava/io/BufferedReader;',
+    'Lorg/json/JSONObject;',
+    'Lorg/json/JSONArray;',
+    '[Ljava/lang/String;',
+    '[B',
+    '[C',
+  ];
+
+  const extraFields: DexFieldRef[] = [
+    { cls: 'Landroid/os/Build$VERSION;', name: 'SDK_INT', type: 'I' },
+    { cls: activityDesc, name: 'webView', type: 'Landroid/webkit/WebView;' },
+    { cls: activityDesc, name: 'safeModeBoot', type: 'Z' },
+    { cls: activityDesc, name: 'watchServer', type: serverDesc },
+    { cls: crashHandlerDesc, name: 'ctx', type: 'Landroid/content/Context;' },
+    { cls: crashHandlerDesc, name: 'prev', type: 'Ljava/lang/Thread$UncaughtExceptionHandler;' },
+    { cls: chromeClientDesc, name: 'activity', type: activityDesc },
+    { cls: webViewClientDesc, name: 'activity', type: activityDesc },
+    { cls: webViewClientDesc, name: 'fallbackUrl', type: 'Ljava/lang/String;' },
+    { cls: webViewClientDesc, name: 'renderRetryCount', type: 'I' },
+    { cls: bridgeDesc, name: 'srv', type: serverDesc },
+    { cls: serverDesc, name: 'ctx', type: 'Landroid/content/Context;' },
+    { cls: serverDesc, name: 'port', type: 'I' },
+    { cls: serverDesc, name: 'running', type: 'Z' },
+    { cls: serverDesc, name: 'bindError', type: 'Ljava/lang/String;' },
+    { cls: serverDesc, name: 'serverSocket', type: 'Ljava/net/ServerSocket;' },
+  ];
+
+  const extraMethods: DexMethodRef[] = [
+    { cls: 'Ljava/lang/Object;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Ljava/lang/Throwable;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/lang/String;', name: '<init>', ret: 'V', params: ['[C', 'I', 'I'] },
+    { cls: 'Ljava/lang/String;', name: 'length', ret: 'I', params: [] },
+    { cls: 'Ljava/lang/String;', name: 'equals', ret: 'Z', params: ['Ljava/lang/Object;'] },
+    { cls: 'Ljava/lang/String;', name: 'split', ret: '[Ljava/lang/String;', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/String;', name: 'indexOf', ret: 'I', params: ['I'] },
+    { cls: 'Ljava/lang/String;', name: 'substring', ret: 'Ljava/lang/String;', params: ['I'] },
+    { cls: 'Ljava/lang/String;', name: 'substring', ret: 'Ljava/lang/String;', params: ['I', 'I'] },
+    { cls: 'Ljava/lang/String;', name: 'toLowerCase', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/lang/String;', name: 'startsWith', ret: 'Z', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/String;', name: 'endsWith', ret: 'Z', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/String;', name: 'contains', ret: 'Z', params: ['Ljava/lang/CharSequence;'] },
+    { cls: 'Ljava/lang/String;', name: 'trim', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/lang/String;', name: 'concat', ret: 'Ljava/lang/String;', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/String;', name: 'getBytes', ret: '[B', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/StringBuilder;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Ljava/lang/StringBuilder;', name: 'append', ret: 'Ljava/lang/StringBuilder;', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/StringBuilder;', name: 'append', ret: 'Ljava/lang/StringBuilder;', params: ['I'] },
+    { cls: 'Ljava/lang/StringBuilder;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/lang/Integer;', name: 'parseInt', ret: 'I', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/CharSequence;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/lang/Thread;', name: '<init>', ret: 'V', params: ['Ljava/lang/Runnable;', 'Ljava/lang/String;'] },
+    { cls: 'Ljava/lang/Thread;', name: 'start', ret: 'V', params: [] },
+    { cls: 'Ljava/lang/Thread;', name: 'getDefaultUncaughtExceptionHandler', ret: 'Ljava/lang/Thread$UncaughtExceptionHandler;', params: [] },
+    { cls: 'Ljava/lang/Thread;', name: 'setDefaultUncaughtExceptionHandler', ret: 'V', params: ['Ljava/lang/Thread$UncaughtExceptionHandler;'] },
+    { cls: 'Ljava/lang/Thread$UncaughtExceptionHandler;', name: 'uncaughtException', ret: 'V', params: ['Ljava/lang/Thread;', 'Ljava/lang/Throwable;'] },
+    { cls: 'Landroid/util/Log;', name: 'i', ret: 'I', params: ['Ljava/lang/String;', 'Ljava/lang/String;'] },
+    { cls: 'Landroid/util/Log;', name: 'w', ret: 'I', params: ['Ljava/lang/String;', 'Ljava/lang/String;'] },
+    { cls: 'Landroid/util/Log;', name: 'e', ret: 'I', params: ['Ljava/lang/String;', 'Ljava/lang/String;', 'Ljava/lang/Throwable;'] },
+    { cls: 'Landroid/util/Log;', name: 'getStackTraceString', ret: 'Ljava/lang/String;', params: ['Ljava/lang/Throwable;'] },
+    { cls: 'Landroid/app/Activity;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Landroid/app/Activity;', name: 'onCreate', ret: 'V', params: ['Landroid/os/Bundle;'] },
+    { cls: 'Landroid/app/Activity;', name: 'onBackPressed', ret: 'V', params: [] },
+    { cls: 'Landroid/app/Activity;', name: 'onDestroy', ret: 'V', params: [] },
+    { cls: 'Landroid/app/Activity;', name: 'setContentView', ret: 'V', params: ['Landroid/view/View;'] },
+    { cls: 'Landroid/app/Activity;', name: 'getWindow', ret: 'Landroid/view/Window;', params: [] },
+    { cls: 'Landroid/view/Window;', name: 'addFlags', ret: 'V', params: ['I'] },
+    { cls: 'Landroid/content/Context;', name: 'getApplicationContext', ret: 'Landroid/content/Context;', params: [] },
+    { cls: 'Landroid/content/Context;', name: 'getFilesDir', ret: 'Ljava/io/File;', params: [] },
+    { cls: 'Landroid/content/Context;', name: 'getAssets', ret: 'Landroid/content/res/AssetManager;', params: [] },
+    { cls: 'Landroid/content/res/AssetManager;', name: 'open', ret: 'Ljava/io/InputStream;', params: ['Ljava/lang/String;'] },
+    { cls: 'Landroid/view/View;', name: 'setBackgroundColor', ret: 'V', params: ['I'] },
+    { cls: 'Landroid/view/View;', name: 'setLayerType', ret: 'V', params: ['I', 'Landroid/graphics/Paint;'] },
+    { cls: 'Landroid/view/View;', name: 'setPadding', ret: 'V', params: ['I', 'I', 'I', 'I'] },
+    { cls: 'Landroid/view/View;', name: 'requestFocus', ret: 'Z', params: [] },
+    { cls: 'Landroid/widget/TextView;', name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
+    { cls: 'Landroid/widget/TextView;', name: 'setText', ret: 'V', params: ['Ljava/lang/CharSequence;'] },
+    { cls: 'Landroid/widget/TextView;', name: 'setTextColor', ret: 'V', params: ['I'] },
+    { cls: 'Landroid/webkit/WebChromeClient;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Landroid/webkit/WebChromeClient;', name: 'onConsoleMessage', ret: 'Z', params: ['Landroid/webkit/ConsoleMessage;'] },
+    { cls: 'Landroid/webkit/ConsoleMessage;', name: 'message', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowContentAccess', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccess', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowFileAccessFromFileURLs', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setAllowUniversalAccessFromFileURLs', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setDatabaseEnabled', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setDomStorageEnabled', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setJavaScriptEnabled', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setLoadWithOverviewMode', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setLoadsImagesAutomatically', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setMixedContentMode', ret: 'V', params: ['I'] },
+    { cls: 'Landroid/webkit/WebSettings;', name: 'setUseWideViewPort', ret: 'V', params: ['Z'] },
+    { cls: 'Landroid/webkit/WebView;', name: '<init>', ret: 'V', params: ['Landroid/content/Context;'] },
+    { cls: 'Landroid/webkit/WebView;', name: 'addJavascriptInterface', ret: 'V', params: ['Ljava/lang/Object;', 'Ljava/lang/String;'] },
+    { cls: 'Landroid/webkit/WebView;', name: 'canGoBack', ret: 'Z', params: [] },
+    { cls: 'Landroid/webkit/WebView;', name: 'goBack', ret: 'V', params: [] },
+    { cls: 'Landroid/webkit/WebView;', name: 'stopLoading', ret: 'V', params: [] },
+    { cls: 'Landroid/webkit/WebView;', name: 'destroy', ret: 'V', params: [] },
+    { cls: 'Landroid/webkit/WebView;', name: 'getSettings', ret: 'Landroid/webkit/WebSettings;', params: [] },
+    { cls: 'Landroid/webkit/WebView;', name: 'loadUrl', ret: 'V', params: ['Ljava/lang/String;'] },
+    { cls: 'Landroid/webkit/WebView;', name: 'setWebChromeClient', ret: 'V', params: ['Landroid/webkit/WebChromeClient;'] },
+    { cls: 'Landroid/webkit/WebView;', name: 'setWebViewClient', ret: 'V', params: ['Landroid/webkit/WebViewClient;'] },
+    { cls: 'Landroid/webkit/WebViewClient;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Landroid/webkit/WebViewClient;', name: 'onPageFinished', ret: 'V', params: ['Landroid/webkit/WebView;', 'Ljava/lang/String;'] },
+    { cls: 'Landroid/webkit/WebViewClient;', name: 'onReceivedError', ret: 'V', params: ['Landroid/webkit/WebView;', 'Landroid/webkit/WebResourceRequest;', 'Landroid/webkit/WebResourceError;'] },
+    { cls: 'Landroid/webkit/WebResourceError;', name: 'getDescription', ret: 'Ljava/lang/CharSequence;', params: [] },
+    { cls: 'Ljava/io/File;', name: '<init>', ret: 'V', params: ['Ljava/io/File;', 'Ljava/lang/String;'] },
+    { cls: 'Ljava/io/File;', name: 'exists', ret: 'Z', params: [] },
+    { cls: 'Ljava/io/InputStream;', name: 'read', ret: 'I', params: ['[B'] },
+    { cls: 'Ljava/io/InputStream;', name: 'close', ret: 'V', params: [] },
+    { cls: 'Ljava/io/OutputStream;', name: 'write', ret: 'V', params: ['[B'] },
+    { cls: 'Ljava/io/OutputStream;', name: 'write', ret: 'V', params: ['[B', 'I', 'I'] },
+    { cls: 'Ljava/io/OutputStream;', name: 'flush', ret: 'V', params: [] },
+    { cls: 'Ljava/io/FileInputStream;', name: '<init>', ret: 'V', params: ['Ljava/io/File;'] },
+    { cls: 'Ljava/io/FileInputStream;', name: 'read', ret: 'I', params: ['[B'] },
+    { cls: 'Ljava/io/FileInputStream;', name: 'close', ret: 'V', params: [] },
+    { cls: 'Ljava/io/FileOutputStream;', name: '<init>', ret: 'V', params: ['Ljava/io/File;'] },
+    { cls: 'Ljava/io/FileOutputStream;', name: 'write', ret: 'V', params: ['[B'] },
+    { cls: 'Ljava/io/FileOutputStream;', name: 'close', ret: 'V', params: [] },
+    { cls: 'Ljava/io/ByteArrayOutputStream;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Ljava/io/ByteArrayOutputStream;', name: 'write', ret: 'V', params: ['[B', 'I', 'I'] },
+    { cls: 'Ljava/io/ByteArrayOutputStream;', name: 'toString', ret: 'Ljava/lang/String;', params: ['Ljava/lang/String;'] },
+    { cls: 'Ljava/io/BufferedOutputStream;', name: '<init>', ret: 'V', params: ['Ljava/io/OutputStream;'] },
+    { cls: 'Ljava/io/InputStreamReader;', name: '<init>', ret: 'V', params: ['Ljava/io/InputStream;'] },
+    { cls: 'Ljava/io/BufferedReader;', name: '<init>', ret: 'V', params: ['Ljava/io/Reader;'] },
+    { cls: 'Ljava/io/BufferedReader;', name: 'readLine', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/io/BufferedReader;', name: 'read', ret: 'I', params: ['[C', 'I', 'I'] },
+    { cls: 'Ljava/net/ServerSocket;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Ljava/net/ServerSocket;', name: 'setReuseAddress', ret: 'V', params: ['Z'] },
+    { cls: 'Ljava/net/ServerSocket;', name: 'bind', ret: 'V', params: ['Ljava/net/SocketAddress;'] },
+    { cls: 'Ljava/net/ServerSocket;', name: 'accept', ret: 'Ljava/net/Socket;', params: [] },
+    { cls: 'Ljava/net/ServerSocket;', name: 'close', ret: 'V', params: [] },
+    { cls: 'Ljava/net/InetSocketAddress;', name: '<init>', ret: 'V', params: ['I'] },
+    { cls: 'Ljava/net/Socket;', name: 'getInputStream', ret: 'Ljava/io/InputStream;', params: [] },
+    { cls: 'Ljava/net/Socket;', name: 'getOutputStream', ret: 'Ljava/io/OutputStream;', params: [] },
+    { cls: 'Ljava/net/Socket;', name: 'close', ret: 'V', params: [] },
+    { cls: 'Ljava/net/NetworkInterface;', name: 'getNetworkInterfaces', ret: 'Ljava/util/Enumeration;', params: [] },
+    { cls: 'Ljava/net/NetworkInterface;', name: 'getInetAddresses', ret: 'Ljava/util/Enumeration;', params: [] },
+    { cls: 'Ljava/net/InetAddress;', name: 'isLoopbackAddress', ret: 'Z', params: [] },
+    { cls: 'Ljava/net/InetAddress;', name: 'isLinkLocalAddress', ret: 'Z', params: [] },
+    { cls: 'Ljava/net/InetAddress;', name: 'getHostAddress', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Ljava/util/Enumeration;', name: 'hasMoreElements', ret: 'Z', params: [] },
+    { cls: 'Ljava/util/Enumeration;', name: 'nextElement', ret: 'Ljava/lang/Object;', params: [] },
+    { cls: 'Lorg/json/JSONObject;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Lorg/json/JSONObject;', name: 'put', ret: 'Lorg/json/JSONObject;', params: ['Ljava/lang/String;', 'Ljava/lang/Object;'] },
+    { cls: 'Lorg/json/JSONObject;', name: 'put', ret: 'Lorg/json/JSONObject;', params: ['Ljava/lang/String;', 'I'] },
+    { cls: 'Lorg/json/JSONObject;', name: 'put', ret: 'Lorg/json/JSONObject;', params: ['Ljava/lang/String;', 'Z'] },
+    { cls: 'Lorg/json/JSONObject;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+    { cls: 'Lorg/json/JSONArray;', name: '<init>', ret: 'V', params: [] },
+    { cls: 'Lorg/json/JSONArray;', name: 'put', ret: 'Lorg/json/JSONArray;', params: ['Ljava/lang/Object;'] },
+    { cls: 'Lorg/json/JSONArray;', name: 'length', ret: 'I', params: [] },
+    { cls: 'Lorg/json/JSONArray;', name: 'optString', ret: 'Ljava/lang/String;', params: ['I'] },
+    { cls: 'Lorg/json/JSONArray;', name: 'toString', ret: 'Ljava/lang/String;', params: [] },
+  ];
+
+  const serverFieldSpecs: DexClassFieldSpec[] = [
+    { name: 'bindError', type: 'Ljava/lang/String;', accessFlags: 0x0001 },
+    { name: 'ctx', type: 'Landroid/content/Context;', accessFlags: 0x0002 },
+    { name: 'port', type: 'I', accessFlags: 0x0001 },
+    { name: 'running', type: 'Z', accessFlags: 0x0001 },
+    { name: 'serverSocket', type: 'Ljava/net/ServerSocket;', accessFlags: 0x0002 },
+  ];
+
+  const tables = createDexSymbolTables({
+    classes: [
+      {
+        descriptor: activityDesc,
+        superDescriptor: 'Landroid/app/Activity;',
+        sourceFile: 'MainActivity.java',
+        fields: [
+          { name: 'safeModeBoot', type: 'Z', accessFlags: 0x0002 },
+          { name: 'watchServer', type: serverDesc, accessFlags: 0x0002 },
+          { name: 'webView', type: 'Landroid/webkit/WebView;', accessFlags: 0x0002 },
+        ],
+        methods: [
+          { name: '<init>', ret: 'V', params: [] },
+          { name: 'initWebView', ret: 'Z', params: ['Ljava/lang/String;', 'Z'] },
+          { name: 'onCreate', ret: 'V', params: ['Landroid/os/Bundle;'] },
+          { name: 'recoverWebViewSoftware', ret: 'Z', params: [] },
+          { name: 'onBackPressed', ret: 'V', params: [] },
+          { name: 'onDestroy', ret: 'V', params: [] },
+        ],
+      },
+      {
+        descriptor: crashHandlerDesc,
+        superDescriptor: 'Ljava/lang/Object;',
+        interfaces: ['Ljava/lang/Thread$UncaughtExceptionHandler;'],
+        sourceFile: 'PlatyPiCrashHandler.java',
+        fields: [
+          { name: 'ctx', type: 'Landroid/content/Context;', accessFlags: 0x0002 },
+          { name: 'prev', type: 'Ljava/lang/Thread$UncaughtExceptionHandler;', accessFlags: 0x0002 },
+        ],
+        methods: [
+          {
+            name: '<init>',
+            ret: 'V',
+            params: ['Landroid/content/Context;', 'Ljava/lang/Thread$UncaughtExceptionHandler;'],
+          },
+          { name: 'uncaughtException', ret: 'V', params: ['Ljava/lang/Thread;', 'Ljava/lang/Throwable;'] },
+        ],
+      },
+      {
+        descriptor: chromeClientDesc,
+        superDescriptor: 'Landroid/webkit/WebChromeClient;',
+        sourceFile: 'PlatyPiWebChromeClient.java',
+        fields: [{ name: 'activity', type: activityDesc, accessFlags: 0x0002 }],
+        methods: [
+          { name: '<init>', ret: 'V', params: [activityDesc] },
+          { name: 'onConsoleMessage', ret: 'Z', params: ['Landroid/webkit/ConsoleMessage;'] },
+        ],
+      },
+      {
+        descriptor: webViewClientDesc,
+        superDescriptor: 'Landroid/webkit/WebViewClient;',
+        sourceFile: 'PlatyPiWebViewClient.java',
+        fields: [
+          { name: 'activity', type: activityDesc, accessFlags: 0x0002 },
+          { name: 'fallbackUrl', type: 'Ljava/lang/String;', accessFlags: 0x0002 },
+          { name: 'renderRetryCount', type: 'I', accessFlags: 0x0002 },
+        ],
+        methods: [
+          { name: '<init>', ret: 'V', params: [activityDesc, 'Ljava/lang/String;', 'I'] },
+          { name: 'onPageFinished', ret: 'V', params: ['Landroid/webkit/WebView;', 'Ljava/lang/String;'] },
+          {
+            name: 'onReceivedError',
+            ret: 'V',
+            params: ['Landroid/webkit/WebView;', 'Landroid/webkit/WebResourceRequest;', 'Landroid/webkit/WebResourceError;'],
+          },
+          {
+            name: 'onRenderProcessGone',
+            ret: 'Z',
+            params: ['Landroid/webkit/WebView;', 'Landroid/webkit/RenderProcessGoneDetail;'],
+          },
+        ],
+      },
+      {
+        descriptor: bridgeDesc,
+        superDescriptor: 'Ljava/lang/Object;',
+        sourceFile: 'WatchBridge.java',
+        fields: [{ name: 'srv', type: serverDesc, accessFlags: 0x0002 }],
+        methods: [
+          { name: '<init>', ret: 'V', params: [serverDesc] },
+          {
+            name: 'getWatchHostInfo',
+            ret: 'Ljava/lang/String;',
+            params: [],
+            runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          },
+          {
+            name: 'getWatchStateJson',
+            ret: 'Ljava/lang/String;',
+            params: [],
+            runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          },
+          {
+            name: 'saveWatchStateJson',
+            ret: 'Z',
+            params: ['Ljava/lang/String;'],
+            runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          },
+          {
+            name: 'restartHost',
+            ret: 'Z',
+            params: [],
+            runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          },
+        ],
+      },
+      {
+        descriptor: serverDesc,
+        superDescriptor: 'Ljava/lang/Object;',
+        interfaces: ['Ljava/lang/Runnable;'],
+        sourceFile: 'WatchHttpServer.java',
+        fields: serverFieldSpecs,
+        methods: [
+          { name: '<init>', ret: 'V', params: ['Landroid/content/Context;', 'I'] },
+          { name: 'startServer', ret: 'V', params: [] },
+          { name: 'stopServer', ret: 'V', params: [] },
+          { name: 'run', ret: 'V', params: [] },
+          { name: 'handleClient', ret: 'V', params: ['Ljava/net/Socket;'] },
+          { name: 'serveAsset', ret: 'V', params: ['Ljava/io/OutputStream;', 'Ljava/lang/String;'] },
+          { name: 'writeJsonResponse', ret: 'V', params: ['Ljava/io/OutputStream;', 'Ljava/lang/String;'] },
+          { name: 'guessMime', ret: 'Ljava/lang/String;', params: ['Ljava/lang/String;'] },
+          { name: 'readStateJson', ret: 'Ljava/lang/String;', params: [] },
+          { name: 'writeStateJson', ret: 'Z', params: ['Ljava/lang/String;'] },
+          { name: 'buildLanIpsArray', ret: 'Lorg/json/JSONArray;', params: [] },
+          { name: 'buildHostInfoJson', ret: 'Ljava/lang/String;', params: [] },
+        ],
+      },
+    ],
+    extraStrings,
+    extraTypes,
+    extraFields,
+    extraMethods,
+  });
+
+  const { S, T, F, M } = tables;
+
+  // 1. PlatyPiCrashHandler
+  const crashInit = new DalvikAsm();
+  crashInit.invokeDirect(M('Ljava/lang/Object;', '<init>', []), [1]);
+  crashInit.iputObject(2, 1, F(crashHandlerDesc, 'ctx', 'Landroid/content/Context;'));
+  crashInit.iputObject(3, 1, F(crashHandlerDesc, 'prev', 'Ljava/lang/Thread$UncaughtExceptionHandler;'));
+  crashInit.returnVoid();
+
+  const crashUncaught = new DalvikAsm();
+  crashUncaught.tryStart();
+  crashUncaught.constString(0, S('PlatyPiWatch'));
+  crashUncaught.constString(1, S('FATAL uncaught Java exception'));
+  crashUncaught.invokeStatic(M('Landroid/util/Log;', 'e', ['Ljava/lang/String;', 'Ljava/lang/String;', 'Ljava/lang/Throwable;']), [0, 1, 7]);
+  crashUncaught.moveResult(2);
+  crashUncaught.igetObject(0, 5, F(crashHandlerDesc, 'ctx', 'Landroid/content/Context;'));
+  crashUncaught.ifEqz(0, 'delegate_prev');
+  crashUncaught.invokeVirtual(M('Landroid/content/Context;', 'getFilesDir', []), [0]);
+  crashUncaught.moveResultObject(0);
+  crashUncaught.ifEqz(0, 'delegate_prev');
+  crashUncaught.newInstance(1, T('Ljava/io/File;'));
+  crashUncaught.constString(2, S('platypi_watch_crash.txt'));
+  crashUncaught.invokeDirect(M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']), [1, 0, 2]);
+  crashUncaught.invokeStatic(M('Landroid/util/Log;', 'getStackTraceString', ['Ljava/lang/Throwable;']), [7]);
+  crashUncaught.moveResultObject(2);
+  crashUncaught.ifNez(2, 'has_trace');
+  crashUncaught.constString(2, S('Unknown crash'));
+  crashUncaught.label('has_trace');
+  crashUncaught.constString(3, S('UTF-8'));
+  crashUncaught.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [2, 3]);
+  crashUncaught.moveResultObject(2);
+  crashUncaught.newInstance(3, T('Ljava/io/FileOutputStream;'));
+  crashUncaught.invokeDirect(M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']), [3, 1]);
+  crashUncaught.invokeVirtual(M('Ljava/io/FileOutputStream;', 'write', ['[B']), [3, 2]);
+  crashUncaught.invokeVirtual(M('Ljava/io/FileOutputStream;', 'close', []), [3]);
+  crashUncaught.goto16('delegate_prev');
+  crashUncaught.label('crash_log_catch');
+  crashUncaught.tryEndJumpHandler('crash_log_catch');
+  crashUncaught.moveException(0);
+  crashUncaught.label('delegate_prev');
+  crashUncaught.tryStart();
+  crashUncaught.igetObject(0, 5, F(crashHandlerDesc, 'prev', 'Ljava/lang/Thread$UncaughtExceptionHandler;'));
+  crashUncaught.ifEqz(0, 'done_uncaught');
+  crashUncaught.invokeInterface(M('Ljava/lang/Thread$UncaughtExceptionHandler;', 'uncaughtException', ['Ljava/lang/Thread;', 'Ljava/lang/Throwable;']), [0, 6, 7]);
+  crashUncaught.label('done_uncaught');
+  crashUncaught.returnVoid();
+  crashUncaught.label('delegate_catch');
+  crashUncaught.tryEndJumpHandler('delegate_catch');
+  crashUncaught.moveException(0);
+  crashUncaught.returnVoid();
+
+  // 2. PlatyPiWebChromeClient
+  const chromeInit = new DalvikAsm();
+  chromeInit.invokeDirect(M('Landroid/webkit/WebChromeClient;', '<init>', []), [1]);
+  chromeInit.iputObject(2, 1, F(chromeClientDesc, 'activity', activityDesc));
+  chromeInit.returnVoid();
+
+  const chromeConsole = new DalvikAsm();
+  chromeConsole.const4(0, 1);
+  chromeConsole.returnVal(0);
+
+  // 3. PlatyPiWebViewClient
+  const wvcInit = new DalvikAsm();
+  wvcInit.invokeDirect(M('Landroid/webkit/WebViewClient;', '<init>', []), [1]);
+  wvcInit.iputObject(2, 1, F(webViewClientDesc, 'activity', activityDesc));
+  wvcInit.iputObject(3, 1, F(webViewClientDesc, 'fallbackUrl', 'Ljava/lang/String;'));
+  wvcInit.iput(4, 1, F(webViewClientDesc, 'renderRetryCount', 'I'));
+  wvcInit.returnVoid();
+
+  const wvcFinished = new DalvikAsm();
+  wvcFinished.invokeSuper(M('Landroid/webkit/WebViewClient;', 'onPageFinished', ['Landroid/webkit/WebView;', 'Ljava/lang/String;']), [0, 1, 2]);
+  wvcFinished.returnVoid();
+
+  const wvcErr = new DalvikAsm();
+  wvcErr.invokeSuper(M('Landroid/webkit/WebViewClient;', 'onReceivedError', ['Landroid/webkit/WebView;', 'Landroid/webkit/WebResourceRequest;', 'Landroid/webkit/WebResourceError;']), [0, 1, 2, 3]);
+  wvcErr.returnVoid();
+
+  const wvcGone = new DalvikAsm();
+  // regs=7: v0..v3 locals, v4(this), v5(wv), v6(detail)
+  wvcGone.tryStart();
+  wvcGone.constString(0, S('PlatyPiWatch'));
+  wvcGone.constString(1, S('WebView renderer process gone'));
+  wvcGone.invokeStatic(M('Landroid/util/Log;', 'w', ['Ljava/lang/String;', 'Ljava/lang/String;']), [0, 1]);
+  wvcGone.moveResult(0);
+  wvcGone.iget(0, 4, F(webViewClientDesc, 'renderRetryCount', 'I'));
+  wvcGone.const4(1, 2);
+  wvcGone.ifGe(0, 1, 'gone_done');
+  wvcGone.addIntLit8(0, 0, 1);
+  wvcGone.iput(0, 4, F(webViewClientDesc, 'renderRetryCount', 'I'));
+  wvcGone.igetObject(0, 4, F(webViewClientDesc, 'activity', activityDesc));
+  wvcGone.invokeVirtual(M(activityDesc, 'recoverWebViewSoftware', []), [0]);
+  wvcGone.moveResult(0);
+  wvcGone.const4(0, 1);
+  wvcGone.returnVal(0);
+  wvcGone.label('gone_catch');
+  wvcGone.tryEndJumpHandler('gone_catch');
+  wvcGone.moveException(0);
+  wvcGone.label('gone_done');
+  wvcGone.const4(0, 1);
+  wvcGone.returnVal(0);
+
+  // 4. WatchHttpServer
+  const srvInit = new DalvikAsm();
+  // regs=4: v0 local, v1(this), v2(ctx), v3(port)
+  srvInit.invokeDirect(M('Ljava/lang/Object;', '<init>', []), [1]);
+  srvInit.iputObject(2, 1, F(serverDesc, 'ctx', 'Landroid/content/Context;'));
+  srvInit.iput(3, 1, F(serverDesc, 'port', 'I'));
+  srvInit.const4(0, 0);
+  srvInit.iputBoolean(0, 1, F(serverDesc, 'running', 'Z'));
+  srvInit.constString(0, S(''));
+  srvInit.iputObject(0, 1, F(serverDesc, 'bindError', 'Ljava/lang/String;'));
+  srvInit.returnVoid();
+
+  const srvStart = new DalvikAsm();
+  // regs=5: v0..v3 locals, v4(this)
+  srvStart.igetBoolean(0, 4, F(serverDesc, 'running', 'Z'));
+  srvStart.ifNez(0, 'already_running');
+  srvStart.const4(0, 1);
+  srvStart.iputBoolean(0, 4, F(serverDesc, 'running', 'Z'));
+  srvStart.tryStart();
+  srvStart.newInstance(0, T('Ljava/lang/Thread;'));
+  srvStart.constString(1, S('PlatyPiWatchHttp'));
+  srvStart.invokeDirect(M('Ljava/lang/Thread;', '<init>', ['Ljava/lang/Runnable;', 'Ljava/lang/String;']), [0, 4, 1]);
+  srvStart.invokeVirtual(M('Ljava/lang/Thread;', 'start', []), [0]);
+  srvStart.returnVoid();
+  srvStart.label('start_catch');
+  srvStart.tryEndJumpHandler('start_catch');
+  srvStart.moveException(0);
+  srvStart.const4(1, 0);
+  srvStart.iputBoolean(1, 4, F(serverDesc, 'running', 'Z'));
+  srvStart.label('already_running');
+  srvStart.returnVoid();
+
+  const srvStop = new DalvikAsm();
+  // regs=4: v0..v2 locals, v3(this)
+  srvStop.const4(0, 0);
+  srvStop.iputBoolean(0, 3, F(serverDesc, 'running', 'Z'));
+  srvStop.tryStart();
+  srvStop.igetObject(0, 3, F(serverDesc, 'serverSocket', 'Ljava/net/ServerSocket;'));
+  srvStop.ifEqz(0, 'stop_done');
+  srvStop.invokeVirtual(M('Ljava/net/ServerSocket;', 'close', []), [0]);
+  srvStop.const4(0, 0);
+  srvStop.iputObject(0, 3, F(serverDesc, 'serverSocket', 'Ljava/net/ServerSocket;'));
+  srvStop.label('stop_done');
+  srvStop.returnVoid();
+  srvStop.label('stop_catch');
+  srvStop.tryEndJumpHandler('stop_catch');
+  srvStop.moveException(0);
+  srvStop.returnVoid();
+
+  const srvRun = new DalvikAsm();
+  // regs=6: v0..v4 locals, v5(this)
+  srvRun.tryStart();
+  srvRun.newInstance(0, T('Ljava/net/ServerSocket;'));
+  srvRun.invokeDirect(M('Ljava/net/ServerSocket;', '<init>', []), [0]);
+  srvRun.const4(1, 1);
+  srvRun.invokeVirtual(M('Ljava/net/ServerSocket;', 'setReuseAddress', ['Z']), [0, 1]);
+  srvRun.newInstance(1, T('Ljava/net/InetSocketAddress;'));
+  srvRun.iget(2, 5, F(serverDesc, 'port', 'I'));
+  srvRun.invokeDirect(M('Ljava/net/InetSocketAddress;', '<init>', ['I']), [1, 2]);
+  srvRun.invokeVirtual(M('Ljava/net/ServerSocket;', 'bind', ['Ljava/net/SocketAddress;']), [0, 1]);
+  srvRun.iputObject(0, 5, F(serverDesc, 'serverSocket', 'Ljava/net/ServerSocket;'));
+  srvRun.constString(1, S(''));
+  srvRun.iputObject(1, 5, F(serverDesc, 'bindError', 'Ljava/lang/String;'));
+  srvRun.label('accept_loop');
+  srvRun.igetBoolean(1, 5, F(serverDesc, 'running', 'Z'));
+  srvRun.ifEqz(1, 'run_done');
+  srvRun.invokeVirtual(M('Ljava/net/ServerSocket;', 'accept', []), [0]);
+  srvRun.moveResultObject(2);
+  srvRun.ifEqz(2, 'accept_loop');
+  srvRun.invokeVirtual(M(serverDesc, 'handleClient', ['Ljava/net/Socket;']), [5, 2]);
+  srvRun.goto16('accept_loop');
+  srvRun.label('run_done');
+  srvRun.returnVoid();
+  srvRun.label('run_catch');
+  srvRun.tryEndJumpHandler('run_catch');
+  srvRun.moveException(0);
+  srvRun.invokeVirtual(M('Ljava/lang/Throwable;', 'toString', []), [0]);
+  srvRun.moveResultObject(1);
+  srvRun.ifNez(1, 'has_bind_err');
+  srvRun.constString(1, S('Watch HTTP bind failed'));
+  srvRun.label('has_bind_err');
+  srvRun.iputObject(1, 5, F(serverDesc, 'bindError', 'Ljava/lang/String;'));
+  srvRun.const4(1, 0);
+  srvRun.iputBoolean(1, 5, F(serverDesc, 'running', 'Z'));
+  srvRun.returnVoid();
+
+  // readStateJson() -> String (regs=7, ins=1, outs=4)
+  const srvReadState = new DalvikAsm();
+  srvReadState.tryStart();
+  srvReadState.igetObject(0, 6, F(serverDesc, 'ctx', 'Landroid/content/Context;'));
+  srvReadState.ifEqz(0, 'default_state');
+  srvReadState.invokeVirtual(M('Landroid/content/Context;', 'getFilesDir', []), [0]);
+  srvReadState.moveResultObject(0);
+  srvReadState.ifEqz(0, 'default_state');
+  srvReadState.newInstance(1, T('Ljava/io/File;'));
+  srvReadState.constString(2, S('platypi_watch_state.json'));
+  srvReadState.invokeDirect(M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']), [1, 0, 2]);
+  srvReadState.invokeVirtual(M('Ljava/io/File;', 'exists', []), [1]);
+  srvReadState.moveResult(2);
+  srvReadState.ifEqz(2, 'default_state');
+  srvReadState.newInstance(2, T('Ljava/io/FileInputStream;'));
+  srvReadState.invokeDirect(M('Ljava/io/FileInputStream;', '<init>', ['Ljava/io/File;']), [2, 1]);
+  srvReadState.newInstance(3, T('Ljava/io/ByteArrayOutputStream;'));
+  srvReadState.invokeDirect(M('Ljava/io/ByteArrayOutputStream;', '<init>', []), [3]);
+  srvReadState.const16(4, 4096);
+  srvReadState.newArray(4, 4, T('[B'));
+  srvReadState.label('state_loop');
+  srvReadState.invokeVirtual(M('Ljava/io/FileInputStream;', 'read', ['[B']), [2, 4]);
+  srvReadState.moveResult(5);
+  srvReadState.ifLez(5, 'state_eof');
+  srvReadState.const4(0, 0);
+  srvReadState.invokeVirtual(M('Ljava/io/ByteArrayOutputStream;', 'write', ['[B', 'I', 'I']), [3, 4, 0, 5]);
+  srvReadState.goto16('state_loop');
+  srvReadState.label('state_eof');
+  srvReadState.invokeVirtual(M('Ljava/io/FileInputStream;', 'close', []), [2]);
+  srvReadState.constString(0, S('UTF-8'));
+  srvReadState.invokeVirtual(M('Ljava/io/ByteArrayOutputStream;', 'toString', ['Ljava/lang/String;']), [3, 0]);
+  srvReadState.moveResultObject(0);
+  srvReadState.returnObject(0);
+  srvReadState.label('read_state_catch');
+  srvReadState.tryEndJumpHandler('read_state_catch');
+  srvReadState.moveException(0);
+  srvReadState.label('default_state');
+  srvReadState.constString(0, S(defaultStateJson));
+  srvReadState.returnObject(0);
+
+  // writeStateJson(String json) -> boolean (regs=6, ins=2, outs=3)
+  const srvWriteState = new DalvikAsm();
+  srvWriteState.tryStart();
+  srvWriteState.ifEqz(5, 'write_fail');
+  srvWriteState.igetObject(0, 4, F(serverDesc, 'ctx', 'Landroid/content/Context;'));
+  srvWriteState.ifEqz(0, 'write_fail');
+  srvWriteState.invokeVirtual(M('Landroid/content/Context;', 'getFilesDir', []), [0]);
+  srvWriteState.moveResultObject(0);
+  srvWriteState.ifEqz(0, 'write_fail');
+  srvWriteState.newInstance(1, T('Ljava/io/File;'));
+  srvWriteState.constString(2, S('platypi_watch_state.json'));
+  srvWriteState.invokeDirect(M('Ljava/io/File;', '<init>', ['Ljava/io/File;', 'Ljava/lang/String;']), [1, 0, 2]);
+  srvWriteState.constString(2, S('UTF-8'));
+  srvWriteState.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [5, 2]);
+  srvWriteState.moveResultObject(2);
+  srvWriteState.newInstance(3, T('Ljava/io/FileOutputStream;'));
+  srvWriteState.invokeDirect(M('Ljava/io/FileOutputStream;', '<init>', ['Ljava/io/File;']), [3, 1]);
+  srvWriteState.invokeVirtual(M('Ljava/io/FileOutputStream;', 'write', ['[B']), [3, 2]);
+  srvWriteState.invokeVirtual(M('Ljava/io/FileOutputStream;', 'close', []), [3]);
+  srvWriteState.const4(0, 1);
+  srvWriteState.returnVal(0);
+  srvWriteState.label('write_catch');
+  srvWriteState.tryEndJumpHandler('write_catch');
+  srvWriteState.moveException(0);
+  srvWriteState.label('write_fail');
+  srvWriteState.const4(0, 0);
+  srvWriteState.returnVal(0);
+
+  // buildLanIpsArray() -> JSONArray (regs=7, ins=1, outs=2)
+  const srvLanIps = new DalvikAsm();
+  srvLanIps.newInstance(0, T('Lorg/json/JSONArray;'));
+  srvLanIps.invokeDirect(M('Lorg/json/JSONArray;', '<init>', []), [0]);
+  srvLanIps.tryStart();
+  srvLanIps.invokeStatic(M('Ljava/net/NetworkInterface;', 'getNetworkInterfaces', []), []);
+  srvLanIps.moveResultObject(1);
+  srvLanIps.ifEqz(1, 'ips_done');
+  srvLanIps.label('nif_loop');
+  srvLanIps.invokeInterface(M('Ljava/util/Enumeration;', 'hasMoreElements', []), [1]);
+  srvLanIps.moveResult(2);
+  srvLanIps.ifEqz(2, 'ips_done');
+  srvLanIps.invokeInterface(M('Ljava/util/Enumeration;', 'nextElement', []), [1]);
+  srvLanIps.moveResultObject(2);
+  srvLanIps.checkCast(2, T('Ljava/net/NetworkInterface;'));
+  srvLanIps.invokeVirtual(M('Ljava/net/NetworkInterface;', 'getInetAddresses', []), [2]);
+  srvLanIps.moveResultObject(2);
+  srvLanIps.ifEqz(2, 'nif_loop');
+  srvLanIps.label('addr_loop');
+  srvLanIps.invokeInterface(M('Ljava/util/Enumeration;', 'hasMoreElements', []), [2]);
+  srvLanIps.moveResult(3);
+  srvLanIps.ifEqz(3, 'nif_loop');
+  srvLanIps.invokeInterface(M('Ljava/util/Enumeration;', 'nextElement', []), [2]);
+  srvLanIps.moveResultObject(3);
+  srvLanIps.checkCast(3, T('Ljava/net/InetAddress;'));
+  srvLanIps.invokeVirtual(M('Ljava/net/InetAddress;', 'isLoopbackAddress', []), [3]);
+  srvLanIps.moveResult(4);
+  srvLanIps.ifNez(4, 'addr_loop');
+  srvLanIps.invokeVirtual(M('Ljava/net/InetAddress;', 'isLinkLocalAddress', []), [3]);
+  srvLanIps.moveResult(4);
+  srvLanIps.ifNez(4, 'addr_loop');
+  srvLanIps.instanceOf(4, 3, T('Ljava/net/Inet4Address;'));
+  srvLanIps.ifEqz(4, 'addr_loop');
+  srvLanIps.invokeVirtual(M('Ljava/net/InetAddress;', 'getHostAddress', []), [3]);
+  srvLanIps.moveResultObject(4);
+  srvLanIps.ifEqz(4, 'addr_loop');
+  srvLanIps.invokeVirtual(M('Lorg/json/JSONArray;', 'put', ['Ljava/lang/Object;']), [0, 4]);
+  srvLanIps.moveResultObject(5);
+  srvLanIps.goto16('addr_loop');
+  srvLanIps.label('ips_catch');
+  srvLanIps.tryEndJumpHandler('ips_catch');
+  srvLanIps.moveException(1);
+  srvLanIps.label('ips_done');
+  srvLanIps.returnObject(0);
+
+  // buildHostInfoJson() -> String (regs=11, ins=1, outs=3)
+  // v0..v9 locals, v10(this)
+  const srvHostInfo = new DalvikAsm();
+  srvHostInfo.tryStart();
+  srvHostInfo.invokeVirtual(M(serverDesc, 'buildLanIpsArray', []), [10]);
+  srvHostInfo.moveResultObject(0); // ips
+  srvHostInfo.newInstance(1, T('Lorg/json/JSONArray;'));
+  srvHostInfo.invokeDirect(M('Lorg/json/JSONArray;', '<init>', []), [1]); // pairingUrls
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONArray;', 'length', []), [0]);
+  srvHostInfo.moveResult(2); // count
+  srvHostInfo.const4(3, 0); // i
+  srvHostInfo.iget(4, 10, F(serverDesc, 'port', 'I')); // port
+  srvHostInfo.label('pair_loop');
+  srvHostInfo.ifGe(3, 2, 'pair_done');
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONArray;', 'optString', ['I']), [0, 3]);
+  srvHostInfo.moveResultObject(5); // ip
+  srvHostInfo.ifEqz(5, 'pair_next');
+  srvHostInfo.newInstance(6, T('Lorg/json/JSONObject;'));
+  srvHostInfo.invokeDirect(M('Lorg/json/JSONObject;', '<init>', []), [6]);
+  srvHostInfo.constString(7, S('label'));
+  srvHostInfo.constString(8, S('Galaxy Watch Wi-Fi'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(7, S('interfaceName'));
+  srvHostInfo.constString(8, S('wlan0'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(7, S('kind'));
+  srvHostInfo.constString(8, S('watch-wifi'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(7, S('address'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 5]);
+  srvHostInfo.moveResultObject(9);
+  // Build url = "http://" + ip + ":" + port + "/?touch=1"
+  srvHostInfo.newInstance(7, T('Ljava/lang/StringBuilder;'));
+  srvHostInfo.invokeDirect(M('Ljava/lang/StringBuilder;', '<init>', []), [7]);
+  srvHostInfo.constString(8, S('http://'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 5]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S(':'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['I']), [7, 4]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S('/?touch=1'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'toString', []), [7]);
+  srvHostInfo.moveResultObject(8);
+  srvHostInfo.constString(7, S('url'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 8]);
+  srvHostInfo.moveResultObject(9);
+  // Build pairUrl = "http://" + ip + ":" + port + "/?pair=1&host=" + ip + "&port=" + port + "&kind=galaxy-watch"
+  srvHostInfo.newInstance(7, T('Ljava/lang/StringBuilder;'));
+  srvHostInfo.invokeDirect(M('Ljava/lang/StringBuilder;', '<init>', []), [7]);
+  srvHostInfo.constString(8, S('http://'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 5]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S(':'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['I']), [7, 4]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S('/?pair=1&host='));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 5]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S('&port='));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['I']), [7, 4]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(8, S('&kind=galaxy-watch'));
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Ljava/lang/StringBuilder;', 'toString', []), [7]);
+  srvHostInfo.moveResultObject(8);
+  srvHostInfo.constString(7, S('pairUrl'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [6, 7, 8]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONArray;', 'put', ['Ljava/lang/Object;']), [1, 6]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.label('pair_next');
+  srvHostInfo.addIntLit8(3, 3, 1);
+  srvHostInfo.goto16('pair_loop');
+  srvHostInfo.label('pair_done');
+  // Root JSONObject
+  srvHostInfo.newInstance(5, T('Lorg/json/JSONObject;'));
+  srvHostInfo.invokeDirect(M('Lorg/json/JSONObject;', '<init>', []), [5]);
+  srvHostInfo.constString(6, S('ok'));
+  srvHostInfo.const4(7, 1);
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Z']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('running'));
+  srvHostInfo.igetBoolean(7, 10, F(serverDesc, 'running', 'Z'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Z']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('port'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'I']), [5, 6, 4]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('bindError'));
+  srvHostInfo.igetObject(7, 10, F(serverDesc, 'bindError', 'Ljava/lang/String;'));
+  srvHostInfo.ifNez(7, 'has_err_obj');
+  srvHostInfo.constString(7, S(''));
+  srvHostInfo.label('has_err_obj');
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('platform'));
+  srvHostInfo.constString(7, S('wearos'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('detectedOs'));
+  srvHostInfo.constString(7, S('galaxy-watch'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('defaultTargetKind'));
+  srvHostInfo.constString(7, S('galaxy-watch'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 7]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('ips'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 0]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.constString(6, S('pairingUrls'));
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'put', ['Ljava/lang/String;', 'Ljava/lang/Object;']), [5, 6, 1]);
+  srvHostInfo.moveResultObject(9);
+  srvHostInfo.invokeVirtual(M('Lorg/json/JSONObject;', 'toString', []), [5]);
+  srvHostInfo.moveResultObject(0);
+  srvHostInfo.returnObject(0);
+  srvHostInfo.label('hostinfo_catch');
+  srvHostInfo.tryEndJumpHandler('hostinfo_catch');
+  srvHostInfo.moveException(0);
+  srvHostInfo.constString(0, S(defaultHostInfoJson));
+  srvHostInfo.returnObject(0);
+
+  // guessMime(String path) -> String (regs=5, ins=2, outs=2: v0..v2 locals, v3(this), v4(path))
+  const srvGuessMime = new DalvikAsm();
+  const mimePairs: Array<[string, string]> = [
+    ['.html', 'text/html; charset=utf-8'],
+    ['.js', 'application/javascript; charset=utf-8'],
+    ['.css', 'text/css; charset=utf-8'],
+    ['.json', 'application/json; charset=utf-8'],
+    ['.png', 'image/png'],
+    ['.jpg', 'image/jpeg'],
+    ['.jpeg', 'image/jpeg'],
+    ['.svg', 'image/svg+xml'],
+    ['.ico', 'image/x-icon'],
+    ['.pdf', 'application/pdf'],
+  ];
+  srvGuessMime.invokeVirtual(M('Ljava/lang/String;', 'toLowerCase', []), [4]);
+  srvGuessMime.moveResultObject(0);
+  mimePairs.forEach(([ext, mime], idx) => {
+    const nextLbl = `mime_next_${idx}`;
+    srvGuessMime.constString(1, S(ext));
+    srvGuessMime.invokeVirtual(M('Ljava/lang/String;', 'endsWith', ['Ljava/lang/String;']), [0, 1]);
+    srvGuessMime.moveResult(2);
+    srvGuessMime.ifEqz(2, nextLbl);
+    srvGuessMime.constString(1, S(mime));
+    srvGuessMime.returnObject(1);
+    srvGuessMime.label(nextLbl);
+  });
+  srvGuessMime.constString(1, S('application/octet-stream'));
+  srvGuessMime.returnObject(1);
+
+  // writeJsonResponse(OutputStream out, String body) -> void (regs=7, ins=3, outs=2)
+  // v0..v3 locals, v4(this), v5(out), v6(body)
+  const srvWriteJson = new DalvikAsm();
+  srvWriteJson.tryStart();
+  srvWriteJson.constString(0, S('HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n'));
+  srvWriteJson.constString(1, S('UTF-8'));
+  srvWriteJson.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [0, 1]);
+  srvWriteJson.moveResultObject(0);
+  srvWriteJson.invokeVirtual(M('Ljava/io/OutputStream;', 'write', ['[B']), [5, 0]);
+  srvWriteJson.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [6, 1]);
+  srvWriteJson.moveResultObject(0);
+  srvWriteJson.invokeVirtual(M('Ljava/io/OutputStream;', 'write', ['[B']), [5, 0]);
+  srvWriteJson.invokeVirtual(M('Ljava/io/OutputStream;', 'flush', []), [5]);
+  srvWriteJson.label('wj_catch');
+  srvWriteJson.tryEndJumpHandler('wj_catch');
+  srvWriteJson.moveException(0);
+  srvWriteJson.returnVoid();
+
+  // serveAsset(OutputStream out, String reqPath) -> void (regs=10, ins=3, outs=4)
+  // v0..v6 locals, v7(this), v8(out), v9(reqPath)
+  const srvServeAsset = new DalvikAsm();
+  srvServeAsset.tryStart();
+  srvServeAsset.constString(0, S('/'));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [9, 0]);
+  srvServeAsset.moveResult(1);
+  srvServeAsset.ifNez(1, 'use_index');
+  srvServeAsset.constString(0, S('..'));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/String;', 'contains', ['Ljava/lang/CharSequence;']), [9, 0]);
+  srvServeAsset.moveResult(1);
+  srvServeAsset.ifNez(1, 'use_index');
+  srvServeAsset.constString(0, S('www'));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/String;', 'concat', ['Ljava/lang/String;']), [0, 9]);
+  srvServeAsset.moveResultObject(0); // relPath = "www" + reqPath
+  srvServeAsset.goto16('open_asset');
+  srvServeAsset.label('use_index');
+  srvServeAsset.constString(0, S('www/index.html'));
+  srvServeAsset.label('open_asset');
+  srvServeAsset.igetObject(1, 7, F(serverDesc, 'ctx', 'Landroid/content/Context;'));
+  srvServeAsset.invokeVirtual(M('Landroid/content/Context;', 'getAssets', []), [1]);
+  srvServeAsset.moveResultObject(1); // AssetManager
+  srvServeAsset.tryStart();
+  srvServeAsset.invokeVirtual(M('Landroid/content/res/AssetManager;', 'open', ['Ljava/lang/String;']), [1, 0]);
+  srvServeAsset.moveResultObject(2); // InputStream
+  srvServeAsset.goto16('write_asset_headers');
+  srvServeAsset.label('open_asset_catch');
+  srvServeAsset.tryEndJumpHandler('open_asset_catch');
+  srvServeAsset.moveException(3);
+  srvServeAsset.constString(0, S('www/index.html'));
+  srvServeAsset.invokeVirtual(M('Landroid/content/res/AssetManager;', 'open', ['Ljava/lang/String;']), [1, 0]);
+  srvServeAsset.moveResultObject(2);
+  srvServeAsset.label('write_asset_headers');
+  srvServeAsset.invokeVirtual(M(serverDesc, 'guessMime', ['Ljava/lang/String;']), [7, 0]);
+  srvServeAsset.moveResultObject(3); // mime
+  srvServeAsset.newInstance(4, T('Ljava/lang/StringBuilder;'));
+  srvServeAsset.invokeDirect(M('Ljava/lang/StringBuilder;', '<init>', []), [4]);
+  srvServeAsset.constString(5, S('HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: '));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [4, 5]);
+  srvServeAsset.moveResultObject(6);
+  srvServeAsset.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [4, 3]);
+  srvServeAsset.moveResultObject(6);
+  srvServeAsset.constString(5, S('\r\nConnection: close\r\n\r\n'));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/StringBuilder;', 'append', ['Ljava/lang/String;']), [4, 5]);
+  srvServeAsset.moveResultObject(6);
+  srvServeAsset.invokeVirtual(M('Ljava/lang/StringBuilder;', 'toString', []), [4]);
+  srvServeAsset.moveResultObject(4);
+  srvServeAsset.constString(5, S('UTF-8'));
+  srvServeAsset.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [4, 5]);
+  srvServeAsset.moveResultObject(4);
+  srvServeAsset.invokeVirtual(M('Ljava/io/OutputStream;', 'write', ['[B']), [8, 4]);
+  srvServeAsset.const16(4, 8192);
+  srvServeAsset.newArray(4, 4, T('[B'));
+  srvServeAsset.label('stream_loop');
+  srvServeAsset.invokeVirtual(M('Ljava/io/InputStream;', 'read', ['[B']), [2, 4]);
+  srvServeAsset.moveResult(5);
+  srvServeAsset.ifLez(5, 'stream_eof');
+  srvServeAsset.const4(6, 0);
+  srvServeAsset.invokeVirtual(M('Ljava/io/OutputStream;', 'write', ['[B', 'I', 'I']), [8, 4, 6, 5]);
+  srvServeAsset.goto16('stream_loop');
+  srvServeAsset.label('stream_eof');
+  srvServeAsset.invokeVirtual(M('Ljava/io/InputStream;', 'close', []), [2]);
+  srvServeAsset.invokeVirtual(M('Ljava/io/OutputStream;', 'flush', []), [8]);
+  srvServeAsset.label('asset_catch');
+  srvServeAsset.tryEndJumpHandler('asset_catch');
+  srvServeAsset.moveException(0);
+  srvServeAsset.returnVoid();
+
+  // handleClient(Socket sock) -> void (regs=13, ins=2, outs=4)
+  // v0..v10 locals, v11(this), v12(socket)
+  const srvHandleClient = new DalvikAsm();
+  srvHandleClient.tryStart();
+  srvHandleClient.invokeVirtual(M('Ljava/net/Socket;', 'getInputStream', []), [12]);
+  srvHandleClient.moveResultObject(0);
+  srvHandleClient.newInstance(1, T('Ljava/io/InputStreamReader;'));
+  srvHandleClient.invokeDirect(M('Ljava/io/InputStreamReader;', '<init>', ['Ljava/io/InputStream;']), [1, 0]);
+  srvHandleClient.newInstance(0, T('Ljava/io/BufferedReader;'));
+  srvHandleClient.invokeDirect(M('Ljava/io/BufferedReader;', '<init>', ['Ljava/io/Reader;']), [0, 1]); // v0 = reader
+  srvHandleClient.invokeVirtual(M('Ljava/io/BufferedReader;', 'readLine', []), [0]);
+  srvHandleClient.moveResultObject(1); // v1 = reqLine
+  srvHandleClient.ifEqz(1, 'hc_close');
+  srvHandleClient.constString(2, S(' '));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'split', ['Ljava/lang/String;']), [1, 2]);
+  srvHandleClient.moveResultObject(2); // v2 = parts[]
+  srvHandleClient.arrayLength(3, 2);
+  srvHandleClient.const4(4, 2);
+  srvHandleClient.ifLt(3, 4, 'hc_close');
+  srvHandleClient.const4(4, 0);
+  srvHandleClient.agetObject(1, 2, 4); // v1 = method
+  srvHandleClient.const4(4, 1);
+  srvHandleClient.agetObject(2, 2, 4); // v2 = rawTarget
+  srvHandleClient.const16(4, 63); // '?'
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'indexOf', ['I']), [2, 4]);
+  srvHandleClient.moveResult(3);
+  srvHandleClient.ifLtz(3, 'path_ready');
+  srvHandleClient.const4(4, 0);
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'substring', ['I', 'I']), [2, 4, 3]);
+  srvHandleClient.moveResultObject(2); // v2 = path
+  srvHandleClient.label('path_ready');
+  // Parse headers, track v3 = contentLen
+  srvHandleClient.const4(3, 0);
+  srvHandleClient.label('hdr_loop');
+  srvHandleClient.invokeVirtual(M('Ljava/io/BufferedReader;', 'readLine', []), [0]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.ifEqz(4, 'hdr_done');
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'length', []), [4]);
+  srvHandleClient.moveResult(5);
+  srvHandleClient.ifEqz(5, 'hdr_done');
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'toLowerCase', []), [4]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.constString(5, S('content-length:'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'startsWith', ['Ljava/lang/String;']), [4, 5]);
+  srvHandleClient.moveResult(5);
+  srvHandleClient.ifEqz(5, 'hdr_loop');
+  srvHandleClient.tryStart();
+  srvHandleClient.const16(5, 15);
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'substring', ['I']), [4, 5]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'trim', []), [4]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.invokeStatic(M('Ljava/lang/Integer;', 'parseInt', ['Ljava/lang/String;']), [4]);
+  srvHandleClient.moveResult(3);
+  srvHandleClient.const16(5, 16384);
+  srvHandleClient.ifLe(3, 5, 'len_clamp_done');
+  srvHandleClient.move(3, 5);
+  srvHandleClient.label('len_clamp_done');
+  srvHandleClient.goto16('hdr_loop');
+  srvHandleClient.label('cl_catch');
+  srvHandleClient.tryEndJumpHandler('cl_catch');
+  srvHandleClient.moveException(4);
+  srvHandleClient.goto16('hdr_loop');
+  srvHandleClient.label('hdr_done');
+  // out = new BufferedOutputStream(socket.getOutputStream())
+  srvHandleClient.invokeVirtual(M('Ljava/net/Socket;', 'getOutputStream', []), [12]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.newInstance(5, T('Ljava/io/BufferedOutputStream;'));
+  srvHandleClient.invokeDirect(M('Ljava/io/BufferedOutputStream;', '<init>', ['Ljava/io/OutputStream;']), [5, 4]); // v5 = out
+  // OPTIONS preflight
+  srvHandleClient.constString(4, S('OPTIONS'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [1, 4]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.ifEqz(6, 'chk_health');
+  srvHandleClient.constString(4, S('HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n'));
+  srvHandleClient.constString(6, S('UTF-8'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'getBytes', ['Ljava/lang/String;']), [4, 6]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.invokeVirtual(M('Ljava/io/OutputStream;', 'write', ['[B']), [5, 4]);
+  srvHandleClient.invokeVirtual(M('Ljava/io/OutputStream;', 'flush', []), [5]);
+  srvHandleClient.goto16('hc_close');
+  // /api/health
+  srvHandleClient.label('chk_health');
+  srvHandleClient.constString(4, S('/api/health'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [2, 4]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.ifEqz(6, 'chk_host_info');
+  srvHandleClient.constString(4, S(healthJson));
+  srvHandleClient.invokeVirtual(M(serverDesc, 'writeJsonResponse', ['Ljava/io/OutputStream;', 'Ljava/lang/String;']), [11, 5, 4]);
+  srvHandleClient.goto16('hc_close');
+  // /api/host-link/info
+  srvHandleClient.label('chk_host_info');
+  srvHandleClient.constString(4, S('/api/host-link/info'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [2, 4]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.ifEqz(6, 'chk_watch_state');
+  srvHandleClient.invokeVirtual(M(serverDesc, 'buildHostInfoJson', []), [11]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.invokeVirtual(M(serverDesc, 'writeJsonResponse', ['Ljava/io/OutputStream;', 'Ljava/lang/String;']), [11, 5, 4]);
+  srvHandleClient.goto16('hc_close');
+  // /api/watch/state
+  srvHandleClient.label('chk_watch_state');
+  srvHandleClient.constString(4, S('/api/watch/state'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [2, 4]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.ifEqz(6, 'serve_static');
+  srvHandleClient.constString(4, S('POST'));
+  srvHandleClient.invokeVirtual(M('Ljava/lang/String;', 'equals', ['Ljava/lang/Object;']), [1, 4]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.ifEqz(6, 'send_watch_state');
+  srvHandleClient.ifLez(3, 'send_watch_state');
+  srvHandleClient.newArray(4, 3, T('[C')); // char[contentLen]
+  srvHandleClient.const4(6, 0);
+  srvHandleClient.invokeVirtual(M('Ljava/io/BufferedReader;', 'read', ['[C', 'I', 'I']), [0, 4, 6, 3]);
+  srvHandleClient.moveResult(7);
+  srvHandleClient.ifLez(7, 'send_watch_state');
+  srvHandleClient.newInstance(8, T('Ljava/lang/String;'));
+  srvHandleClient.const4(6, 0);
+  srvHandleClient.invokeDirect(M('Ljava/lang/String;', '<init>', ['[C', 'I', 'I']), [8, 4, 6, 7]);
+  srvHandleClient.invokeVirtual(M(serverDesc, 'writeStateJson', ['Ljava/lang/String;']), [11, 8]);
+  srvHandleClient.moveResult(6);
+  srvHandleClient.label('send_watch_state');
+  srvHandleClient.invokeVirtual(M(serverDesc, 'readStateJson', []), [11]);
+  srvHandleClient.moveResultObject(4);
+  srvHandleClient.invokeVirtual(M(serverDesc, 'writeJsonResponse', ['Ljava/io/OutputStream;', 'Ljava/lang/String;']), [11, 5, 4]);
+  srvHandleClient.goto16('hc_close');
+  // Static assets
+  srvHandleClient.label('serve_static');
+  srvHandleClient.invokeVirtual(M(serverDesc, 'serveAsset', ['Ljava/io/OutputStream;', 'Ljava/lang/String;']), [11, 5, 2]);
+  srvHandleClient.goto16('hc_close');
+  srvHandleClient.label('hc_catch');
+  srvHandleClient.tryEndJumpHandler('hc_catch');
+  srvHandleClient.moveException(0);
+  srvHandleClient.label('hc_close');
+  srvHandleClient.tryStart();
+  srvHandleClient.invokeVirtual(M('Ljava/net/Socket;', 'close', []), [12]);
+  srvHandleClient.returnVoid();
+  srvHandleClient.label('close_catch');
+  srvHandleClient.tryEndJumpHandler('close_catch');
+  srvHandleClient.moveException(0);
+  srvHandleClient.returnVoid();
+
+  // 5. WatchBridge
+  const wbInit = new DalvikAsm();
+  wbInit.invokeDirect(M('Ljava/lang/Object;', '<init>', []), [1]);
+  wbInit.iputObject(2, 1, F(bridgeDesc, 'srv', serverDesc));
+  wbInit.returnVoid();
+
+  const wbGetHostInfo = new DalvikAsm();
+  wbGetHostInfo.igetObject(0, 1, F(bridgeDesc, 'srv', serverDesc));
+  wbGetHostInfo.invokeVirtual(M(serverDesc, 'buildHostInfoJson', []), [0]);
+  wbGetHostInfo.moveResultObject(0);
+  wbGetHostInfo.returnObject(0);
+
+  const wbGetState = new DalvikAsm();
+  wbGetState.igetObject(0, 1, F(bridgeDesc, 'srv', serverDesc));
+  wbGetState.invokeVirtual(M(serverDesc, 'readStateJson', []), [0]);
+  wbGetState.moveResultObject(0);
+  wbGetState.returnObject(0);
+
+  const wbSaveState = new DalvikAsm();
+  wbSaveState.igetObject(0, 1, F(bridgeDesc, 'srv', serverDesc));
+  wbSaveState.invokeVirtual(M(serverDesc, 'writeStateJson', ['Ljava/lang/String;']), [0, 2]);
+  wbSaveState.moveResult(0);
+  wbSaveState.returnVal(0);
+
+  const wbRestart = new DalvikAsm();
+  wbRestart.igetObject(0, 1, F(bridgeDesc, 'srv', serverDesc));
+  wbRestart.invokeVirtual(M(serverDesc, 'stopServer', []), [0]);
+  wbRestart.invokeVirtual(M(serverDesc, 'startServer', []), [0]);
+  wbRestart.const4(0, 1);
+  wbRestart.returnVal(0);
+
+  // 6. MainActivity
+  const mainInit = new DalvikAsm();
+  mainInit.invokeDirect(M('Landroid/app/Activity;', '<init>', []), [0]);
+  mainInit.returnVoid();
+
+  const mainInitWebView = new DalvikAsm();
+  // regs=8: v0..v4 locals, v5(this), v6(url), v7(softwareLayer)
+  mainInitWebView.tryStart();
+  mainInitWebView.newInstance(0, T('Landroid/webkit/WebView;'));
+  mainInitWebView.invokeDirect(M('Landroid/webkit/WebView;', '<init>', ['Landroid/content/Context;']), [0, 5]);
+  mainInitWebView.iputObject(0, 5, F(activityDesc, 'webView', 'Landroid/webkit/WebView;'));
+  mainInitWebView.const32(1, 0xff090c10);
+  mainInitWebView.invokeVirtual(M('Landroid/view/View;', 'setBackgroundColor', ['I']), [0, 1]);
+  mainInitWebView.ifEqz(7, 'skip_sw');
+  mainInitWebView.const4(1, 1);
+  mainInitWebView.const4(2, 0);
+  mainInitWebView.invokeVirtual(M('Landroid/view/View;', 'setLayerType', ['I', 'Landroid/graphics/Paint;']), [0, 1, 2]);
+  mainInitWebView.label('skip_sw');
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebView;', 'getSettings', []), [0]);
+  mainInitWebView.moveResultObject(1);
+  mainInitWebView.const4(2, 1);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setJavaScriptEnabled', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setDomStorageEnabled', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setDatabaseEnabled', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowFileAccess', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowContentAccess', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowFileAccessFromFileURLs', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setAllowUniversalAccessFromFileURLs', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setUseWideViewPort', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setLoadWithOverviewMode', ['Z']), [1, 2]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setLoadsImagesAutomatically', ['Z']), [1, 2]);
+  mainInitWebView.const4(2, 0);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebSettings;', 'setMixedContentMode', ['I']), [1, 2]);
+  mainInitWebView.sget(1, F('Landroid/os/Build$VERSION;', 'SDK_INT', 'I'));
+  mainInitWebView.const16(2, 26);
+  mainInitWebView.ifLt(1, 2, 'legacy_wvc');
+  mainInitWebView.newInstance(1, T(webViewClientDesc));
+  mainInitWebView.invokeDirect(M(webViewClientDesc, '<init>', [activityDesc, 'Ljava/lang/String;', 'I']), [1, 5, 6, 7]);
+  mainInitWebView.goto16('set_wvc');
+  mainInitWebView.label('legacy_wvc');
+  mainInitWebView.newInstance(1, T('Landroid/webkit/WebViewClient;'));
+  mainInitWebView.invokeDirect(M('Landroid/webkit/WebViewClient;', '<init>', []), [1]);
+  mainInitWebView.label('set_wvc');
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebView;', 'setWebViewClient', ['Landroid/webkit/WebViewClient;']), [0, 1]);
+  mainInitWebView.newInstance(1, T(chromeClientDesc));
+  mainInitWebView.invokeDirect(M(chromeClientDesc, '<init>', [activityDesc]), [1, 5]);
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebView;', 'setWebChromeClient', ['Landroid/webkit/WebChromeClient;']), [0, 1]);
+  mainInitWebView.invokeVirtual(M('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), [5, 0]);
+  mainInitWebView.invokeVirtual(M('Landroid/view/View;', 'requestFocus', []), [0]);
+  mainInitWebView.moveResult(1);
+  mainInitWebView.goto16('attach_bridge');
+  mainInitWebView.label('wv_catch');
+  mainInitWebView.tryEndJumpHandler('wv_catch');
+  mainInitWebView.moveException(0);
+  mainInitWebView.newInstance(1, T('Landroid/widget/TextView;'));
+  mainInitWebView.invokeDirect(M('Landroid/widget/TextView;', '<init>', ['Landroid/content/Context;']), [1, 5]);
+  mainInitWebView.const32(2, 0xff090c10);
+  mainInitWebView.invokeVirtual(M('Landroid/view/View;', 'setBackgroundColor', ['I']), [1, 2]);
+  mainInitWebView.const32(2, 0xffffffff);
+  mainInitWebView.invokeVirtual(M('Landroid/widget/TextView;', 'setTextColor', ['I']), [1, 2]);
+  mainInitWebView.constString(0, S('WebView initialization failed'));
+  mainInitWebView.invokeVirtual(M('Landroid/widget/TextView;', 'setText', ['Ljava/lang/CharSequence;']), [1, 0]);
+  mainInitWebView.invokeVirtual(M('Landroid/app/Activity;', 'setContentView', ['Landroid/view/View;']), [5, 1]);
+  mainInitWebView.const4(0, 0);
+  mainInitWebView.returnVal(0);
+
+  mainInitWebView.label('attach_bridge');
+  mainInitWebView.tryStart();
+  mainInitWebView.igetObject(1, 5, F(activityDesc, 'watchServer', serverDesc));
+  mainInitWebView.ifEqz(1, 'do_load');
+  mainInitWebView.newInstance(2, T(bridgeDesc));
+  mainInitWebView.invokeDirect(M(bridgeDesc, '<init>', [serverDesc]), [2, 1]);
+  mainInitWebView.constString(3, S('PlatyPiWatch'));
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebView;', 'addJavascriptInterface', ['Ljava/lang/Object;', 'Ljava/lang/String;']), [0, 2, 3]);
+  mainInitWebView.goto16('do_load');
+  mainInitWebView.label('bridge_catch');
+  mainInitWebView.tryEndJumpHandler('bridge_catch');
+  mainInitWebView.moveException(1);
+
+  mainInitWebView.label('do_load');
+  mainInitWebView.tryStart();
+  mainInitWebView.invokeVirtual(M('Landroid/webkit/WebView;', 'loadUrl', ['Ljava/lang/String;']), [0, 6]);
+  mainInitWebView.label('load_catch');
+  mainInitWebView.tryEndJumpHandler('load_catch');
+  mainInitWebView.moveException(1);
+  mainInitWebView.const4(0, 1);
+  mainInitWebView.returnVal(0);
+
+  const mainOnCreate = new DalvikAsm();
+  // regs=7: v0..v4 locals, v5(this), v6(bundle)
+  mainOnCreate.invokeSuper(M('Landroid/app/Activity;', 'onCreate', ['Landroid/os/Bundle;']), [5, 6]);
+  mainOnCreate.tryStart();
+  mainOnCreate.invokeVirtual(M('Landroid/app/Activity;', 'getWindow', []), [5]);
+  mainOnCreate.moveResultObject(0);
+  mainOnCreate.ifEqz(0, 'after_win');
+  mainOnCreate.const16(1, 0x80); // FLAG_KEEP_SCREEN_ON
+  mainOnCreate.invokeVirtual(M('Landroid/view/Window;', 'addFlags', ['I']), [0, 1]);
+  mainOnCreate.label('after_win');
+  mainOnCreate.invokeStatic(M('Ljava/lang/Thread;', 'getDefaultUncaughtExceptionHandler', []), []);
+  mainOnCreate.moveResultObject(0);
+  mainOnCreate.newInstance(1, T(crashHandlerDesc));
+  mainOnCreate.invokeDirect(M(crashHandlerDesc, '<init>', ['Landroid/content/Context;', 'Ljava/lang/Thread$UncaughtExceptionHandler;']), [1, 5, 0]);
+  mainOnCreate.invokeStatic(M('Ljava/lang/Thread;', 'setDefaultUncaughtExceptionHandler', ['Ljava/lang/Thread$UncaughtExceptionHandler;']), [1]);
+  mainOnCreate.label('oncreate_prep_catch');
+  mainOnCreate.tryEndJumpHandler('oncreate_prep_catch');
+  mainOnCreate.moveException(0);
+
+  // Start WatchHttpServer on port 3000
+  mainOnCreate.tryStart();
+  mainOnCreate.invokeVirtual(M('Landroid/content/Context;', 'getApplicationContext', []), [5]);
+  mainOnCreate.moveResultObject(0);
+  mainOnCreate.newInstance(1, T(serverDesc));
+  mainOnCreate.const16(2, hostPort);
+  mainOnCreate.invokeDirect(M(serverDesc, '<init>', ['Landroid/content/Context;', 'I']), [1, 0, 2]);
+  mainOnCreate.iputObject(1, 5, F(activityDesc, 'watchServer', serverDesc));
+  mainOnCreate.invokeVirtual(M(serverDesc, 'startServer', []), [1]);
+  mainOnCreate.label('srv_start_catch');
+  mainOnCreate.tryEndJumpHandler('srv_start_catch');
+  mainOnCreate.moveException(0);
+
+  mainOnCreate.const4(0, 0);
+  mainOnCreate.constString(1, S(targetUrl));
+  mainOnCreate.invokeVirtual(M(activityDesc, 'initWebView', ['Ljava/lang/String;', 'Z']), [5, 1, 0]);
+  mainOnCreate.moveResult(0);
+  mainOnCreate.returnVoid();
+
+  const mainRecoverSoftware = new DalvikAsm();
+  mainRecoverSoftware.constString(0, S(safeModeUrl));
+  mainRecoverSoftware.const4(1, 1);
+  mainRecoverSoftware.invokeVirtual(M(activityDesc, 'initWebView', ['Ljava/lang/String;', 'Z']), [4, 0, 1]);
+  mainRecoverSoftware.moveResult(0);
+  mainRecoverSoftware.returnVal(0);
+
+  const mainOnBack = new DalvikAsm();
+  mainOnBack.tryStart();
+  mainOnBack.igetObject(0, 2, F(activityDesc, 'webView', 'Landroid/webkit/WebView;'));
+  mainOnBack.ifEqz(0, 'super_back');
+  mainOnBack.invokeVirtual(M('Landroid/webkit/WebView;', 'canGoBack', []), [0]);
+  mainOnBack.moveResult(1);
+  mainOnBack.ifEqz(1, 'super_back');
+  mainOnBack.invokeVirtual(M('Landroid/webkit/WebView;', 'goBack', []), [0]);
+  mainOnBack.returnVoid();
+  mainOnBack.label('back_catch');
+  mainOnBack.tryEndJumpHandler('back_catch');
+  mainOnBack.moveException(0);
+  mainOnBack.label('super_back');
+  mainOnBack.invokeSuper(M('Landroid/app/Activity;', 'onBackPressed', []), [2]);
+  mainOnBack.returnVoid();
+
+  const mainOnDestroy = new DalvikAsm();
+  mainOnDestroy.invokeSuper(M('Landroid/app/Activity;', 'onDestroy', []), [3]);
+  mainOnDestroy.tryStart();
+  mainOnDestroy.igetObject(0, 3, F(activityDesc, 'watchServer', serverDesc));
+  mainOnDestroy.ifEqz(0, 'destroy_wv');
+  mainOnDestroy.invokeVirtual(M(serverDesc, 'stopServer', []), [0]);
+  mainOnDestroy.label('destroy_wv');
+  mainOnDestroy.igetObject(0, 3, F(activityDesc, 'webView', 'Landroid/webkit/WebView;'));
+  mainOnDestroy.ifEqz(0, 'destroy_done');
+  mainOnDestroy.const4(1, 0);
+  mainOnDestroy.iputObject(1, 3, F(activityDesc, 'webView', 'Landroid/webkit/WebView;'));
+  mainOnDestroy.invokeVirtual(M('Landroid/webkit/WebView;', 'stopLoading', []), [0]);
+  mainOnDestroy.invokeVirtual(M('Landroid/webkit/WebView;', 'destroy', []), [0]);
+  mainOnDestroy.label('destroy_done');
+  mainOnDestroy.returnVoid();
+  mainOnDestroy.label('destroy_catch');
+  mainOnDestroy.tryEndJumpHandler('destroy_catch');
+  mainOnDestroy.moveException(0);
+  mainOnDestroy.returnVoid();
+
+  const classes: DexClassSpec[] = [
+    {
+      descriptor: activityDesc,
+      superDescriptor: 'Landroid/app/Activity;',
+      accessFlags: 0x0001,
+      sourceFile: 'MainActivity.java',
+      fields: [
+        { name: 'safeModeBoot', type: 'Z', accessFlags: 0x0002 },
+        { name: 'watchServer', type: serverDesc, accessFlags: 0x0002 },
+        { name: 'webView', type: 'Landroid/webkit/WebView;', accessFlags: 0x0002 },
+      ],
+      directMethods: [
+        { name: '<init>', ret: 'V', params: [], accessFlags: 0x10001, code: mainInit.finalize(1, 1, 1) },
+      ],
+      virtualMethods: [
+        { name: 'initWebView', ret: 'Z', params: ['Ljava/lang/String;', 'Z'], accessFlags: 0x0001, code: mainInitWebView.finalize(8, 3, 4) },
+        { name: 'onCreate', ret: 'V', params: ['Landroid/os/Bundle;'], accessFlags: 0x0004, code: mainOnCreate.finalize(7, 2, 3) },
+        { name: 'recoverWebViewSoftware', ret: 'Z', params: [], accessFlags: 0x0001, code: mainRecoverSoftware.finalize(5, 1, 3) },
+        { name: 'onBackPressed', ret: 'V', params: [], accessFlags: 0x0001, code: mainOnBack.finalize(3, 1, 1) },
+        { name: 'onDestroy', ret: 'V', params: [], accessFlags: 0x0004, code: mainOnDestroy.finalize(4, 1, 1) },
+      ],
+    },
+    {
+      descriptor: crashHandlerDesc,
+      superDescriptor: 'Ljava/lang/Object;',
+      interfaces: ['Ljava/lang/Thread$UncaughtExceptionHandler;'],
+      accessFlags: 0x0001,
+      sourceFile: 'PlatyPiCrashHandler.java',
+      fields: [
+        { name: 'ctx', type: 'Landroid/content/Context;', accessFlags: 0x0002 },
+        { name: 'prev', type: 'Ljava/lang/Thread$UncaughtExceptionHandler;', accessFlags: 0x0002 },
+      ],
+      directMethods: [
+        {
+          name: '<init>',
+          ret: 'V',
+          params: ['Landroid/content/Context;', 'Ljava/lang/Thread$UncaughtExceptionHandler;'],
+          accessFlags: 0x10001,
+          code: crashInit.finalize(4, 3, 1),
+        },
+      ],
+      virtualMethods: [
+        {
+          name: 'uncaughtException',
+          ret: 'V',
+          params: ['Ljava/lang/Thread;', 'Ljava/lang/Throwable;'],
+          accessFlags: 0x0001,
+          code: crashUncaught.finalize(8, 3, 3),
+        },
+      ],
+    },
+    {
+      descriptor: chromeClientDesc,
+      superDescriptor: 'Landroid/webkit/WebChromeClient;',
+      accessFlags: 0x0001,
+      sourceFile: 'PlatyPiWebChromeClient.java',
+      fields: [{ name: 'activity', type: activityDesc, accessFlags: 0x0002 }],
+      directMethods: [
+        { name: '<init>', ret: 'V', params: [activityDesc], accessFlags: 0x10001, code: chromeInit.finalize(3, 2, 1) },
+      ],
+      virtualMethods: [
+        { name: 'onConsoleMessage', ret: 'Z', params: ['Landroid/webkit/ConsoleMessage;'], accessFlags: 0x0001, code: chromeConsole.finalize(2, 2, 0) },
+      ],
+    },
+    {
+      descriptor: webViewClientDesc,
+      superDescriptor: 'Landroid/webkit/WebViewClient;',
+      accessFlags: 0x0001,
+      sourceFile: 'PlatyPiWebViewClient.java',
+      fields: [
+        { name: 'activity', type: activityDesc, accessFlags: 0x0002 },
+        { name: 'fallbackUrl', type: 'Ljava/lang/String;', accessFlags: 0x0002 },
+        { name: 'renderRetryCount', type: 'I', accessFlags: 0x0002 },
+      ],
+      directMethods: [
+        { name: '<init>', ret: 'V', params: [activityDesc, 'Ljava/lang/String;', 'I'], accessFlags: 0x10001, code: wvcInit.finalize(5, 4, 1) },
+      ],
+      virtualMethods: [
+        { name: 'onPageFinished', ret: 'V', params: ['Landroid/webkit/WebView;', 'Ljava/lang/String;'], accessFlags: 0x0001, code: wvcFinished.finalize(3, 3, 3) },
+        {
+          name: 'onReceivedError',
+          ret: 'V',
+          params: ['Landroid/webkit/WebView;', 'Landroid/webkit/WebResourceRequest;', 'Landroid/webkit/WebResourceError;'],
+          accessFlags: 0x0001,
+          code: wvcErr.finalize(4, 4, 4),
+        },
+        {
+          name: 'onRenderProcessGone',
+          ret: 'Z',
+          params: ['Landroid/webkit/WebView;', 'Landroid/webkit/RenderProcessGoneDetail;'],
+          accessFlags: 0x0001,
+          code: wvcGone.finalize(7, 3, 2),
+        },
+      ],
+    },
+    {
+      descriptor: bridgeDesc,
+      superDescriptor: 'Ljava/lang/Object;',
+      accessFlags: 0x0001,
+      sourceFile: 'WatchBridge.java',
+      fields: [{ name: 'srv', type: serverDesc, accessFlags: 0x0002 }],
+      directMethods: [
+        { name: '<init>', ret: 'V', params: [serverDesc], accessFlags: 0x10001, code: wbInit.finalize(3, 2, 1) },
+      ],
+      virtualMethods: [
+        {
+          name: 'getWatchHostInfo',
+          ret: 'Ljava/lang/String;',
+          params: [],
+          accessFlags: 0x0001,
+          runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          code: wbGetHostInfo.finalize(2, 1, 1),
+        },
+        {
+          name: 'getWatchStateJson',
+          ret: 'Ljava/lang/String;',
+          params: [],
+          accessFlags: 0x0001,
+          runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          code: wbGetState.finalize(2, 1, 1),
+        },
+        {
+          name: 'saveWatchStateJson',
+          ret: 'Z',
+          params: ['Ljava/lang/String;'],
+          accessFlags: 0x0001,
+          runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          code: wbSaveState.finalize(3, 2, 2),
+        },
+        {
+          name: 'restartHost',
+          ret: 'Z',
+          params: [],
+          accessFlags: 0x0001,
+          runtimeAnnotations: ['Landroid/webkit/JavascriptInterface;'],
+          code: wbRestart.finalize(2, 1, 1),
+        },
+      ],
+    },
+    {
+      descriptor: serverDesc,
+      superDescriptor: 'Ljava/lang/Object;',
+      interfaces: ['Ljava/lang/Runnable;'],
+      accessFlags: 0x0001,
+      sourceFile: 'WatchHttpServer.java',
+      fields: serverFieldSpecs,
+      directMethods: [
+        { name: '<init>', ret: 'V', params: ['Landroid/content/Context;', 'I'], accessFlags: 0x10001, code: srvInit.finalize(4, 3, 1) },
+      ],
+      virtualMethods: [
+        { name: 'startServer', ret: 'V', params: [], accessFlags: 0x0001, code: srvStart.finalize(5, 1, 3) },
+        { name: 'stopServer', ret: 'V', params: [], accessFlags: 0x0001, code: srvStop.finalize(4, 1, 1) },
+        { name: 'run', ret: 'V', params: [], accessFlags: 0x0001, code: srvRun.finalize(6, 1, 2) },
+        { name: 'handleClient', ret: 'V', params: ['Ljava/net/Socket;'], accessFlags: 0x0001, code: srvHandleClient.finalize(13, 2, 4) },
+        { name: 'serveAsset', ret: 'V', params: ['Ljava/io/OutputStream;', 'Ljava/lang/String;'], accessFlags: 0x0001, code: srvServeAsset.finalize(10, 3, 4) },
+        { name: 'writeJsonResponse', ret: 'V', params: ['Ljava/io/OutputStream;', 'Ljava/lang/String;'], accessFlags: 0x0001, code: srvWriteJson.finalize(7, 3, 2) },
+        { name: 'guessMime', ret: 'Ljava/lang/String;', params: ['Ljava/lang/String;'], accessFlags: 0x0001, code: srvGuessMime.finalize(5, 2, 2) },
+        { name: 'readStateJson', ret: 'Ljava/lang/String;', params: [], accessFlags: 0x0001, code: srvReadState.finalize(7, 1, 4) },
+        { name: 'writeStateJson', ret: 'Z', params: ['Ljava/lang/String;'], accessFlags: 0x0001, code: srvWriteState.finalize(6, 2, 3) },
+        { name: 'buildLanIpsArray', ret: 'Lorg/json/JSONArray;', params: [], accessFlags: 0x0001, code: srvLanIps.finalize(7, 1, 2) },
+        { name: 'buildHostInfoJson', ret: 'Ljava/lang/String;', params: [], accessFlags: 0x0001, code: srvHostInfo.finalize(11, 1, 3) },
       ],
     },
   ];

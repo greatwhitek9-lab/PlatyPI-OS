@@ -9,7 +9,7 @@ import { WiresharkNpcapPanel } from './WiresharkNpcapPanel';
 import { ContinuousWifiPanel } from './ContinuousWifiPanel';
 import { WifiDeauthDetectorPanel } from './WifiDeauthDetectorPanel';
 import { NrfSubGhzInspectorPanel } from './NrfSubGhzInspectorPanel';
-import { ContinuousWifiConfig, ContinuousWifiRecord } from '../utils/continuousWifiLogic';
+import { ContinuousWifiConfig, ContinuousWifiRecord, WifiBandId } from '../utils/continuousWifiLogic';
 
 interface CapturesLabProps {
   captures: CaptureRecord[];
@@ -24,6 +24,9 @@ interface CapturesLabProps {
   onChangeContinuousInterval: (sec: 5 | 10 | 15 | 30) => void;
   onToggleContinuousAutoSave: (checked: boolean) => void;
   onToggleContinuousCommand: (commandId: string) => void;
+  onToggleContinuousSweepBand?: (band: WifiBandId) => void;
+  onToggleContinuousPscOnly6Ghz?: (checked: boolean) => void;
+  onToggleContinuousIncludeDfs5Ghz?: (checked: boolean) => void;
   onManualContinuousSweep: () => void;
   onClearContinuousCollected: () => void;
   onSaveContinuousToCaptures: () => void;
@@ -44,6 +47,9 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
   onChangeContinuousInterval,
   onToggleContinuousAutoSave,
   onToggleContinuousCommand,
+  onToggleContinuousSweepBand,
+  onToggleContinuousPscOnly6Ghz,
+  onToggleContinuousIncludeDfs5Ghz,
   onManualContinuousSweep,
   onClearContinuousCollected,
   onSaveContinuousToCaptures,
@@ -182,6 +188,9 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
         onChangeInterval={onChangeContinuousInterval}
         onToggleAutoSave={onToggleContinuousAutoSave}
         onToggleCommand={onToggleContinuousCommand}
+        onToggleSweepBand={onToggleContinuousSweepBand}
+        onTogglePscOnly6Ghz={onToggleContinuousPscOnly6Ghz}
+        onToggleIncludeDfs5Ghz={onToggleContinuousIncludeDfs5Ghz}
         onManualSweep={onManualContinuousSweep}
         onClearCollected={onClearContinuousCollected}
         onSaveCollectedToCaptures={onSaveContinuousToCaptures}

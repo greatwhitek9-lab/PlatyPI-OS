@@ -32,6 +32,12 @@ import {
 } from '../utils/pi5PineappleEngine';
 import { SEC_LISTS_DATABASE } from '../utils/wordlistsDatabase';
 import { OpenWrtTravelRouterPanel } from './OpenWrtTravelRouterPanel';
+import {
+  buildWifiBandSweepPlan,
+  WIFI_BAND_ORDER,
+  WIFI_BAND_SPECS,
+  type WifiBandId,
+} from '../utils/continuousWifiLogic';
 
 interface Pi5PineapplePanelProps {
   activeCompanionName?: string;
@@ -45,12 +51,28 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
   const [activeSection, setActiveSection] = useState<'ap-lab' | 'travel-router'>('ap-lab');
   const [config, setConfig] = useState<PineappleConfigOptions>(DEFAULT_PINEAPPLE_CONFIG);
   const [activeAssetTab, setActiveAssetTab] = useState<
-    'setup' | 'hostapd' | 'dnsmasq' | 'network' | 'firewall' | 'karma' | 'wordlists'
+    'setup' | 'sweep' | 'hostapd' | 'dnsmasq' | 'network' | 'firewall' | 'karma' | 'wordlists'
   >('setup');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedWordlistId, setSelectedWordlistId] = useState<string>('rockyou');
 
   const assets = generateAllPineappleAssets(config);
+  const sweepPlan = buildWifiBandSweepPlan(config.sweepBands, {
+    pscOnly6Ghz: config.pscOnly6Ghz,
+    includeDfs5Ghz: config.includeDfs5Ghz,
+    interfaceName: config.interfaceName,
+  });
+
+  const handleToggleSweepBand = (band: WifiBandId) => {
+    setConfig((prev) => {
+      const exists = prev.sweepBands.includes(band);
+      if (exists && prev.sweepBands.length === 1) return prev;
+      const next = exists
+        ? prev.sweepBands.filter((b) => b !== band)
+        : WIFI_BAND_ORDER.filter((b) => b === band || prev.sweepBands.includes(b));
+      return { ...prev, sweepBands: next };
+    });
+  };
 
   const handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -272,18 +294,47 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#94A3B8] mb-1">
-                    Wi-Fi Channel
+                    Wi-Fi Channel (2.4 / 5 / 6 GHz)
                   </label>
                   <select
-                    value={config.channel}
-                    onChange={(e) => setConfig({ ...config, channel: Number(e.target.value) })}
+                    value={`${config.hwMode}:${config.channel}`}
+                    onChange={(e) => {
+                      const [modePart, chPart] = e.target.value.split(':');
+                      setConfig({
+                        ...config,
+                        hwMode: modePart as PineappleConfigOptions['hwMode'],
+                        channel: Number(chPart),
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-lg bg-[#111A29] border border-[#1E293B] text-sm text-white focus:outline-none focus:border-[#0284C7]"
                   >
-                    <option value={1}>Channel 1 (2.412 GHz)</option>
-                    <option value={6}>Channel 6 (2.437 GHz)</option>
-                    <option value={11}>Channel 11 (2.462 GHz)</option>
-                    <option value={36}>Channel 36 (5.180 GHz)</option>
-                    <option value={40}>Channel 40 (5.200 GHz)</option>
+                    <optgroup label="2.4 GHz">
+                      <option value="g:1">Ch 1 (2412 MHz)</option>
+                      <option value="g:6">Ch 6 (2437 MHz)</option>
+                      <option value="g:11">Ch 11 (2462 MHz)</option>
+                    </optgroup>
+                    <optgroup label="5 GHz (UNII-1 / UNII-3)">
+                      <option value="a:36">Ch 36 (5180 MHz)</option>
+                      <option value="a:40">Ch 40 (5200 MHz)</option>
+                      <option value="a:44">Ch 44 (5220 MHz)</option>
+                      <option value="a:48">Ch 48 (5240 MHz)</option>
+                      <option value="a:149">Ch 149 (5745 MHz)</option>
+                      <option value="a:153">Ch 153 (5765 MHz)</option>
+                      <option value="a:157">Ch 157 (5785 MHz)</option>
+                      <option value="a:161">Ch 161 (5805 MHz)</option>
+                      <option value="a:165">Ch 165 (5825 MHz)</option>
+                    </optgroup>
+                    <optgroup label="6 GHz Wi-Fi 6E (PSC)">
+                      <option value="ax6:5">Ch 5 (5975 MHz · PSC)</option>
+                      <option value="ax6:21">Ch 21 (6055 MHz · PSC)</option>
+                      <option value="ax6:37">Ch 37 (6135 MHz · PSC)</option>
+                      <option value="ax6:53">Ch 53 (6215 MHz · PSC)</option>
+                      <option value="ax6:69">Ch 69 (6295 MHz · PSC)</option>
+                      <option value="ax6:101">Ch 101 (6455 MHz · PSC)</option>
+                      <option value="ax6:149">Ch 149 (6695 MHz · PSC)</option>
+                      <option value="ax6:197">Ch 197 (6935 MHz · PSC)</option>
+                      <option value="ax6:229">Ch 229 (7095 MHz · PSC)</option>
+                    </optgroup>
                   </select>
                 </div>
 
@@ -298,6 +349,59 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
                     className="w-full px-3 py-2 rounded-lg bg-[#111A29] border border-[#1E293B] text-sm text-white focus:outline-none focus:border-[#0284C7]"
                     placeholder="192.168.42"
                   />
+                </div>
+              </div>
+
+              {/* OpenWrt Multi-Band Frequency Sweep Controls */}
+              <div className="pt-2 border-t border-[#1E293B] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#94A3B8]">
+                    Continuous Sweep Bands (OpenWrt)
+                  </span>
+                  <span className="text-[10px] font-mono text-[#7DD3FC]">
+                    {sweepPlan.frequenciesMhz.length} freq · ~{sweepPlan.estimatedDwellSec}s
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {WIFI_BAND_ORDER.map((bandId) => {
+                    const active = config.sweepBands.includes(bandId);
+                    return (
+                      <button
+                        key={bandId}
+                        type="button"
+                        aria-pressed={active}
+                        data-testid={`openwrt-sweep-band-${bandId}`}
+                        onClick={() => handleToggleSweepBand(bandId)}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-mono font-semibold border transition ${
+                          active
+                            ? 'bg-[#0284C7]/25 border-[#0284C7] text-[#7DD3FC]'
+                            : 'bg-[#111A29] border-[#1E293B] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {WIFI_BAND_SPECS[bandId].label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#CBD5E1]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.includeDfs5Ghz}
+                      onChange={(e) => setConfig({ ...config, includeDfs5Ghz: e.target.checked })}
+                      className="rounded accent-[#0284C7]"
+                    />
+                    5 GHz DFS (Ch 52–144)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.pscOnly6Ghz}
+                      onChange={(e) => setConfig({ ...config, pscOnly6Ghz: e.target.checked })}
+                      className="rounded accent-[#0284C7]"
+                    />
+                    6 GHz PSC Only
+                  </label>
                 </div>
               </div>
 
@@ -325,6 +429,7 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1E293B]">
             {[
               { id: 'setup', label: 'Deploy Script (.sh)', file: 'setup_pineapple_pi5.sh' },
+              { id: 'sweep', label: 'Band Sweep (.sh)', file: 'openwrt_band_sweep.sh' },
               { id: 'hostapd', label: 'hostapd.conf', file: 'hostapd.conf' },
               { id: 'dnsmasq', label: 'dnsmasq.conf', file: 'dnsmasq.conf' },
               { id: 'network', label: 'OpenWrt UCI', file: 'network' },
@@ -411,6 +516,7 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
                   <FileCode className="w-4 h-4 text-[#0284C7]" />
                   <span className="text-xs font-mono font-semibold text-[#94A3B8]">
                     {activeAssetTab === 'setup' && 'setup_platypi_openwrt.sh'}
+                    {activeAssetTab === 'sweep' && 'openwrt_5g_6g_band_sweep.sh'}
                     {activeAssetTab === 'hostapd' && '/etc/hostapd/hostapd.conf'}
                     {activeAssetTab === 'dnsmasq' && '/etc/dnsmasq.d/platypi-pineapple.conf'}
                     {activeAssetTab === 'network' && '/etc/config/network (UCI)'}
@@ -425,6 +531,8 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
                       const code =
                         activeAssetTab === 'setup'
                           ? assets.setupScriptSh
+                          : activeAssetTab === 'sweep'
+                          ? assets.bandSweepSh
                           : activeAssetTab === 'hostapd'
                           ? assets.hostapdConf
                           : activeAssetTab === 'dnsmasq'
@@ -456,6 +564,8 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
                       const filename =
                         activeAssetTab === 'setup'
                           ? 'setup_platypi_openwrt.sh'
+                          : activeAssetTab === 'sweep'
+                          ? 'openwrt_5g_6g_band_sweep.sh'
                           : activeAssetTab === 'hostapd'
                           ? 'hostapd.conf'
                           : activeAssetTab === 'dnsmasq'
@@ -468,6 +578,8 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
                       const content =
                         activeAssetTab === 'setup'
                           ? assets.setupScriptSh
+                          : activeAssetTab === 'sweep'
+                          ? assets.bandSweepSh
                           : activeAssetTab === 'hostapd'
                           ? assets.hostapdConf
                           : activeAssetTab === 'dnsmasq'
@@ -491,6 +603,7 @@ export const Pi5PineapplePanel: React.FC<Pi5PineapplePanelProps> = ({
               <div className="p-4 overflow-x-auto max-h-[500px] text-xs font-mono leading-relaxed text-[#CBD5E1]">
                 <pre>
                   {activeAssetTab === 'setup' && assets.setupScriptSh}
+                  {activeAssetTab === 'sweep' && assets.bandSweepSh}
                   {activeAssetTab === 'hostapd' && assets.hostapdConf}
                   {activeAssetTab === 'dnsmasq' && assets.dnsmasqConf}
                   {activeAssetTab === 'network' && assets.networkUci}

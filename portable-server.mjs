@@ -2023,6 +2023,126 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if ((method === 'GET' || method === 'POST') && pathname === '/api/gotchi/evolution-sync') {
+      const evoCandidates = [
+        path.resolve(__dirname, '..', 'gotchi-evolution-sync.json'),
+        path.resolve(__dirname, 'gotchi-evolution-sync.json'),
+      ];
+      const snapCandidates = [
+        path.resolve(__dirname, '..', 'platypi_usb_snapshot.json'),
+        path.resolve(__dirname, 'platypi_usb_snapshot.json'),
+      ];
+      const ALL_IDS = [
+        'platygotchi', 'koalagotchi', 'gatorgotchi', 'dingogotchi',
+        'echidnagotchi', 'wombatgotchi', 'tassiegotchi', 'cassogotchi', 'netgotchi',
+      ];
+      const readCurrentEvo = () => {
+        for (const p of evoCandidates) {
+          if (fs.existsSync(p)) {
+            try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch {}
+          }
+        }
+        for (const sp of snapCandidates) {
+          if (fs.existsSync(sp)) {
+            try {
+              const snap = JSON.parse(fs.readFileSync(sp, 'utf8'));
+              return {
+                schema: 'platypi-gotchi-evolution-sync-v1',
+                revision: 1,
+                updatedAt: snap.exportedAt || new Date().toISOString(),
+                lastSource: 'os-image',
+                lastDeviceLabel: 'PlatyPi OS Image',
+                activeCompanion: snap.activeCompanion || 'platygotchi',
+                unlockedStages: snap.unlockedStages || {},
+                companionXp: snap.companionXp || {},
+                vitals: snap.vitals || {},
+                stageUpdatedAt: {},
+              };
+            } catch {}
+          }
+        }
+        return {
+          schema: 'platypi-gotchi-evolution-sync-v1',
+          revision: 1,
+          updatedAt: new Date().toISOString(),
+          lastSource: 'os-image',
+          lastDeviceLabel: 'PlatyPi OS Image',
+          activeCompanion: 'platygotchi',
+          unlockedStages: Object.fromEntries(ALL_IDS.map((id) => [id, 1])),
+          companionXp: Object.fromEntries(ALL_IDS.map((id) => [id, 0])),
+          vitals: {},
+          stageUpdatedAt: {},
+        };
+      };
+      const mergeEvo = (localEnv, incomingEnv) => {
+        const nextStages = { ...(localEnv.unlockedStages || {}) };
+        const nextXp = { ...(localEnv.companionXp || {}) };
+        const nextVitals = { ...(localEnv.vitals || {}) };
+        let changed = false;
+        for (const id of ALL_IDS) {
+          const lS = Math.max(1, Math.min(6, Math.round(Number(nextStages[id] || 1))));
+          const rS = Math.max(1, Math.min(6, Math.round(Number((incomingEnv.unlockedStages || {})[id] || 1))));
+          nextStages[id] = Math.max(lS, rS);
+          if (rS > lS) changed = true;
+          const lX = Math.max(0, Math.round(Number(nextXp[id] || 0)));
+          const rX = Math.max(0, Math.round(Number((incomingEnv.companionXp || {})[id] || 0)));
+          nextXp[id] = Math.max(lX, rX);
+          if (rX > lX) changed = true;
+          const rv = (incomingEnv.vitals || {})[id];
+          if (rv && typeof rv === 'object') {
+            nextVitals[id] = {
+              energy: Math.max(0, Math.min(100, Math.round(Number(rv.energy ?? 80)))),
+              happiness: Math.max(0, Math.min(100, Math.round(Number(rv.happiness ?? 75)))),
+              bond: Math.max(Number((nextVitals[id] || {}).bond ?? 0), Math.min(100, Math.round(Number(rv.bond ?? 35)))),
+            };
+          }
+        }
+        return {
+          changed,
+          merged: {
+            schema: 'platypi-gotchi-evolution-sync-v1',
+            revision: Math.max(Number(localEnv.revision || 1), Number(incomingEnv.revision || 1)) + (changed ? 1 : 0),
+            updatedAt: new Date().toISOString(),
+            lastSource: incomingEnv.lastSource || 'os-image',
+            lastDeviceLabel: incomingEnv.lastDeviceLabel || 'PlatyPi OS Image',
+            activeCompanion: incomingEnv.activeCompanion || localEnv.activeCompanion || 'platygotchi',
+            unlockedStages: nextStages,
+            companionXp: nextXp,
+            vitals: nextVitals,
+            stageUpdatedAt: { ...(localEnv.stageUpdatedAt || {}), ...(incomingEnv.stageUpdatedAt || {}) },
+          },
+        };
+      };
+      if (method === 'GET') {
+        return sendJson(res, 200, { ok: true, source: 'os-image-portable', envelope: readCurrentEvo() });
+      }
+      try {
+        const body = await readJsonBody(req, 512 * 1024);
+        const incoming = body && body.envelope ? body.envelope : (body || {});
+        const localEnv = readCurrentEvo();
+        const { changed, merged } = mergeEvo(localEnv, incoming);
+        try {
+          fs.writeFileSync(evoCandidates[1], JSON.stringify(merged, null, 2), 'utf8');
+        } catch {}
+        for (const sp of snapCandidates) {
+          if (fs.existsSync(sp)) {
+            try {
+              const snap = JSON.parse(fs.readFileSync(sp, 'utf8'));
+              snap.unlockedStages = merged.unlockedStages;
+              snap.companionXp = merged.companionXp;
+              snap.activeCompanion = merged.activeCompanion;
+              snap.vitals = merged.vitals;
+              snap.exportedAt = merged.updatedAt;
+              fs.writeFileSync(sp, JSON.stringify(snap, null, 2), 'utf8');
+            } catch {}
+          }
+        }
+        return sendJson(res, 200, { ok: true, changed, source: 'os-image-portable', envelope: merged });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Invalid evolution sync payload.' });
+      }
+    }
+
     if (method === 'GET' && pathname === '/api/release/manifest') {
       const manifestCandidates = [
         path.resolve(__dirname, 'releases', 'release-manifest.json'),
@@ -2750,7 +2870,7 @@ const server = http.createServer(async (req, res) => {
         ['kali-exploit-venom-console', ['msfconsole', 'searchsploit', 'msfvenom']],
         ['kali-ad-wombat-mapper', ['nxc', 'bloodhound', 'responder', 'evil-winrm', 'smbclient']],
         ['kali-pivot-tunnel-burrow', ['socat', 'ncat', 'proxychains4', 'chisel']],
-        ['kali-wifi-air-prowler', ['kismet', 'wifite', 'reaver', 'bully', 'fern-wifi-cracker']],
+        ['kali-wifi-air-prowler', ['kismet', 'wifite', 'wifite2', 'wifite3', 'wifit3', 'reaver', 'bully', 'fern-wifi-cracker']],
         ['kali-sniff-koala-stealth', ['bettercap', 'ettercap', 'macchanger']],
         ['kali-rev-wombat-decompiler', ['objdump', 'readelf', 'strings', 'ghidra', 'gdb']],
         ['kali-rev-wombat-firmware', ['binwalk', 'r2', 'radare2', 'rizin']],
@@ -2762,7 +2882,8 @@ const server = http.createServer(async (req, res) => {
         ['kali-report-field-dossier', ['cherrytree', 'faraday-manage', 'setoolkit', 'gophish']],
         ['parrot-sandbox-koala-vault', ['firejail', 'aa-status', 'ufw']],
         ['parrot-anon-drop-vault', ['onionshare-cli', 'mat2', 'tor']],
-        ['parrot-airgeddon-prowler', ['airgeddon', 'wifite', 'pixiewps', 'iw']],
+        ['parrot-airgeddon-prowler', ['airgeddon', 'wifite', 'wifite2', 'wifite3', 'wifit3', 'pixiewps', 'iw']],
+        ['wifit3-native-windows', ['wifit3', 'wifit3-windows-x64.exe', 'wifite3']],
       ];
 
       const uniqueBins = Array.from(new Set(catalogProbeDefs.flatMap(([, bins]) => bins))).sort();
@@ -3309,7 +3430,8 @@ function listenWithFallback(port) {
   });
 
   server.listen(port, BIND_HOST, () => {
-    const appUrl = `http://localhost:${port}`;
+    const browserHost = BIND_HOST === '0.0.0.0' || BIND_HOST === '::' ? '127.0.0.1' : BIND_HOST;
+    const appUrl = `http://${browserHost}:${port}`;
     console.log('============================================================');
     console.log('  PlatyPi Portable Server ONLINE (Zero npm install!)');
     console.log(`  Listening on: ${BIND_HOST}:${port} (${appUrl})`);
@@ -3317,7 +3439,20 @@ function listenWithFallback(port) {
     console.log('============================================================');
     if (process.env.NO_OPEN !== '1') {
       if (process.platform === 'win32') {
-        execFile('cmd.exe', ['/c', 'start', '""', appUrl], () => {});
+        const child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', appUrl], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.on('error', () => {
+          execFile(
+            'cmd.exe',
+            ['/c', 'start', '', appUrl],
+            { windowsVerbatimArguments: true, windowsHide: true },
+            () => {}
+          );
+        });
+        child.unref();
       } else if (process.platform === 'darwin') {
         execFile('open', [appUrl], () => {});
       } else if (process.platform === 'android') {

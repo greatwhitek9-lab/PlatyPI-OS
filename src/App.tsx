@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardCopy,
   Cloud,
@@ -35,40 +35,67 @@ import {
   shouldEmitRadarWarningPulse,
   type SoundEffectsPreferences,
 } from './utils/soundEffectsEngine';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import type { PublicAiWalletSnapshot } from './utils/aiCoinWalletLogic';
-import { UrbanPoacherTokenModal } from './components/UrbanPoacherTokenModal';
+const UrbanPoacherTokenModal = lazyWithRetry(
+  () => import('./components/UrbanPoacherTokenModal').then((m) => ({ default: m.UrbanPoacherTokenModal })),
+  { exportName: 'UrbanPoacherTokenModal' }
+);
 import { TabErrorBoundary } from './components/TabErrorBoundary';
-const SystemControlCenter = lazy(() =>
-  import('./components/SystemControlCenter').then((m) => ({ default: m.SystemControlCenter }))
+const SystemControlCenter = lazyWithRetry(
+  () => import('./components/SystemControlCenter').then((m) => ({ default: m.SystemControlCenter })),
+  { exportName: 'SystemControlCenter' }
 );
-import { FirstBootWizardModal } from './components/FirstBootWizardModal';
-import {
-  PlatyPiToolsAndA11yModal,
-  type ToolsAndA11yModalTab,
-} from './components/PlatyPiToolsAndA11yModal';
+const FirstBootWizardModal = lazyWithRetry(
+  () => import('./components/FirstBootWizardModal').then((m) => ({ default: m.FirstBootWizardModal })),
+  { exportName: 'FirstBootWizardModal' }
+);
+const PlatyPiToolsAndA11yModal = lazyWithRetry(
+  () => import('./components/PlatyPiToolsAndA11yModal').then((m) => ({ default: m.PlatyPiToolsAndA11yModal })),
+  { exportName: 'PlatyPiToolsAndA11yModal' }
+);
+import type { ToolsAndA11yModalTab } from './components/PlatyPiToolsAndA11yModal';
 import type { PendingKaliCliCommand } from './components/KaliTerminalLab';
-const CyberRangeMultiplayerLab = lazy(() =>
-  import('./components/CyberRangeMultiplayerLab').then((m) => ({ default: m.CyberRangeMultiplayerLab }))
+const CyberRangeMultiplayerLab = lazyWithRetry(
+  () => import('./components/CyberRangeMultiplayerLab').then((m) => ({ default: m.CyberRangeMultiplayerLab })),
+  { exportName: 'CyberRangeMultiplayerLab' }
 );
-const KaliTerminalLab = lazy(() =>
-  import('./components/KaliTerminalLab').then((m) => ({ default: m.KaliTerminalLab }))
+const KaliTerminalLab = lazyWithRetry(
+  () => import('./components/KaliTerminalLab').then((m) => ({ default: m.KaliTerminalLab })),
+  { exportName: 'KaliTerminalLab' }
 );
-const TorBrowserLab = lazy(() =>
-  import('./components/TorBrowserLab').then((m) => ({ default: m.TorBrowserLab }))
+const TorBrowserLab = lazyWithRetry(
+  () => import('./components/TorBrowserLab').then((m) => ({ default: m.TorBrowserLab })),
+  { exportName: 'TorBrowserLab' }
 );
-const DriverManagerLab = lazy(() =>
-  import('./components/DriverManagerLab').then((m) => ({ default: m.DriverManagerLab }))
+const DriverManagerLab = lazyWithRetry(
+  () => import('./components/DriverManagerLab').then((m) => ({ default: m.DriverManagerLab })),
+  { exportName: 'DriverManagerLab' }
 );
-const ToolsArsenalLab = lazy(() =>
-  import('./components/ToolsArsenalLab').then((m) => ({ default: m.ToolsArsenalLab }))
+const ToolsArsenalLab = lazyWithRetry(
+  () => import('./components/ToolsArsenalLab').then((m) => ({ default: m.ToolsArsenalLab })),
+  { exportName: 'ToolsArsenalLab' }
 );
-const Pi5PineapplePanel = lazy(() =>
-  import('./components/Pi5PineapplePanel').then((m) => ({ default: m.Pi5PineapplePanel }))
+const Pi5PineapplePanel = lazyWithRetry(
+  () => import('./components/Pi5PineapplePanel').then((m) => ({ default: m.Pi5PineapplePanel })),
+  { exportName: 'Pi5PineapplePanel' }
 );
-import { Pi5SshLinkModal } from './components/Pi5SshLinkModal';
-import { Pi5PhoneDisplayConsole } from './components/Pi5PhoneDisplayConsole';
-import { Pi5LiveScreenTakeover } from './components/Pi5LiveScreenTakeover';
-import { ScreenFitControlModal } from './components/ScreenFitControlModal';
+const Pi5SshLinkModal = lazyWithRetry(
+  () => import('./components/Pi5SshLinkModal').then((m) => ({ default: m.Pi5SshLinkModal })),
+  { exportName: 'Pi5SshLinkModal' }
+);
+const Pi5PhoneDisplayConsole = lazyWithRetry(
+  () => import('./components/Pi5PhoneDisplayConsole').then((m) => ({ default: m.Pi5PhoneDisplayConsole })),
+  { exportName: 'Pi5PhoneDisplayConsole' }
+);
+const Pi5LiveScreenTakeover = lazyWithRetry(
+  () => import('./components/Pi5LiveScreenTakeover').then((m) => ({ default: m.Pi5LiveScreenTakeover })),
+  { exportName: 'Pi5LiveScreenTakeover' }
+);
+const ScreenFitControlModal = lazyWithRetry(
+  () => import('./components/ScreenFitControlModal').then((m) => ({ default: m.ScreenFitControlModal })),
+  { exportName: 'ScreenFitControlModal' }
+);
 import { CyberBootSplashLock, type BootGateStage } from './components/CyberBootSplashLock';
 import {
   clearPersistentWorkspaceMemory,
@@ -125,6 +152,18 @@ import {
   validateCloudSyncCode,
   type CloudSyncProfile,
 } from './utils/cloudSyncEngine';
+import {
+  buildEvolutionSummaryDigest,
+  createInitialGotchiEvolutionEnvelope,
+  detectGotchiSyncDeviceSource,
+  formatCompanionStageBadge,
+  formatGotchiSyncSourceLabel,
+  GOTCHI_EVOLUTION_BROADCAST_CHANNEL,
+  type GotchiEvolutionSyncEnvelope,
+  type GotchiSyncDeviceSource,
+  mergeGotchiEvolutionEnvelopes,
+  PLATYPI_EVOLUTION_SYNC_STORAGE_KEY,
+} from './utils/gotchiEvolutionSyncEngine';
 import {
   createFullToolAccessPolicy,
   type PlatyPiToolSpec,
@@ -191,46 +230,87 @@ import {
 } from './utils/fieldOperationsEngine';
 import type { OperationWorkspaceSideEffect } from './components/FieldOperationRunner';
 import { getGotchiModule } from './core/gotchi/registry';
-import { Gotchi3DStage } from './components/Gotchi3DStage';
-const CapturesLab = lazy(() =>
-  import('./components/CapturesLab').then((m) => ({ default: m.CapturesLab }))
+const Gotchi3DStage = lazyWithRetry(
+  () => import('./components/Gotchi3DStage').then((m) => ({ default: m.Gotchi3DStage })),
+  { exportName: 'Gotchi3DStage' }
 );
-const BleAudioLab = lazy(() =>
-  import('./components/BleAudioLab').then((m) => ({ default: m.BleAudioLab }))
+const CapturesLab = lazyWithRetry(
+  () => import('./components/CapturesLab').then((m) => ({ default: m.CapturesLab })),
+  { exportName: 'CapturesLab' }
 );
-const DefenseLab = lazy(() =>
-  import('./components/DefenseLab').then((m) => ({ default: m.DefenseLab }))
+const BleAudioLab = lazyWithRetry(
+  () => import('./components/BleAudioLab').then((m) => ({ default: m.BleAudioLab })),
+  { exportName: 'BleAudioLab' }
 );
-const BugBountyLab = lazy(() =>
-  import('./components/BugBountyLab').then((m) => ({ default: m.BugBountyLab }))
+const DefenseLab = lazyWithRetry(
+  () => import('./components/DefenseLab').then((m) => ({ default: m.DefenseLab })),
+  { exportName: 'DefenseLab' }
 );
-const ScriptAssistantLab = lazy(() =>
-  import('./components/ScriptAssistantLab').then((m) => ({ default: m.ScriptAssistantLab }))
+const BugBountyLab = lazyWithRetry(
+  () => import('./components/BugBountyLab').then((m) => ({ default: m.BugBountyLab })),
+  { exportName: 'BugBountyLab' }
 );
-const UserGuideLab = lazy(() =>
-  import('./components/UserGuideLab').then((m) => ({ default: m.UserGuideLab }))
+const ScriptAssistantLab = lazyWithRetry(
+  () => import('./components/ScriptAssistantLab').then((m) => ({ default: m.ScriptAssistantLab })),
+  { exportName: 'ScriptAssistantLab' }
 );
-const TutorialsLab = lazy(() =>
-  import('./components/TutorialsLab').then((m) => ({ default: m.TutorialsLab }))
+const UserGuideLab = lazyWithRetry(
+  () => import('./components/UserGuideLab').then((m) => ({ default: m.UserGuideLab })),
+  { exportName: 'UserGuideLab' }
+);
+const TutorialsLab = lazyWithRetry(
+  () => import('./components/TutorialsLab').then((m) => ({ default: m.TutorialsLab })),
+  { exportName: 'TutorialsLab' }
 );
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
-const RadarSkymapLab = lazy(() =>
-  import('./components/RadarSkymapLab').then((m) => ({ default: m.RadarSkymapLab }))
+import { GotchiLiveFeedButton, GotchiLiveMonitorWindow } from './components/GotchiLiveMonitorWindow';
+import { HardwareManagerButton, HardwareManagerWindow } from './components/HardwareManagerWindow';
+import {
+  mergeDetectedAdaptersIntoInventory,
+  setHardwareManagerOpen,
+} from './utils/hardwareManagerLogic';
+import {
+  loadHardwareInventory,
+  saveHardwareInventory,
+} from './utils/hardwareInventoryEngine';
+import {
+  saveHardwareSetupStatus,
+  type HardwareAutoSetupResult,
+} from './utils/hardwareAutoSetupEngine';
+import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  startGotchiRun,
+} from './utils/gotchiLiveFeedEngine';
+const RadarSkymapLab = lazyWithRetry(
+  () => import('./components/RadarSkymapLab').then((m) => ({ default: m.RadarSkymapLab })),
+  { exportName: 'RadarSkymapLab' }
 );
-const WardriveKeysLab = lazy(() =>
-  import('./components/WardriveKeysLab').then((m) => ({ default: m.WardriveKeysLab }))
+const WardriveKeysLab = lazyWithRetry(
+  () => import('./components/WardriveKeysLab').then((m) => ({ default: m.WardriveKeysLab })),
+  { exportName: 'WardriveKeysLab' }
 );
-const DeviceImageStudio = lazy(() =>
-  import('./components/DeviceImageStudio').then((m) => ({ default: m.DeviceImageStudio }))
+const DeviceImageStudio = lazyWithRetry(
+  () => import('./components/DeviceImageStudio').then((m) => ({ default: m.DeviceImageStudio })),
+  { exportName: 'DeviceImageStudio' }
 );
-const HardwareInventoryLab = lazy(() =>
-  import('./components/HardwareInventoryLab').then((m) => ({ default: m.HardwareInventoryLab }))
+const HardwareInventoryLab = lazyWithRetry(
+  () => import('./components/HardwareInventoryLab').then((m) => ({ default: m.HardwareInventoryLab })),
+  { exportName: 'HardwareInventoryLab' }
 );
-const AkademiaLab = lazy(() =>
-  import('./components/AkademiaLab').then((m) => ({ default: m.AkademiaLab }))
+const AkademiaLab = lazyWithRetry(
+  () => import('./components/AkademiaLab').then((m) => ({ default: m.AkademiaLab })),
+  { exportName: 'AkademiaLab' }
 );
-import { CloudSyncModal } from './components/CloudSyncModal';
+const GalaxyWatchModeView = lazyWithRetry(
+  () => import('./components/GalaxyWatchModeView').then((m) => ({ default: m.GalaxyWatchModeView })),
+  { exportName: 'GalaxyWatchModeView' }
+);
+const CloudSyncModal = lazyWithRetry(
+  () => import('./components/CloudSyncModal').then((m) => ({ default: m.CloudSyncModal })),
+  { exportName: 'CloudSyncModal' }
+);
 import {
   CONTINUOUS_WIFI_STORAGE_KEY,
   ContinuousWifiConfig,
@@ -239,6 +319,8 @@ import {
   mergeContinuousWifiSweep,
   parsePersistedContinuousState,
   togglePersistentCommandId,
+  WIFI_BAND_ORDER,
+  WifiBandId,
 } from './utils/continuousWifiLogic';
 import {
   DetectedOsAdapter,
@@ -436,7 +518,27 @@ export default function App() {
     setEphemeralMemorySessionOverride(cfg.persistentMemoryEnabled);
     return isPersistentMemoryActive(cfg);
   });
+  const [watchModeActive, setWatchModeActive] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('watch') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [bootGateStage, setBootGateStage] = useState<BootGateStage>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('watch') === '1') {
+          return 'ready';
+        }
+        if (params.get('autostart') === '1') {
+          return desktopSecurity.passwordProtectEnabled ? 'locked' : 'ready';
+        }
+      }
+    } catch {
+      // ignore
+    }
     const cfg = desktopSecurity;
     if (cfg.bootSplashEnabled) return 'splash';
     if (cfg.passwordProtectEnabled) return 'locked';
@@ -546,6 +648,26 @@ export default function App() {
   const [unlockedStages, setUnlockedStages] = useState<Record<CompanionId, EvolutionStageNumber>>(
     mergeCompanionRecord(INITIAL_UNLOCKED_STAGES, restored?.unlockedStages)
   );
+  const [evolutionSyncStatus, setEvolutionSyncStatus] = useState<{
+    syncing: boolean;
+    lastSyncedAt: string | null;
+    lastSource: GotchiSyncDeviceSource;
+    lastDeviceLabel: string;
+    lastMessage: string;
+  }>(() => {
+    const detected = detectGotchiSyncDeviceSource();
+    return {
+      syncing: false,
+      lastSyncedAt: null,
+      lastSource: detected.source,
+      lastDeviceLabel: detected.deviceLabel,
+      lastMessage: 'Evolution sync ready across Android Phone, Galaxy Watch, and OS Images.',
+    };
+  });
+  const evolutionRevisionRef = useRef<number>(1);
+  const lastPushedEvoDigestRef = useRef<string>('');
+  const hostLinkSocketRef = useRef<WebSocket | null>(null);
+  const evoBroadcastRef = useRef<BroadcastChannel | null>(null);
   const [appearances, setAppearances] = useState<Record<CompanionId, GotchiAppearance>>(() => {
     if (restored?.appearances) {
       return mergeCompanionRecord(DEFAULT_GOTCHI_APPEARANCES, restored.appearances);
@@ -877,6 +999,24 @@ export default function App() {
     window.scrollTo(0, 0);
   }, [activeTab]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import('./components/Gotchi3DStage').catch(() => {
+        // Handled lazily with retry if user opens Cockpit
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import('./components/Gotchi3DStage').catch(() => {
+        // Handled lazily with retry if user opens Cockpit
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Gentle live Tamagotchi vital tick (every 25s subtle decay so care stays meaningful)
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -1012,7 +1152,11 @@ export default function App() {
       'data-strong-focus',
       a11yPrefs.strongFocus ? 'on' : 'off'
     );
-  }, [isTouchModeActive, touchProfile.panelSize, a11yPrefs]);
+    const baseTextPercent =
+      a11yPrefs.textScale === 'xlarge' ? 125 : a11yPrefs.textScale === 'large' ? 112.5 : 100;
+    document.documentElement.style.fontSize =
+      effectiveScale !== 1.0 ? `${(baseTextPercent * effectiveScale).toFixed(2)}%` : '';
+  }, [isTouchModeActive, touchProfile.panelSize, a11yPrefs, effectiveScale]);
 
   useEffect(() => {
     return () => {
@@ -1525,7 +1669,13 @@ export default function App() {
       const rawKind = resolveHostLinkTargetKind(sp.get('kind'));
       const rawPort = clampPort(sp.get('port'), 3000);
       const defaultUser =
-        rawKind === 'windows' ? 'Administrator' : rawKind === 'linux' ? 'kali' : 'platypi';
+        rawKind === 'windows'
+          ? 'Administrator'
+          : rawKind === 'linux'
+            ? 'kali'
+            : rawKind === 'galaxy-watch'
+              ? 'watch'
+              : 'platypi';
       handleUpdatePi5SshConfig({
         targetKind: rawKind,
         host: rawHost,
@@ -1568,6 +1718,7 @@ export default function App() {
     let pingTimer: number | null = null;
     try {
       socket = new WebSocket(wsUrl);
+      hostLinkSocketRef.current = socket;
       socket.onopen = () => {
         if (closed || !socket) return;
         try {
@@ -1598,9 +1749,14 @@ export default function App() {
           const msg = JSON.parse(String(evt.data || '{}')) as {
             type?: string;
             companionCount?: number;
+            envelope?: GotchiEvolutionSyncEnvelope;
           };
           if (msg.type === 'host-link:state' && typeof msg.companionCount === 'number') {
             setHostCompanionCount(msg.companionCount);
+          } else if (msg.type === 'gotchi:evolution-sync' && msg.envelope) {
+            window.dispatchEvent(
+              new CustomEvent('platypi:incoming-evolution-sync', { detail: msg.envelope })
+            );
           }
         } catch {
           // Ignore malformed ws frame
@@ -1615,6 +1771,9 @@ export default function App() {
 
     return () => {
       closed = true;
+      if (hostLinkSocketRef.current === socket) {
+        hostLinkSocketRef.current = null;
+      }
       if (pingTimer !== null) window.clearInterval(pingTimer);
       if (socket) {
         try {
@@ -1829,6 +1988,78 @@ export default function App() {
     permissionPolicy,
     recentLog,
   ]);
+
+  // Global Hardware Hotplug & Auto-Detection Engine
+  // Automatically detects plugged-in external Wi-Fi, BLE, SDR, GPS, or serial adapters,
+  // syncs them into the Hardware Checklist, and pops open the Hardware Manager Window.
+  useEffect(() => {
+    let isPolling = false;
+
+    const performHardwareScan = async () => {
+      if (isPolling) return;
+      isPolling = true;
+      try {
+        const resp = await fetch('/api/hardware/scan');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data?.ok && Array.isArray(data.attached)) {
+          const attached = data.attached as HardwareAutoSetupResult[];
+          if (attached.length > 0) {
+            const currentInv = loadHardwareInventory();
+            const { updatedInventory, newlyAddedItems } = mergeDetectedAdaptersIntoInventory(
+              currentInv,
+              attached
+            );
+
+            for (const res of attached) {
+              saveHardwareSetupStatus(res);
+            }
+
+            if (newlyAddedItems.length > 0) {
+              saveHardwareInventory(updatedInventory);
+              const names = newlyAddedItems.map((i) => i.name).join(', ');
+              setRecentLog(`⚡ Hotplug detected: ${names} added to Hardware Checklist.`);
+              setHardwareManagerOpen(true, newlyAddedItems[0].id, { isAutoOpened: true });
+            }
+          }
+        }
+      } catch {
+        // Dev server / offline fallback
+      } finally {
+        isPolling = false;
+      }
+    };
+
+    void performHardwareScan();
+    const interval = window.setInterval(performHardwareScan, 5500);
+    const onFocus = () => void performHardwareScan();
+    window.addEventListener('focus', onFocus);
+
+    const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & {
+      usb?: {
+        addEventListener: (type: 'connect' | 'disconnect', listener: () => void) => void;
+        removeEventListener: (type: 'connect' | 'disconnect', listener: () => void) => void;
+      };
+    }) : undefined;
+
+    const onUsbHotplug = () => {
+      void performHardwareScan();
+    };
+
+    if (nav?.usb?.addEventListener) {
+      nav.usb.addEventListener('connect', onUsbHotplug);
+      nav.usb.addEventListener('disconnect', onUsbHotplug);
+    }
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      if (nav?.usb?.removeEventListener) {
+        nav.usb.removeEventListener('connect', onUsbHotplug);
+        nav.usb.removeEventListener('disconnect', onUsbHotplug);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-cp-theme', cyberThemeId);
@@ -2204,20 +2435,49 @@ export default function App() {
     }
   }, [continuousConfig, continuousRecords, continuousSweepCount, canPersistWorkspace]);
 
-  const runLiveWifiSweep = useCallback(async () => {
+  const runLiveWifiSweep = useCallback(async (opts?: { autoOpen?: boolean }) => {
     if (sweepInFlightRef.current) return;
     sweepInFlightRef.current = true;
     setContinuousIsSweeping(true);
     const nowIso = new Date().toISOString();
+    const activeBands = continuousConfigRef.current.sweepBands ?? WIFI_BAND_ORDER;
+    const scanUrl = `/api/live/wifi-scan?bands=${encodeURIComponent(activeBands.join(','))}`;
+    const runId = startGotchiRun({
+      title: 'Continuous Wi-Fi Band Sweep',
+      mode: 'continuous',
+      gotchiName: 'Platygotchi',
+      toolName: 'Continuous Wi-Fi Collector',
+      command: `GET ${scanUrl}`,
+      plainEnglishStep: formatPlainEnglishStep(
+        'Platygotchi',
+        'Continuous Wi-Fi Collector',
+        'sweeping live wireless bands',
+        activeBands.join(', ')
+      ),
+      input: {
+        sweepBands: activeBands,
+        pscOnly6Ghz: continuousConfigRef.current.pscOnly6Ghz,
+        includeDfs5Ghz: continuousConfigRef.current.includeDfs5Ghz,
+        intervalSec: continuousConfigRef.current.intervalSec,
+      },
+      progressTotal: 1,
+      autoOpen: opts?.autoOpen ?? false,
+    });
     try {
-      const res = await fetch('/api/live/wifi-scan');
+      const res = await fetch(scanUrl);
       const data = (await res.json()) as {
         hardwareAvailable?: boolean;
         detections?: LiveWifiDetectionInput[];
+        bandCounts?: Record<WifiBandId, number>;
         note?: string;
       };
       const incoming = Array.isArray(data.detections) ? data.detections : [];
-      const merged = mergeContinuousWifiSweep(continuousRecordsRef.current, incoming, nowIso);
+      const merged = mergeContinuousWifiSweep(
+        continuousRecordsRef.current,
+        incoming,
+        nowIso,
+        activeBands
+      );
       setContinuousRecords(merged.records);
       setContinuousSweepCount((c) => c + 1);
       setContinuousLastSweepIso(nowIso);
@@ -2269,15 +2529,29 @@ export default function App() {
         });
       }
 
-      setContinuousLastSweepNote(
+      const noteText =
         incoming.length > 0
           ? `Sweep collected ${incoming.length} live Wi-Fi BSSID(s) (${merged.newlyDiscovered.length} new · ${merged.captiveCount} open/captive flagged).`
-          : data.note || 'Sweep completed — no live host Wi-Fi radio detected (zero fake APs added).'
-      );
+          : data.note || 'Sweep completed — no live host Wi-Fi radio detected (zero fake APs added).';
+      setContinuousLastSweepNote(noteText);
+      finishGotchiRun(runId, {
+        status: incoming.length > 0 ? 'completed' : 'warning',
+        summary: noteText,
+        output: {
+          receivedCount: incoming.length,
+          newDiscoveries: merged.newlyDiscovered.length,
+          captiveFlagged: merged.captiveCount,
+          bandCounts: merged.bandCounts ?? data.bandCounts ?? null,
+        },
+      });
     } catch {
       setContinuousSweepCount((c) => c + 1);
       setContinuousLastSweepIso(nowIso);
       setContinuousLastSweepNote('Could not reach /api/live/wifi-scan on host backend.');
+      finishGotchiRun(runId, {
+        status: 'error',
+        summary: 'Platygotchi could not reach /api/live/wifi-scan on the host backend.',
+      });
     } finally {
       sweepInFlightRef.current = false;
       setContinuousIsSweeping(false);
@@ -2319,6 +2593,26 @@ export default function App() {
       ...prev,
       activeCommandIds: togglePersistentCommandId(prev.activeCommandIds, commandId),
     }));
+  };
+
+  const handleToggleContinuousSweepBand = (band: WifiBandId) => {
+    setContinuousConfig((prev) => {
+      const current = prev.sweepBands ?? WIFI_BAND_ORDER;
+      const exists = current.includes(band);
+      if (exists && current.length === 1) return prev;
+      const next = exists
+        ? current.filter((b) => b !== band)
+        : WIFI_BAND_ORDER.filter((b) => b === band || current.includes(b));
+      return { ...prev, sweepBands: next };
+    });
+  };
+
+  const handleToggleContinuousPscOnly6Ghz = (checked: boolean) => {
+    setContinuousConfig((prev) => ({ ...prev, pscOnly6Ghz: checked }));
+  };
+
+  const handleToggleContinuousIncludeDfs5Ghz = (checked: boolean) => {
+    setContinuousConfig((prev) => ({ ...prev, includeDfs5Ghz: checked }));
   };
 
   const handleClearContinuousCollected = () => {
@@ -3089,6 +3383,203 @@ export default function App() {
     handleUpdateCloudSyncProfile,
   ]);
 
+  // Unified Monotonic Gotchi Evolution Sync (Android Phone App <-> Galaxy Watch App <-> OS Images)
+  const applyIncomingEvolutionEnvelope = useCallback(
+    (incomingEnv: GotchiEvolutionSyncEnvelope, originLabel?: string) => {
+      const detected = detectGotchiSyncDeviceSource();
+      const localEnv = createInitialGotchiEvolutionEnvelope({
+        activeCompanion,
+        unlockedStages,
+        companionXp,
+        vitals,
+        source: detected.source,
+        deviceLabel: detected.deviceLabel,
+        revision: evolutionRevisionRef.current,
+      });
+      const mergedRes = mergeGotchiEvolutionEnvelopes(localEnv, incomingEnv);
+      evolutionRevisionRef.current = mergedRes.merged.revision;
+      if (mergedRes.localUpdated) {
+        setUnlockedStages(mergedRes.merged.unlockedStages);
+        setCompanionXp(mergedRes.merged.companionXp);
+        setVitals(mergedRes.merged.vitals);
+        if (mergedRes.promotedCompanions.length > 0) {
+          const lead = mergedRes.promotedCompanions[0];
+          const badge = formatCompanionStageBadge(lead.companionId, lead.toStage);
+          const srcLabel = originLabel || formatGotchiSyncSourceLabel(incomingEnv.lastSource);
+          const msg = `Synced evolution from ${srcLabel}: ${badge}!`;
+          setRecentLog(msg);
+          setEvolutionSyncStatus({
+            syncing: false,
+            lastSyncedAt: new Date().toISOString(),
+            lastSource: incomingEnv.lastSource,
+            lastDeviceLabel: incomingEnv.lastDeviceLabel || srcLabel,
+            lastMessage: msg,
+          });
+          playSoundCue('evolution-unlock', soundPrefsRef.current);
+          return mergedRes;
+        }
+      }
+      setEvolutionSyncStatus((prev) => ({
+        ...prev,
+        syncing: false,
+        lastSyncedAt: new Date().toISOString(),
+        lastSource: mergedRes.merged.lastSource,
+        lastDeviceLabel: mergedRes.merged.lastDeviceLabel,
+        lastMessage: mergedRes.localUpdated
+          ? `Merged latest Gotchi XP & stats from ${originLabel || formatGotchiSyncSourceLabel(incomingEnv.lastSource)}.`
+          : prev.lastMessage,
+      }));
+      return mergedRes;
+    },
+    [activeCompanion, unlockedStages, companionXp, vitals]
+  );
+
+  const applyIncomingEvoRef = useRef(applyIncomingEvolutionEnvelope);
+  applyIncomingEvoRef.current = applyIncomingEvolutionEnvelope;
+
+  const pushGotchiEvolutionSync = useCallback(
+    async (opts?: { manual?: boolean; forcePullOnly?: boolean }) => {
+      const detected = detectGotchiSyncDeviceSource();
+      const localEnv = createInitialGotchiEvolutionEnvelope({
+        activeCompanion,
+        unlockedStages,
+        companionXp,
+        vitals,
+        source: detected.source,
+        deviceLabel: detected.deviceLabel,
+        revision: evolutionRevisionRef.current,
+      });
+      const digest = buildEvolutionSummaryDigest(localEnv);
+      if (!opts?.manual && !opts?.forcePullOnly && digest === lastPushedEvoDigestRef.current) {
+        return;
+      }
+
+      if (opts?.manual) {
+        setEvolutionSyncStatus((prev) => ({
+          ...prev,
+          syncing: true,
+          lastMessage: 'Syncing Gotchi evolutions across Phone, Watch & OS Images…',
+        }));
+      }
+
+      // Persist local copy for offline APK / cross-tab handoff
+      try {
+        window.localStorage.setItem(PLATYPI_EVOLUTION_SYNC_STORAGE_KEY, JSON.stringify(localEnv));
+      } catch {
+        // Ignore quota errors
+      }
+      try {
+        evoBroadcastRef.current?.postMessage({ type: 'gotchi:evolution-sync', envelope: localEnv });
+      } catch {
+        // Ignore broadcast error
+      }
+      if (
+        !opts?.forcePullOnly &&
+        hostLinkSocketRef.current &&
+        hostLinkSocketRef.current.readyState === WebSocket.OPEN
+      ) {
+        try {
+          hostLinkSocketRef.current.send(
+            JSON.stringify({ type: 'gotchi:evolution-sync', envelope: localEnv })
+          );
+        } catch {
+          // Ignore closing socket
+        }
+      }
+
+      try {
+        const endpointUrl = buildHybridApiUrl('/api/gotchi/evolution-sync', hybridConnectivity.apiBaseUrl);
+        const res = await fetch(endpointUrl, {
+          method: opts?.forcePullOnly ? 'GET' : 'POST',
+          headers: opts?.forcePullOnly ? undefined : { 'Content-Type': 'application/json' },
+          body: opts?.forcePullOnly ? undefined : JSON.stringify({ envelope: localEnv }),
+          cache: 'no-store',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as {
+          ok?: boolean;
+          envelope?: GotchiEvolutionSyncEnvelope;
+        };
+        if (data.ok && data.envelope) {
+          lastPushedEvoDigestRef.current = buildEvolutionSummaryDigest(data.envelope);
+          const mergedRes = applyIncomingEvoRef.current(
+            data.envelope,
+            formatGotchiSyncSourceLabel(data.envelope.lastSource)
+          );
+          if (opts?.manual && !mergedRes.localUpdated) {
+            setEvolutionSyncStatus({
+              syncing: false,
+              lastSyncedAt: new Date().toISOString(),
+              lastSource: data.envelope.lastSource,
+              lastDeviceLabel: data.envelope.lastDeviceLabel,
+              lastMessage: 'Evolutions synced across Android Phone, Galaxy Watch & OS Images.',
+            });
+          }
+        }
+      } catch {
+        if (opts?.manual) {
+          setEvolutionSyncStatus((prev) => ({
+            ...prev,
+            syncing: false,
+            lastMessage: 'Saved locally — reconnect to Phone, Watch, or Host :3000 to sync remotely.',
+          }));
+        }
+      }
+    },
+    [activeCompanion, unlockedStages, companionXp, vitals, hybridConnectivity.apiBaseUrl]
+  );
+
+  const pushEvoRef = useRef(pushGotchiEvolutionSync);
+  pushEvoRef.current = pushGotchiEvolutionSync;
+
+  // Listen for live WebSocket & BroadcastChannel evolution updates
+  useEffect(() => {
+    const onIncomingEvent = (e: Event) => {
+      const env = (e as CustomEvent<GotchiEvolutionSyncEnvelope>).detail;
+      if (env) applyIncomingEvoRef.current(env);
+    };
+    window.addEventListener('platypi:incoming-evolution-sync', onIncomingEvent);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(GOTCHI_EVOLUTION_BROADCAST_CHANNEL);
+        evoBroadcastRef.current = channel;
+        channel.onmessage = (evt) => {
+          const data = evt.data as { type?: string; envelope?: GotchiEvolutionSyncEnvelope };
+          if (data?.type === 'gotchi:evolution-sync' && data.envelope) {
+            applyIncomingEvoRef.current(data.envelope, 'Paired Tab / Watch');
+          }
+        };
+      } catch {
+        // Ignore BroadcastChannel restriction
+      }
+    }
+
+    // Initial pull + merge on startup
+    void pushEvoRef.current({ forcePullOnly: true });
+
+    return () => {
+      window.removeEventListener('platypi:incoming-evolution-sync', onIncomingEvent);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // ignore
+        }
+        evoBroadcastRef.current = null;
+      }
+    };
+  }, []);
+
+  // Auto-sync Gotchi evolutions whenever unlockedStages or companionXp updates
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void pushEvoRef.current({ manual: false });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [unlockedStages, companionXp, activeCompanion]);
+
   const handleLoadFromUsb = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -3233,6 +3724,46 @@ export default function App() {
     );
   }
 
+  if (watchModeActive) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#020617] text-slate-100 flex items-center justify-center p-6 text-sm">
+            Loading Galaxy Watch Mode...
+          </div>
+        }
+      >
+        <GalaxyWatchModeView
+          variant="standalone"
+          activeCompanion={activeCompanion}
+          companionXp={companionXp}
+          unlockedStages={unlockedStages}
+          vitals={vitals}
+          cooldowns={cooldowns}
+          onSelectCompanion={setActiveCompanion}
+          onCareAction={handleCareAction}
+          onAwardWatchXp={awardXp}
+          syncStatus={evolutionSyncStatus}
+          onTriggerEvolutionSync={() => void pushGotchiEvolutionSync({ manual: true })}
+          onExitWatchMode={() => {
+            setWatchModeActive(false);
+            try {
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has('watch')) {
+                  url.searchParams.delete('watch');
+                  window.history.replaceState({}, '', url.toString());
+                }
+              }
+            } catch {
+              // ignore
+            }
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   if (bootGateStage !== 'ready') {
     return (
       <CyberBootSplashLock
@@ -3270,7 +3801,6 @@ export default function App() {
       data-screen-fit={resolvedFit.activeMode}
       data-screen-scale={Math.round(effectiveScale * 100)}
       style={{
-        ...(effectiveScale !== 1.0 ? { zoom: effectiveScale } : {}),
         ...(screenFitPrefs.safeAreaPadding
           ? {
               paddingTop: 'max(env(safe-area-inset-top, 0px), 0px)',
@@ -3282,7 +3812,7 @@ export default function App() {
       }}
       className={`min-h-screen flex ${
         isLeftRail ? 'flex-col md:flex-row' : 'flex-col'
-      } cockpit-canvas text-[var(--cp-text)] overflow-x-hidden`}
+      } cockpit-canvas text-[var(--cp-text)] overflow-x-clip`}
     >
       {/* WCAG Skip-to-Main Link (visible on keyboard focus) */}
       <a
@@ -3509,6 +4039,11 @@ export default function App() {
                 <span className="hidden xl:inline">Lock</span>
               </button>
             )}
+            <GotchiLiveFeedButton variant="header" />
+            <HardwareManagerButton
+              variant="header"
+              onNavigateToChecklist={() => setActiveTab('hardware')}
+            />
             <button
               type="button"
               onClick={handleSaveToUsb}
@@ -4109,6 +4644,22 @@ export default function App() {
             key={activeTab}
             tabLabel={getNavTabLabel(activeTab)}
           >
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="bg-[#11161D] border border-[#222D3A] rounded-xl p-6 sm:p-8 space-y-4 animate-pulse"
+                >
+                  <div className="h-5 w-48 rounded bg-[#1E293B]" />
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
+                  </div>
+                </div>
+              }
+            >
             {activeTab === 'studio' && (
               <Gotchi3DStage
                 activeCompanion={activeCompanion}
@@ -4170,23 +4721,6 @@ export default function App() {
               />
             )}
 
-            <Suspense
-              fallback={
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="bg-[#11161D] border border-[#222D3A] rounded-xl p-6 sm:p-8 space-y-4 animate-pulse"
-                >
-                  <div className="h-5 w-48 rounded bg-[#1E293B]" />
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
-                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
-                    <div className="h-24 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
-                  </div>
-                  <div className="h-40 rounded-lg bg-[#0B0F14] border border-[#1E293B]" />
-                </div>
-              }
-            >
             {activeTab === 'tools' && (
               <ToolsArsenalLab
                 activeCompanion={activeCompanion}
@@ -4220,6 +4754,10 @@ export default function App() {
                 continuousIsSweeping={continuousIsSweeping}
                 onToggleContinuousEnabled={handleToggleContinuousEnabled}
                 onRunContinuousWifiSweep={() => void runLiveWifiSweep()}
+                continuousSweepBands={continuousConfig.sweepBands}
+                continuousPscOnly6Ghz={continuousConfig.pscOnly6Ghz}
+                continuousIncludeDfs5Ghz={continuousConfig.includeDfs5Ghz}
+                onToggleContinuousSweepBand={handleToggleContinuousSweepBand}
                 onOpenApiKeysPage={() => setActiveTab('api-keys')}
                 sharedFusedDetections={fusedDetections}
                 activeFusedGps={activeFusedGps}
@@ -4247,7 +4785,10 @@ export default function App() {
                 onChangeContinuousInterval={handleChangeContinuousInterval}
                 onToggleContinuousAutoSave={handleToggleContinuousAutoSave}
                 onToggleContinuousCommand={handleToggleContinuousCommand}
-                onManualContinuousSweep={() => void runLiveWifiSweep()}
+                onToggleContinuousSweepBand={handleToggleContinuousSweepBand}
+                onToggleContinuousPscOnly6Ghz={handleToggleContinuousPscOnly6Ghz}
+                onToggleContinuousIncludeDfs5Ghz={handleToggleContinuousIncludeDfs5Ghz}
+                onManualContinuousSweep={() => void runLiveWifiSweep({ autoOpen: true })}
                 onClearContinuousCollected={handleClearContinuousCollected}
                 onSaveContinuousToCaptures={handleSaveContinuousToCaptures}
               />
@@ -4439,6 +4980,17 @@ export default function App() {
                   setEvents((prev) => prev.map((e) => (e.id === 'evt-04' ? { ...e, resolved: true } : e)));
                   setUsbMessage(message);
                 }}
+                activeCompanion={activeCompanion}
+                companionXp={companionXp}
+                unlockedStages={unlockedStages}
+                vitals={vitals}
+                cooldowns={cooldowns}
+                onSelectCompanion={setActiveCompanion}
+                onCareAction={handleCareAction}
+                onAwardWatchXp={awardXp}
+                onOpenWatchMode={() => setWatchModeActive(true)}
+                syncStatus={evolutionSyncStatus}
+                onTriggerEvolutionSync={() => void pushGotchiEvolutionSync({ manual: true })}
               />
             )}
 
@@ -4514,6 +5066,13 @@ export default function App() {
               >
                 Accessibility (Alt+A)
               </button>
+              <span className="text-slate-600">·</span>
+              <GotchiLiveFeedButton variant="footer" />
+              <span className="text-slate-600">·</span>
+              <HardwareManagerButton
+                variant="footer"
+                onNavigateToChecklist={() => setActiveTab('hardware')}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
@@ -4605,152 +5164,183 @@ export default function App() {
         </footer>
       </div>
 
-      <FirstBootWizardModal
-        open={wizardOpen}
-        initialMode={installMode}
-        initialProfile={selectedProfile}
-        permissionPolicy={permissionPolicy}
-        onClose={() => setWizardOpen(false)}
-        onComplete={(cfg) => {
-          handleUpdateProfileSelection(cfg.installMode, cfg.profileId);
-          handleUpdatePermissions(cfg.permissionPolicy);
-          setWizardOpen(false);
-          setActiveTab('control-center');
-          setRecentLog(
-            `Saved PlatyPi OS 1.1 offline profile (${cfg.profileId}) for ${cfg.installMode} (${cfg.driveCapacityGb} GB drive).`
-          );
-        }}
-      />
+      <TabErrorBoundary tabLabel="Workspace Overlay">
+        <Suspense fallback={null}>
+          {wizardOpen && (
+            <FirstBootWizardModal
+              open={wizardOpen}
+              initialMode={installMode}
+              initialProfile={selectedProfile}
+              permissionPolicy={permissionPolicy}
+              onClose={() => setWizardOpen(false)}
+              onComplete={(cfg) => {
+                handleUpdateProfileSelection(cfg.installMode, cfg.profileId);
+                handleUpdatePermissions(cfg.permissionPolicy);
+                setWizardOpen(false);
+                setActiveTab('control-center');
+                setRecentLog(
+                  `Saved PlatyPi OS 1.1 offline profile (${cfg.profileId}) for ${cfg.installMode} (${cfg.driveCapacityGb} GB drive).`
+                );
+              }}
+            />
+          )}
 
-      <UrbanPoacherTokenModal
-        open={tokenModalOpen}
-        initialTab={tokenModalTab}
-        wallet={aiWallet}
-        onClose={() => setTokenModalOpen(false)}
-        onWalletUpdated={setAiWallet}
-      />
+          {tokenModalOpen && (
+            <UrbanPoacherTokenModal
+              open={tokenModalOpen}
+              initialTab={tokenModalTab}
+              wallet={aiWallet}
+              onClose={() => setTokenModalOpen(false)}
+              onWalletUpdated={setAiWallet}
+            />
+          )}
 
-      <PlatyPiToolsAndA11yModal
-        open={toolsModalOpen}
-        initialTab={toolsModalTab}
-        onClose={() => setToolsModalOpen(false)}
-        activeWorkspaceTab={activeTab}
-        onLaunchTool={handleLaunchToolFromHub}
-        permissionPolicy={permissionPolicy}
-        safeMode={safeMode}
-        onEnableFullToolAccess={handleEnableFullToolAccess}
-        onUpdatePermissions={handleUpdatePermissions}
-        a11yPrefs={a11yPrefs}
-        onUpdateA11yPrefs={handleUpdateA11yPrefs}
-        onAnnounce={announceToScreenReader}
-        onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
-      />
+          {toolsModalOpen && (
+            <PlatyPiToolsAndA11yModal
+              open={toolsModalOpen}
+              initialTab={toolsModalTab}
+              onClose={() => setToolsModalOpen(false)}
+              activeWorkspaceTab={activeTab}
+              onLaunchTool={handleLaunchToolFromHub}
+              permissionPolicy={permissionPolicy}
+              safeMode={safeMode}
+              onEnableFullToolAccess={handleEnableFullToolAccess}
+              onUpdatePermissions={handleUpdatePermissions}
+              a11yPrefs={a11yPrefs}
+              onUpdateA11yPrefs={handleUpdateA11yPrefs}
+              onAnnounce={announceToScreenReader}
+              onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
+            />
+          )}
 
-      <Pi5SshLinkModal
-        open={pi5SshPopupOpen}
-        mode={phoneLinkMode}
-        config={pi5SshConfig}
-        presence={pi5OnlinePresence}
-        isProbing={isProbingPi5Ssh}
-        onClose={() => setPi5SshPopupOpen(false)}
-        onUpdateConfig={handleUpdatePi5SshConfig}
-        onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
-        onSimulateOnlineSsh={handleSimulatePi5OnlineSsh}
-        onLinkToPi5={handleLinkToPi5Os}
-        onStayStandalone={handleStayStandalonePhone}
-        onUnlinkPi5={handleUnlinkPi5Os}
-        onlineServerOrigin={onlineServerOrigin}
-        onlineModeLabel={hybridConnectivity.label}
-        isDeviceOnline={isDeviceOnline}
-        onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
-        onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
-      />
-      <Pi5PhoneDisplayConsole
-        open={pi5PhoneDisplayOpen}
-        mode={phoneLinkMode}
-        config={pi5SshConfig}
-        presence={pi5OnlinePresence}
-        isProbing={isProbingPi5Ssh}
-        effectiveScale={effectiveScale}
-        touchModeActive={isTouchModeActive}
-        wakeLockActive={wakeLockActive}
-        wakeLockSupported={wakeLockSupported}
-        wakeLockNote={wakeLockNote}
-        adaptivePollPlan={adaptivePollPlan}
-        onClose={() => setPi5PhoneDisplayOpen(false)}
-        onUpdateConfig={handleUpdatePi5SshConfig}
-        onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
-        onSelectLabTab={(tab) => setActiveTab(tab)}
-        onApplyTouchSize={handleSelectTouchDisplaySize}
-        onEnableTouchMode={() => {
-          if (!isTouchModeActive) handleToggleTouchMode();
-        }}
-        onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
-        onOpenSshLinkModal={() => {
-          setPi5PhoneDisplayOpen(false);
-          handleOpenPi5SshLinkPopup(false);
-        }}
-        onToggleWakeLock={() => void handleToggleWakeLock()}
-        onLaunchLiveTakeover={(url, hostLabel, deviceLabel) =>
-          setPi5LiveTakeover({ url, hostLabel, deviceLabel })
-        }
-      />
-      <Pi5LiveScreenTakeover
-        open={Boolean(pi5LiveTakeover)}
-        url={pi5LiveTakeover?.url || ''}
-        hostLabel={pi5LiveTakeover?.hostLabel || ''}
-        deviceLabel={pi5LiveTakeover?.deviceLabel}
-        wakeLockActive={wakeLockActive}
-        onToggleWakeLock={() => void handleToggleWakeLock()}
-        onOpenConsole={() => setPi5PhoneDisplayOpen(true)}
-        onExit={() => setPi5LiveTakeover(null)}
-      />
-      <ScreenFitControlModal
-        open={screenFitModalOpen}
-        onClose={() => setScreenFitModalOpen(false)}
-        preferences={screenFitPrefs}
-        onUpdatePreferences={handleUpdateScreenFitPrefs}
-        effectiveScale={effectiveScale}
-        viewportWidth={viewportSize.w}
-        viewportHeight={viewportSize.h}
-        isAndroid={isAndroidDevice}
-        autoComputedScale={resolvedFit.autoComputedScale}
-      />
-      <CloudSyncModal
-        open={cloudSyncModalOpen}
-        onClose={() => setCloudSyncModalOpen(false)}
-        isDeviceOnline={hybridConnectivity.isOnline}
-        onlineModeLabel={hybridConnectivity.label}
-        apiBaseUrl={hybridConnectivity.apiBaseUrl}
-        onlineServerOrigin={onlineServerOrigin}
-        onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
-        cloudProfile={cloudSyncProfile}
-        onUpdateCloudProfile={handleUpdateCloudSyncProfile}
-        getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
-        onApplyCloudSnapshot={(snapshot, sourceLabel) => {
-          applyWorkspaceSnapshotObject(snapshot);
-          setRecentLog(`Synced workspace from ${sourceLabel}.`);
-        }}
-      />
+          {pi5SshPopupOpen && (
+            <Pi5SshLinkModal
+              open={pi5SshPopupOpen}
+              mode={phoneLinkMode}
+              config={pi5SshConfig}
+              presence={pi5OnlinePresence}
+              isProbing={isProbingPi5Ssh}
+              onClose={() => setPi5SshPopupOpen(false)}
+              onUpdateConfig={handleUpdatePi5SshConfig}
+              onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
+              onSimulateOnlineSsh={handleSimulatePi5OnlineSsh}
+              onLinkToPi5={handleLinkToPi5Os}
+              onStayStandalone={handleStayStandalonePhone}
+              onUnlinkPi5={handleUnlinkPi5Os}
+              onlineServerOrigin={onlineServerOrigin}
+              onlineModeLabel={hybridConnectivity.label}
+              isDeviceOnline={isDeviceOnline}
+              onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
+              onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
+              onOpenWatchMode={() => {
+                setPi5SshPopupOpen(false);
+                setWatchModeActive(true);
+              }}
+            />
+          )}
+          {pi5PhoneDisplayOpen && (
+            <Pi5PhoneDisplayConsole
+              open={pi5PhoneDisplayOpen}
+              mode={phoneLinkMode}
+              config={pi5SshConfig}
+              presence={pi5OnlinePresence}
+              isProbing={isProbingPi5Ssh}
+              effectiveScale={effectiveScale}
+              touchModeActive={isTouchModeActive}
+              wakeLockActive={wakeLockActive}
+              wakeLockSupported={wakeLockSupported}
+              wakeLockNote={wakeLockNote}
+              adaptivePollPlan={adaptivePollPlan}
+              onClose={() => setPi5PhoneDisplayOpen(false)}
+              onUpdateConfig={handleUpdatePi5SshConfig}
+              onScanNow={() => void probePi5OnlineAndSsh({ manualScan: true })}
+              onSelectLabTab={(tab) => setActiveTab(tab)}
+              onApplyTouchSize={handleSelectTouchDisplaySize}
+              onEnableTouchMode={() => {
+                if (!isTouchModeActive) handleToggleTouchMode();
+              }}
+              onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
+              onOpenSshLinkModal={() => {
+                setPi5PhoneDisplayOpen(false);
+                handleOpenPi5SshLinkPopup(false);
+              }}
+              onToggleWakeLock={() => void handleToggleWakeLock()}
+              onLaunchLiveTakeover={(url, hostLabel, deviceLabel) =>
+                setPi5LiveTakeover({ url, hostLabel, deviceLabel })
+              }
+            />
+          )}
+          {Boolean(pi5LiveTakeover) && (
+            <Pi5LiveScreenTakeover
+              open={Boolean(pi5LiveTakeover)}
+              url={pi5LiveTakeover?.url || ''}
+              hostLabel={pi5LiveTakeover?.hostLabel || ''}
+              deviceLabel={pi5LiveTakeover?.deviceLabel}
+              wakeLockActive={wakeLockActive}
+              onToggleWakeLock={() => void handleToggleWakeLock()}
+              onOpenConsole={() => setPi5PhoneDisplayOpen(true)}
+              onExit={() => setPi5LiveTakeover(null)}
+            />
+          )}
+          {screenFitModalOpen && (
+            <ScreenFitControlModal
+              open={screenFitModalOpen}
+              onClose={() => setScreenFitModalOpen(false)}
+              preferences={screenFitPrefs}
+              onUpdatePreferences={handleUpdateScreenFitPrefs}
+              effectiveScale={effectiveScale}
+              viewportWidth={viewportSize.w}
+              viewportHeight={viewportSize.h}
+              isAndroid={isAndroidDevice}
+              autoComputedScale={resolvedFit.autoComputedScale}
+            />
+          )}
+          {cloudSyncModalOpen && (
+            <CloudSyncModal
+              open={cloudSyncModalOpen}
+              onClose={() => setCloudSyncModalOpen(false)}
+              isDeviceOnline={hybridConnectivity.isOnline}
+              onlineModeLabel={hybridConnectivity.label}
+              apiBaseUrl={hybridConnectivity.apiBaseUrl}
+              onlineServerOrigin={onlineServerOrigin}
+              onSaveOnlineServerOrigin={handleSaveOnlineServerOrigin}
+              cloudProfile={cloudSyncProfile}
+              onUpdateCloudProfile={handleUpdateCloudSyncProfile}
+              getWorkspaceSnapshotJson={buildCurrentWorkspaceSnapshotJson}
+              onApplyCloudSnapshot={(snapshot, sourceLabel) => {
+                applyWorkspaceSnapshotObject(snapshot);
+                setRecentLog(`Synced workspace from ${sourceLabel}.`);
+              }}
+            />
+          )}
+        </Suspense>
+      </TabErrorBoundary>
       <OfflineIndicator />
       <VerifiedDownloadDock />
+      <GotchiLiveMonitorWindow />
+      <HardwareManagerWindow
+        onNavigateToChecklist={() => setActiveTab('hardware')}
+        onNavigateToDrivers={() => setActiveTab('drivers')}
+      />
       {(isTouchModeActive || a11yPrefs.largeTouch) && (
-        <TouchControlDock
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          activeCompanion={activeCompanion}
-          onSelectCompanion={setActiveCompanion}
-          touchProfile={touchProfile}
-          displaySizePref={touchSizePref}
-          onSelectDisplaySize={handleSelectTouchDisplaySize}
-          continuousWifiEnabled={continuousConfig.enabled}
-          onToggleContinuousWifi={handleToggleContinuousEnabled}
-          onSaveToUsb={handleSaveToUsb}
-          onDisableTouchMode={handleToggleTouchMode}
-          effectiveScale={effectiveScale}
-          onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
-          onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
-        />
+        <TabErrorBoundary tabLabel="Touch Control Dock">
+          <TouchControlDock
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            activeCompanion={activeCompanion}
+            onSelectCompanion={setActiveCompanion}
+            touchProfile={touchProfile}
+            displaySizePref={touchSizePref}
+            onSelectDisplaySize={handleSelectTouchDisplaySize}
+            continuousWifiEnabled={continuousConfig.enabled}
+            onToggleContinuousWifi={handleToggleContinuousEnabled}
+            onSaveToUsb={handleSaveToUsb}
+            onDisableTouchMode={handleToggleTouchMode}
+            effectiveScale={effectiveScale}
+            onOpenScreenFitModal={() => setScreenFitModalOpen(true)}
+            onOpenPhoneDisplayConsole={() => setPi5PhoneDisplayOpen(true)}
+          />
+        </TabErrorBoundary>
       )}
     </div>
   );

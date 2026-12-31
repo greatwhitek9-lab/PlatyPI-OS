@@ -1,20 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   Bot,
   Check,
   CheckCircle2,
+  Cpu,
   GitBranch,
+  HardDrive,
   Loader2,
+  Lock,
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   Terminal,
+  Usb,
   User,
   Users,
   Wrench,
+  X,
 } from 'lucide-react';
 import { GithubToolAgentPanel } from './GithubToolAgentPanel';
+import { NetHunterAutonomousPanel } from './NetHunterAutonomousPanel';
+import { StrykerBridgePanel } from './StrykerBridgePanel';
 import { COMPANION_PROFILES, type CompanionId } from '../data/seedData';
 import {
   buildOfflineToolsCatalogFallback,
@@ -43,6 +52,25 @@ import {
   type ToolDeploymentMode,
   type ToolDeploymentReceipt,
 } from '../utils/gotchiToolDeploymentEngine';
+import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  logGotchiEvent,
+  startGotchiRun,
+} from '../utils/gotchiLiveFeedEngine';
+import type { DetectedOsAdapter } from '../utils/sensorFusionEngine';
+import {
+  evaluateToolAdapterReadiness,
+  resolveToolAdapterRequirement,
+  type StrykerBridgeStatus,
+  type ToolAdapterReadiness,
+} from '../utils/strykerBridgeEngine';
+import {
+  evaluateCatalogToolNetHunterGate,
+  isNetHunterPresent,
+  normalizeNetHunterStatus,
+  type NetHunterStatus,
+} from '../utils/nethunterEngine';
 
 export interface ToolsArsenalLabProps {
   activeCompanion: CompanionId;
@@ -130,6 +158,18 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
 
   const [probeData, setProbeData] = useState<PlatyPiToolsCatalogResponse | null>(null);
   const [probing, setProbing] = useState<boolean>(false);
+  const [strykerStatus, setStrykerStatus] = useState<StrykerBridgeStatus | null>(null);
+  const [strykerLoading, setStrykerLoading] = useState<boolean>(false);
+  const [netHunterStatus, setNetHunterStatus] = useState<NetHunterStatus | null>(null);
+  const [netHunterLoading, setNetHunterLoading] = useState<boolean>(false);
+  const [rescanningAdapters, setRescanningAdapters] = useState<boolean>(false);
+  const [pendingAdapterAlert, setPendingAdapterAlert] = useState<{
+    tool: PlatyPiToolSpec;
+    mode: ToolDeploymentMode;
+    supportIds: CompanionId[];
+    options?: { launchWorkspaceImmediately?: boolean; openInTerminal?: boolean };
+    readiness: ToolAdapterReadiness;
+  } | null>(null);
 
   const consoleRef = useRef<HTMLDivElement | null>(null);
 
@@ -153,9 +193,167 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     }
   }, []);
 
+  const fetchStrykerStatus = useCallback(
+    async (opts?: { announceToMonitor?: boolean }): Promise<StrykerBridgeStatus | null> => {
+      setStrykerLoading(true);
+      const announce = Boolean(opts?.announceToMonitor);
+      const runId = announce
+        ? startGotchiRun({
+            title: 'StrykerOSS & External Adapter Check',
+            mode: 'assisted',
+            gotchiName: 'Gotchi Preflight',
+            toolName: 'StrykerOSS Bridge',
+            command: 'adb devices -l && lsusb / adapter probe',
+            plainEnglishStep:
+              'Checking Android ADB devices, installed StrykerOSS package, and external USB Wi-Fi / BLE / SDR adapters.',
+            input: { endpoint: '/api/live/stryker/status' },
+            progressTotal: 2,
+            autoOpen: true,
+          })
+        : null;
+
+      try {
+        const res = await fetch('/api/live/stryker/status', { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as StrykerBridgeStatus & { ok?: boolean };
+          const statusObj: StrykerBridgeStatus = {
+            checkedAtIso: data.checkedAtIso ?? new Date().toISOString(),
+            platform: data.platform ?? 'unknown',
+            adbAvailable: Boolean(data.adbAvailable),
+            adbDevices: Array.isArray(data.adbDevices) ? data.adbDevices : [],
+            authorizedAndroidSerial: data.authorizedAndroidSerial ?? null,
+            strykerPackage: data.strykerPackage ?? {
+              installed: false,
+              packageName: null,
+              versionName: null,
+            },
+            bridgeConnected: Boolean(data.bridgeConnected),
+            adapters: Array.isArray(data.adapters) ? data.adapters : [],
+            externalAdapterCount: Number(data.externalAdapterCount ?? 0),
+            hostBinaries: data.hostBinaries ?? {},
+            note: data.note ?? 'Stryker status probe completed.',
+          };
+          setStrykerStatus(statusObj);
+          if (runId) {
+            finishGotchiRun(runId, {
+              status: 'completed',
+              toolName: 'StrykerOSS Bridge',
+              command: 'GET /api/live/stryker/status',
+              summary: statusObj.bridgeConnected
+                ? `Connected to ${statusObj.strykerPackage.packageName ?? 'StrykerOSS'} via ADB (${statusObj.authorizedAndroidSerial}) with ${statusObj.externalAdapterCount} external USB adapter(s).`
+                : `Host checked: ${statusObj.adbDevices.length} ADB device(s), ${statusObj.externalAdapterCount} external USB adapter(s). ${statusObj.note}`,
+              output: JSON.stringify(
+                {
+                  adbAvailable: statusObj.adbAvailable,
+                  adbDevices: statusObj.adbDevices.length,
+                  strykerInstalled: statusObj.strykerPackage.installed,
+                  externalAdapterCount: statusObj.externalAdapterCount,
+                  totalAdapters: statusObj.adapters.length,
+                },
+                null,
+                2
+              ),
+            });
+          }
+          return statusObj;
+        }
+        if (runId) {
+          finishGotchiRun(runId, {
+            status: 'error',
+            toolName: 'StrykerOSS Bridge',
+            summary: 'Could not reach the Stryker status endpoint.',
+            output: `HTTP ${res.status}`,
+          });
+        }
+        return null;
+      } catch (err) {
+        if (runId) {
+          finishGotchiRun(runId, {
+            status: 'error',
+            toolName: 'StrykerOSS Bridge',
+            summary: 'Stryker connection probe failed (offline or server busy).',
+            output: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return null;
+      } finally {
+        setStrykerLoading(false);
+      }
+    },
+    []
+  );
+
+  const fetchNetHunterStatus = useCallback(async (opts?: { announceToMonitor?: boolean }) => {
+    setNetHunterLoading(true);
+    const announce = Boolean(opts?.announceToMonitor);
+    const runId = announce
+      ? startGotchiRun({
+          title: 'NetHunter Android Capability Probe',
+          mode: 'multi-tool',
+          gotchiName: 'Platygotchi + Gatorgotchi',
+          toolName: 'NetHunter Bridge',
+          command: 'GET /api/live/nethunter/status',
+          plainEnglishStep: formatPlainEnglishStep(
+            'Platygotchi',
+            'NetHunter Bridge',
+            'detecting Kali NetHunter packages, chroot, HID gadgets, and verified tool binaries'
+          ),
+          progressTotal: 1,
+          autoOpen: true,
+        })
+      : null;
+    try {
+      const res = await fetch('/api/live/nethunter/status', { cache: 'no-store' });
+      if (res.ok) {
+        const raw = (await res.json()) as unknown;
+        const normalized = normalizeNetHunterStatus(raw);
+        if (normalized) {
+          setNetHunterStatus(normalized);
+          if (runId) {
+            finishGotchiRun(runId, {
+              status: normalized.gotchiAutoReady ? 'completed' : 'warning',
+              summary: normalized.note,
+              output: {
+                mode: normalized.mode,
+                netHunterPresent: normalized.netHunterPresent,
+                chroot: normalized.chroot.chrootPath,
+                availableCount: normalized.availableBinaries.length,
+                missingCount: normalized.missingBinaries.length,
+              },
+            });
+          }
+        } else {
+          setNetHunterStatus(null);
+          if (runId) {
+            finishGotchiRun(runId, {
+              status: 'warning',
+              summary: 'NetHunter status endpoint returned an incomplete response; keeping NetHunter tools locked.',
+            });
+          }
+        }
+      } else if (runId) {
+        finishGotchiRun(runId, {
+          status: 'error',
+          summary: `NetHunter probe returned HTTP ${res.status}.`,
+        });
+      }
+    } catch {
+      if (runId) {
+        finishGotchiRun(runId, {
+          status: 'error',
+          summary: 'Could not reach /api/live/nethunter/status on host backend.',
+        });
+      }
+    } finally {
+      setNetHunterLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchProbe();
-  }, [fetchProbe]);
+    void fetchStrykerStatus();
+    void fetchNetHunterStatus();
+  }, [fetchProbe, fetchStrykerStatus, fetchNetHunterStatus]);
 
   useEffect(() => {
     try {
@@ -179,6 +377,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     let kaliCount = 0;
     let parrotCount = 0;
     let windowsCount = 0;
+    let strykerCount = 0;
+    let androidCount = 0;
     for (const tool of PLATYPI_TOOL_CATALOG) {
       if (allProfiles[tool.id]?.bestWithMultiGotchi) multi += 1;
       else solo += 1;
@@ -186,6 +386,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
       if (repo === 'kali' || repo === 'kali-parrot') kaliCount += 1;
       if (repo === 'parrot' || repo === 'kali-parrot') parrotCount += 1;
       if (repo === 'windows') windowsCount += 1;
+      if (repo === 'stryker-oss') strykerCount += 1;
+      if (repo === 'android') androidCount += 1;
     }
     return {
       total: PLATYPI_TOOL_CATALOG.length,
@@ -194,6 +396,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
       kaliCount,
       parrotCount,
       windowsCount,
+      strykerCount,
+      androidCount,
     };
   }, [allProfiles]);
 
@@ -301,12 +505,44 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
     [selectedTool]
   );
 
+  const selectedAdapterReq = useMemo(
+    () => resolveToolAdapterRequirement(selectedTool),
+    [selectedTool]
+  );
+
+  const selectedAdapterReadiness = useMemo(
+    () =>
+      evaluateToolAdapterReadiness(selectedTool, strykerStatus?.adapters ?? [], {
+        bridgeConnected: Boolean(strykerStatus?.bridgeConnected),
+      }),
+    [selectedTool, strykerStatus]
+  );
+
+  const fetchFreshAdapters = useCallback(async (): Promise<DetectedOsAdapter[]> => {
+    try {
+      const res = await fetch('/api/live/adapters', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { adapters?: DetectedOsAdapter[] };
+        if (Array.isArray(data.adapters)) {
+          return data.adapters;
+        }
+      }
+    } catch {
+      // fall back to last known adapters from Stryker status
+    }
+    return strykerStatus?.adapters ?? [];
+  }, [strykerStatus]);
+
   const executeDeployment = useCallback(
     async (
       targetTool: PlatyPiToolSpec,
       mode: ToolDeploymentMode,
       supportIds: CompanionId[],
-      options?: { launchWorkspaceImmediately?: boolean; openInTerminal?: boolean }
+      options?: {
+        launchWorkspaceImmediately?: boolean;
+        openInTerminal?: boolean;
+        skipAdapterCheck?: boolean;
+      }
     ) => {
       const profile = allProfiles[targetTool.id];
       if (!profile) return;
@@ -317,9 +553,128 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
         setChosenGotchis(supportIds);
       }
 
+      const nhGate = evaluateCatalogToolNetHunterGate(targetTool.id, netHunterStatus);
+      if (nhGate.gated && !nhGate.usable) {
+        const lockRunId = startGotchiRun({
+          title: `NetHunter Locked: ${targetTool.name}`,
+          mode: mode === 'full-gotchi' ? 'full-auto' : 'assisted',
+          gotchiName: 'NetHunter Preflight',
+          toolName: targetTool.name,
+          command: 'GET /api/live/nethunter/status',
+          plainEnglishStep: nhGate.detail,
+          input: { toolId: targetTool.id, reason: nhGate.reason },
+          progressTotal: 1,
+          autoOpen: true,
+        });
+        finishGotchiRun(lockRunId, {
+          status: 'warning',
+          toolName: targetTool.name,
+          summary: `${nhGate.badgeLabel}: ${nhGate.detail}`,
+        });
+        return;
+      }
+
+      if (!options?.skipAdapterCheck) {
+        const req = resolveToolAdapterRequirement(targetTool);
+        if (req.level === 'required' || (req.level === 'recommended' && targetTool.osRepo === 'stryker-oss')) {
+          const liveAdapters = await fetchFreshAdapters();
+          const readiness = evaluateToolAdapterReadiness(targetTool, liveAdapters, {
+            bridgeConnected: Boolean(strykerStatus?.bridgeConnected),
+          });
+          if (readiness.severity === 'blocked') {
+            const alertRunId = startGotchiRun({
+              title: `Adapter Required: ${targetTool.name}`,
+              mode: mode === 'full-gotchi' ? 'full-auto' : 'assisted',
+              gotchiName: 'Hardware Preflight',
+              toolName: targetTool.name,
+              command: 'GET /api/live/adapters',
+              plainEnglishStep: readiness.alertMessage,
+              input: { toolId: targetTool.id, requiredAdapter: req.kind },
+              progressTotal: 1,
+              autoOpen: false,
+            });
+            finishGotchiRun(alertRunId, {
+              status: 'warning',
+              toolName: targetTool.name,
+              summary: `Paused ${targetTool.name}: ${readiness.alertTitle}. Plug in a compatible external USB adapter or continue in software/bridge mode.`,
+              output: readiness.recommendedAction,
+            });
+            setPendingAdapterAlert({
+              tool: targetTool,
+              mode,
+              supportIds,
+              options: {
+                launchWorkspaceImmediately: options?.launchWorkspaceImmediately,
+                openInTerminal: options?.openInTerminal,
+              },
+              readiness,
+            });
+            return;
+          }
+          if (readiness.severity === 'warning') {
+            const warnRunId = startGotchiRun({
+              title: `Adapter Notice: ${targetTool.name}`,
+              mode: mode === 'full-gotchi' ? 'full-auto' : 'assisted',
+              gotchiName: 'Hardware Preflight',
+              toolName: targetTool.name,
+              command: 'GET /api/live/adapters',
+              plainEnglishStep: readiness.alertMessage,
+              input: { toolId: targetTool.id, recommendedAdapter: req.kind },
+              progressTotal: 1,
+              autoOpen: false,
+            });
+            finishGotchiRun(warnRunId, {
+              status: 'warning',
+              toolName: targetTool.name,
+              summary: `${targetTool.name} continuing in built-in/software mode (${readiness.alertTitle}).`,
+              output: readiness.recommendedAction,
+            });
+          }
+        }
+      }
+
+      setPendingAdapterAlert(null);
       setIsDeploying(true);
       let cliCommandExecuted: string | undefined;
       let cliOutputPreview: string | undefined;
+      let liveRunId: string | null = null;
+      const isAutomated = mode === 'assisted' || mode === 'full-gotchi';
+      const deployedNames = (
+        mode === 'full-gotchi'
+          ? profile.recommendedSquadIds
+          : supportIds.length > 0
+            ? supportIds
+            : [profile.leadGotchi.companionId]
+      )
+        .map((id) => profile.ratingsById[id]?.companionName || id)
+        .join(' + ');
+      const osRepoLabel = formatToolOsRepoLabel(getToolOsRepo(targetTool));
+
+      if (isAutomated) {
+        liveRunId = startGotchiRun({
+          title: `${targetTool.name} (${mode === 'full-gotchi' ? 'Auto' : 'Assisted'})`,
+          mode: mode === 'full-gotchi' ? 'full-auto' : 'assisted',
+          gotchiName: deployedNames,
+          toolName: targetTool.name,
+          command: targetTool.cliStarterCommand ?? `launch ${targetTool.id}`,
+          plainEnglishStep: formatPlainEnglishStep(
+            deployedNames,
+            targetTool.name,
+            mode === 'full-gotchi'
+              ? 'launching an autonomous command'
+              : 'preparing an assisted preflight brief',
+            osRepoLabel
+          ),
+          input: {
+            toolId: targetTool.id,
+            osRepo: osRepoLabel,
+            category: targetTool.category,
+            command: targetTool.cliStarterCommand ?? '(workspace launcher)',
+          },
+          progressTotal: 2,
+          autoOpen: true,
+        });
+      }
 
       try {
         if (mode === 'full-gotchi' && targetTool.cliStarterCommand) {
@@ -341,8 +696,36 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
             const combined = [data.stdout, data.stderr].filter(Boolean).join('\n').trim();
             cliOutputPreview =
               combined.slice(0, 750) || `Command completed cleanly (exit ${data.exitCode ?? 0}).`;
+            if (liveRunId) {
+              logGotchiEvent(liveRunId, {
+                kind: 'output',
+                command: targetTool.cliStarterCommand,
+                summary: formatPlainEnglishStep(
+                  deployedNames,
+                  targetTool.name,
+                  `received live command output (exit ${data.exitCode ?? 0})`
+                ),
+                payload: cliOutputPreview,
+                progressDone: 1,
+                progressTotal: 2,
+              });
+            }
           } catch {
             cliOutputPreview = `Safe check queued: ${targetTool.cliStarterCommand}`;
+            if (liveRunId) {
+              logGotchiEvent(liveRunId, {
+                kind: 'output',
+                command: targetTool.cliStarterCommand,
+                summary: formatPlainEnglishStep(
+                  deployedNames,
+                  targetTool.name,
+                  'queued the safe command for local execution'
+                ),
+                payload: cliOutputPreview,
+                progressDone: 1,
+                progressTotal: 2,
+              });
+            }
           }
         } else if (mode === 'full-gotchi') {
           const hostInfo = probeData?.toolStatus?.[targetTool.id];
@@ -368,6 +751,16 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
         setActiveReceipt(receipt);
         setHistory((prev) => [receipt, ...prev].slice(0, 20));
 
+        if (liveRunId) {
+          finishGotchiRun(liveRunId, {
+            status: 'completed',
+            toolName: targetTool.name,
+            command: cliCommandExecuted,
+            summary: receipt.summary,
+            output: cliOutputPreview ?? receipt.summary,
+          });
+        }
+
         if (receipt.deployedGotchis.length > 0) {
           onSelectCompanion(receipt.deployedGotchis[0]);
         }
@@ -384,12 +777,66 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
         if (options?.launchWorkspaceImmediately) {
           onLaunchTool(targetTool, Boolean(options.openInTerminal));
         }
+      } catch (err) {
+        if (liveRunId) {
+          finishGotchiRun(liveRunId, {
+            status: 'error',
+            toolName: targetTool.name,
+            command: cliCommandExecuted,
+            summary: `${deployedNames} hit an error while running ${targetTool.name}.`,
+            output: err instanceof Error ? err.message : String(err),
+          });
+        }
       } finally {
         setIsDeploying(false);
       }
     },
-    [allProfiles, probeData, onSelectCompanion, onRecordDeploymentReward, onLaunchTool]
+    [
+      allProfiles,
+      fetchFreshAdapters,
+      onLaunchTool,
+      onRecordDeploymentReward,
+      onSelectCompanion,
+      probeData,
+      strykerStatus,
+    ]
   );
+
+  const handleLaunchStrykerFromMatrix = useCallback(
+    (toolId: string) => {
+      const tool = PLATYPI_TOOL_CATALOG.find((t) => t.id === toolId);
+      if (!tool) return;
+      const prof = allProfiles[tool.id];
+      void executeDeployment(tool, 'assisted', prof?.recommendedSquadIds ?? [activeCompanion], {
+        launchWorkspaceImmediately: false,
+      });
+    },
+    [activeCompanion, allProfiles, executeDeployment]
+  );
+
+  const handleRescanPendingAlert = useCallback(async () => {
+    if (!pendingAdapterAlert) return;
+    setRescanningAdapters(true);
+    try {
+      const updated = await fetchStrykerStatus({ announceToMonitor: true });
+      const liveAdapters = updated?.adapters ?? (await fetchFreshAdapters());
+      const readiness = evaluateToolAdapterReadiness(pendingAdapterAlert.tool, liveAdapters, {
+        bridgeConnected: Boolean(updated?.bridgeConnected),
+      });
+      if (readiness.ready && readiness.severity !== 'blocked') {
+        const current = pendingAdapterAlert;
+        setPendingAdapterAlert(null);
+        await executeDeployment(current.tool, current.mode, current.supportIds, {
+          ...current.options,
+          skipAdapterCheck: true,
+        });
+      } else {
+        setPendingAdapterAlert((prev) => (prev ? { ...prev, readiness } : null));
+      }
+    } finally {
+      setRescanningAdapters(false);
+    }
+  }, [executeDeployment, fetchFreshAdapters, fetchStrykerStatus, pendingAdapterAlert]);
 
   const hasActiveFilters =
     Boolean(query) ||
@@ -419,17 +866,17 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
               <span>PlatyPiOS Tool Arsenal</span>
               <span aria-hidden="true">·</span>
-              <span>Kali Linux &amp; Parrot OS Wrapped Suites</span>
+              <span>Kali Linux, Parrot OS &amp; StrykerOSS (Android)</span>
               <span aria-hidden="true">·</span>
-              <span>7-Gotchi Proficiency Levels</span>
+              <span>8-Gotchi Proficiency Levels</span>
             </div>
             <h1 className="text-xl md:text-2xl font-display font-bold tracking-tight text-[#F8FAFC]">
               Tools &amp; Gotchi Proficiency Matrix
             </h1>
             <p className="text-xs md:text-sm text-[var(--cp-muted)] max-w-3xl leading-relaxed">
-              Every Kali Linux and Parrot OS security suite appears under a custom PlatyPiOS
-              wrapped title with full 7-Gotchi proficiency levels. Launch manually yourself,
-              manually with live Gotchi agent assistance, or as a fully Gotchi autonomous run.
+              Every Kali Linux, Parrot OS, Windows OS, and StrykerOSS (Android) security suite
+              appears with full Gotchi proficiency levels. Launch manually yourself, manually
+              with live Gotchi agent assistance, or as a fully Gotchi autonomous run.
             </p>
           </div>
 
@@ -504,11 +951,11 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
 
           <div>
             <div className="text-slate-400">OS Repos &amp; Drivers</div>
-            <div className="text-sm xl:text-[15px] font-mono font-bold text-[#5EEAD4] tabular-nums mt-0.5 whitespace-nowrap">
-              {summaryCounts.kaliCount} Kali · {summaryCounts.parrotCount} Parrot · {summaryCounts.windowsCount} Win
+            <div className="text-xs xl:text-[13px] font-mono font-bold text-[#5EEAD4] tabular-nums mt-0.5 leading-snug">
+              {summaryCounts.kaliCount} Kali · {summaryCounts.parrotCount} Parrot · {summaryCounts.strykerCount} Stryker · {summaryCounts.androidCount} Android · {summaryCounts.windowsCount} Win
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              Linux, Parrot &amp; Windows OS suites/drivers
+              Linux, Parrot, Android OS, Stryker &amp; Windows
             </div>
           </div>
 
@@ -607,6 +1054,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                   ['kali', 'Kali Linux'],
                   ['parrot', 'Parrot OS'],
                   ['windows', 'Windows OS'],
+                  ['stryker-oss', 'StrykerOSS'],
+                  ['android', 'Android OS'],
                   ['platypios', 'PlatyPiOS Core'],
                 ] as const
               ).map(([id, label]) => {
@@ -663,6 +1112,84 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
               })}
             </div>
           </div>
+
+          {osRepoFilter === 'stryker-oss' && (
+            <StrykerBridgePanel
+              status={strykerStatus}
+              loading={strykerLoading}
+              tools={PLATYPI_TOOL_CATALOG}
+              onRefresh={() => void fetchStrykerStatus({ announceToMonitor: true })}
+              onLaunchTool={handleLaunchStrykerFromMatrix}
+              onOpenDrivers={onNavigateTab ? () => onNavigateTab('drivers') : undefined}
+              onOpenHardware={onNavigateTab ? () => onNavigateTab('hardware') : undefined}
+            />
+          )}
+
+          {osRepoFilter === 'android' && (
+            <div className="space-y-3">
+              <div
+                data-testid="android-os-repo-banner"
+                className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-xl border border-[#1E3A3F] bg-[#0B171B] px-4 py-3 text-xs text-slate-300"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold text-[#5EEAD4]">
+                    <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Android OS Mobile Toolkit ({summaryCounts.androidCount} Tools + NetHunter Suite)</span>
+                    <span
+                      data-testid="android-banner-nh-pill"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono ${
+                        isNetHunterPresent(netHunterStatus)
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                          : 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                      }`}
+                    >
+                      {!isNetHunterPresent(netHunterStatus) && (
+                        <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      {isNetHunterPresent(netHunterStatus)
+                        ? `NetHunter Ready (${netHunterStatus?.availableBinaries?.length ?? 0} tools)`
+                        : 'NetHunter Locked'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Termux, Termux:API, Termux:USB (OTG passthrough), Wireless ADB, Shizuku, Kali
+                    NetHunter (strictly gated until NetHunter and the specific tool are detected),
+                    nRF Connect, WiGLE, PCAPdroid, and USB Serial OTG tools for Android phones and
+                    tablets.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="android-banner-open-stryker"
+                    onClick={() => setOsRepoFilter('stryker-oss')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#14B8A6]/50 bg-[#0F2429] hover:border-[#14B8A6] text-[11px] font-semibold text-[#5EEAD4] transition-colors whitespace-nowrap"
+                  >
+                    <span>View {summaryCounts.strykerCount} StrykerOSS Android tools</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <NetHunterAutonomousPanel
+                status={netHunterStatus}
+                loading={netHunterLoading}
+                externalSearchQuery={query}
+                onRefresh={() => void fetchNetHunterStatus({ announceToMonitor: true })}
+                onLaunchCliCommand={onLaunchCliCommand}
+                onEarnAutonomousReward={(summary) =>
+                  onRecordDeploymentReward({
+                    toolName: 'NetHunter Autonomous Squad',
+                    mode: 'full-gotchi',
+                    deployedGotchis: ['platygotchi', 'gatorgotchi'],
+                    xpPerGotchi: 18,
+                    bondDelta: 4,
+                    summary,
+                  })
+                }
+              />
+            </div>
+          )}
 
           {/* Windows Compatibility Filter Row */}
           <div
@@ -834,8 +1361,13 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                 const repo = getToolOsRepo(tool);
                 const repoLabel = formatToolOsRepoLabel(repo);
                 const winSupport = getToolWindowsSupport(tool);
-                const hostText =
-                  hostProbe?.hostStatus === 'host-ready'
+                const nhGate = evaluateCatalogToolNetHunterGate(tool.id, netHunterStatus);
+                const nhLocked = nhGate.gated && !nhGate.usable;
+                const hostText = nhGate.gated
+                  ? nhGate.usable
+                    ? 'NetHunter Verified'
+                    : 'Requires NetHunter'
+                  : hostProbe?.hostStatus === 'host-ready'
                     ? `Host Ready (${hostProbe.installedBinaries.slice(0, 2).join(', ')})`
                     : hostProbe?.hostStatus === 'web-ready'
                       ? 'Built-In Web Tool'
@@ -848,23 +1380,39 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                     key={tool.id}
                     data-testid={`tools-card-${tool.id}`}
                     data-windows-support={winSupport.tier}
+                    data-nethunter-locked={nhLocked ? 'true' : 'false'}
                     className={`rounded-xl border p-4 transition-colors space-y-3 ${
-                      isSelected
-                        ? 'bg-[#121D26] border-[#14B8A6] ring-1 ring-[#14B8A6]/35'
-                        : 'bg-[#11161D] border-[#222D3A] hover:border-[#334457]'
+                      nhLocked
+                        ? 'bg-[#0C1016] border-[#242E3B] opacity-85'
+                        : isSelected
+                          ? 'bg-[#121D26] border-[#14B8A6] ring-1 ring-[#14B8A6]/35'
+                          : 'bg-[#11161D] border-[#222D3A] hover:border-[#334457]'
                     }`}
                   >
                     {/* Card Header */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <h2 className="text-sm sm:text-base font-bold text-[#F8FAFC]">
-                            {tool.name}
+                          <h2 className="text-sm sm:text-base font-bold text-[#F8FAFC] inline-flex items-center gap-1.5">
+                            {nhLocked && (
+                              <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{tool.name}</span>
                           </h2>
                           <span className="text-[11px] font-mono text-slate-400">
                             · {repoLabel} · {tool.category} · {hostText}
                           </span>
                         </div>
+                        {nhGate.gated && (
+                          <p
+                            data-testid={`tools-card-nh-status-${tool.id}`}
+                            className={`text-[11px] font-mono leading-snug ${
+                              nhGate.usable ? 'text-emerald-300' : 'text-amber-300'
+                            }`}
+                          >
+                            {nhGate.badgeLabel} · {nhGate.detail}
+                          </p>
+                        )}
                         <p className="text-[11px] font-mono leading-snug">
                           <span
                             className={
@@ -893,6 +1441,24 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                             {tool.parrotDomain ? ` · ${tool.parrotDomain}` : ''}
                           </p>
                         )}
+                        {(() => {
+                          const req = resolveToolAdapterRequirement(tool);
+                          if (req.level === 'none') return null;
+                          return (
+                            <p
+                              className={`inline-flex items-center gap-1 text-[10px] font-mono leading-snug ${
+                                req.level === 'required' ? 'text-amber-300' : 'text-cyan-300'
+                              }`}
+                            >
+                              <Usb className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>
+                                {req.level === 'required'
+                                  ? req.title
+                                  : req.title}
+                              </span>
+                            </p>
+                          );
+                        })()}
                       </div>
 
                       {/* 3-Mode Quick Launch Buttons */}
@@ -900,6 +1466,8 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                         <button
                           type="button"
                           data-testid={`tools-card-manual-${tool.id}`}
+                          disabled={nhLocked}
+                          title={nhLocked ? nhGate.detail : `Launch ${tool.name} manually`}
                           onClick={() =>
                             void executeDeployment(tool, 'manual', [], {
                               launchWorkspaceImmediately: true,
@@ -907,22 +1475,27 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                             })
                           }
                           aria-label={`Launch ${tool.name} manually`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#0B0F14] border border-[#24303D] text-slate-200 hover:text-white hover:border-[#E65C2E] transition-colors whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#0B0F14] border border-[#24303D] text-slate-200 hover:text-white hover:border-[#E65C2E] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[#24303D] transition-colors whitespace-nowrap"
                         >
+                          {nhLocked ? (
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                          ) : null}
                           <span>Manual</span>
-                          <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                          {!nhLocked && <ArrowUpRight className="w-3 h-3" aria-hidden="true" />}
                         </button>
                         <button
                           type="button"
                           data-testid={`tools-card-assist-${tool.id}`}
+                          disabled={nhLocked}
+                          title={nhLocked ? nhGate.detail : `Assist ${tool.name} with Gotchis`}
                           onClick={() =>
                             handleSelectTool(tool, {
                               scrollOnSmall: true,
                               preferredMode: 'assisted',
                             })
                           }
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                            isSelected && deployMode === 'assisted'
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                            isSelected && deployMode === 'assisted' && !nhLocked
                               ? 'bg-[#14B8A6] text-[#042F2E]'
                               : 'bg-[#0F1E22] border border-[#14B8A6]/45 text-[#5EEAD4] hover:border-[#14B8A6]'
                           }`}
@@ -932,13 +1505,14 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                         <button
                           type="button"
                           data-testid={`tools-card-full-${tool.id}`}
+                          disabled={isDeploying || nhLocked}
+                          title={nhLocked ? nhGate.detail : `Run ${tool.name} autonomously`}
                           onClick={() =>
                             void executeDeployment(tool, 'full-gotchi', profile.recommendedSquadIds, {
                               launchWorkspaceImmediately: false,
                             })
                           }
-                          disabled={isDeploying}
-                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#E65C2E] text-white hover:bg-[#D14D20] transition-colors whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#E65C2E] text-white hover:bg-[#D14D20] disabled:bg-[#1E293B] disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                         >
                           Fully Gotchi Run
                         </button>
@@ -1074,6 +1648,25 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                 </span>
                 <span className="text-slate-400"> — {selectedWinSupport.note}</span>
               </p>
+              {selectedAdapterReq.level !== 'none' && (
+                <div
+                  className={`mt-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] flex items-start gap-1.5 ${
+                    selectedAdapterReadiness.severity === 'blocked'
+                      ? 'border-amber-500/45 bg-amber-500/10 text-amber-100'
+                      : selectedAdapterReadiness.severity === 'warning'
+                        ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-100'
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
+                  }`}
+                >
+                  <Usb className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong className="font-semibold">{selectedAdapterReadiness.alertTitle}:</strong>{' '}
+                    {selectedAdapterReadiness.matchedAdapters.length > 0
+                      ? selectedAdapterReadiness.alertMessage
+                      : selectedAdapterReq.plainEnglishReason}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Permission / Host Status Line */}
@@ -1178,38 +1771,48 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                       CLI Check: {selectedTool.cliStarterCommand}
                     </div>
                   )}
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      data-testid="execute-deploy-btn"
-                      disabled={isDeploying}
-                      onClick={() =>
-                        void executeDeployment(selectedTool, 'manual', [], {
-                          launchWorkspaceImmediately: true,
-                          openInTerminal: selectedTool.tabId === 'terminal',
-                        })
-                      }
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#E65C2E] hover:bg-[#D14D20] text-white text-xs font-bold transition-colors whitespace-nowrap"
-                    >
-                      <span>Launch Tool Manually</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    {selectedTool.cliStarterCommand && selectedTool.tabId !== 'terminal' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void executeDeployment(selectedTool, 'manual', [], {
-                            launchWorkspaceImmediately: true,
-                            openInTerminal: true,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#2A3748] bg-[#11161D] hover:border-[#38BDF8] text-[#5EEAD4] text-xs font-semibold transition-colors whitespace-nowrap"
-                      >
-                        <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Manual Kali CLI</span>
-                      </button>
-                    )}
-                  </div>
+                  {(() => {
+                    const selNhGate = evaluateCatalogToolNetHunterGate(selectedTool.id, netHunterStatus);
+                    const selNhLocked = selNhGate.gated && !selNhGate.usable;
+                    return (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          data-testid="execute-deploy-btn"
+                          disabled={isDeploying || selNhLocked}
+                          title={selNhLocked ? selNhGate.detail : undefined}
+                          onClick={() =>
+                            void executeDeployment(selectedTool, 'manual', [], {
+                              launchWorkspaceImmediately: true,
+                              openInTerminal: selectedTool.tabId === 'terminal',
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#E65C2E] hover:bg-[#D14D20] text-white text-xs font-bold disabled:bg-[#1E293B] disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        >
+                          {selNhLocked && <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                          <span>{selNhLocked ? 'Locked · NetHunter Missing' : 'Launch Tool Manually'}</span>
+                          {!selNhLocked && <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />}
+                        </button>
+                        {selectedTool.cliStarterCommand && selectedTool.tabId !== 'terminal' && (
+                          <button
+                            type="button"
+                            disabled={selNhLocked}
+                            title={selNhLocked ? selNhGate.detail : undefined}
+                            onClick={() =>
+                              void executeDeployment(selectedTool, 'manual', [], {
+                                launchWorkspaceImmediately: true,
+                                openInTerminal: true,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-[#2A3748] bg-[#11161D] hover:border-[#38BDF8] text-[#5EEAD4] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                          >
+                            <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Manual Kali CLI</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1300,42 +1903,54 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      data-testid="execute-deploy-btn"
-                      disabled={isDeploying || chosenGotchis.length === 0}
-                      onClick={() =>
-                        void executeDeployment(selectedTool, 'assisted', chosenGotchis, {
-                          launchWorkspaceImmediately: false,
-                        })
-                      }
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] text-xs font-bold hover:opacity-90 disabled:opacity-45 transition-opacity whitespace-nowrap"
-                    >
-                      {isDeploying ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        Manual Run + {chosenGotchis.length || 1} Gotchi Assist
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={chosenGotchis.length === 0}
-                      onClick={() =>
-                        void executeDeployment(selectedTool, 'assisted', chosenGotchis, {
-                          launchWorkspaceImmediately: true,
-                          openInTerminal: selectedTool.tabId === 'terminal',
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-2.5 rounded-lg border border-[#2A3748] bg-[#11161D] hover:border-[#14B8A6] text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
-                    >
-                      <span>Assist &amp; Open</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
+                  {(() => {
+                    const selNhGate = evaluateCatalogToolNetHunterGate(selectedTool.id, netHunterStatus);
+                    const selNhLocked = selNhGate.gated && !selNhGate.usable;
+                    return (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          data-testid="execute-deploy-btn"
+                          disabled={isDeploying || chosenGotchis.length === 0 || selNhLocked}
+                          title={selNhLocked ? selNhGate.detail : undefined}
+                          onClick={() =>
+                            void executeDeployment(selectedTool, 'assisted', chosenGotchis, {
+                              launchWorkspaceImmediately: false,
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] text-xs font-bold hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity whitespace-nowrap"
+                        >
+                          {isDeploying ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : selNhLocked ? (
+                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>
+                            {selNhLocked
+                              ? 'Locked · NetHunter Missing'
+                              : `Manual Run + ${chosenGotchis.length || 1} Gotchi Assist`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={chosenGotchis.length === 0 || selNhLocked}
+                          title={selNhLocked ? selNhGate.detail : undefined}
+                          onClick={() =>
+                            void executeDeployment(selectedTool, 'assisted', chosenGotchis, {
+                              launchWorkspaceImmediately: true,
+                              openInTerminal: selectedTool.tabId === 'terminal',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-2.5 rounded-lg border border-[#2A3748] bg-[#11161D] hover:border-[#14B8A6] text-slate-200 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                        >
+                          <span>Assist &amp; Open</span>
+                          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1364,31 +1979,42 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
                     ))}
                   </ol>
 
-                  <button
-                    type="button"
-                    data-testid="execute-deploy-btn"
-                    disabled={isDeploying}
-                    onClick={() =>
-                      void executeDeployment(
-                        selectedTool,
-                        'full-gotchi',
-                        selectedProfile.recommendedSquadIds,
-                        { launchWorkspaceImmediately: false }
-                      )
-                    }
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] text-xs font-bold hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
-                  >
-                    {isDeploying ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Bot className="w-4 h-4" aria-hidden="true" />
-                    )}
-                    <span>
-                      {isDeploying
-                        ? 'Executing Fully Gotchi Run…'
-                        : `Launch Fully Gotchi Run (${liveDeploymentEval.combinedProficiency}% Rating)`}
-                    </span>
-                  </button>
+                  {(() => {
+                    const selNhGate = evaluateCatalogToolNetHunterGate(selectedTool.id, netHunterStatus);
+                    const selNhLocked = selNhGate.gated && !selNhGate.usable;
+                    return (
+                      <button
+                        type="button"
+                        data-testid="execute-deploy-btn"
+                        disabled={isDeploying || selNhLocked}
+                        title={selNhLocked ? selNhGate.detail : undefined}
+                        onClick={() =>
+                          void executeDeployment(
+                            selectedTool,
+                            'full-gotchi',
+                            selectedProfile.recommendedSquadIds,
+                            { launchWorkspaceImmediately: false }
+                          )
+                        }
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#14B8A6] text-[#042F2E] text-xs font-bold hover:opacity-90 disabled:bg-[#1E293B] disabled:text-slate-500 disabled:cursor-not-allowed transition-opacity whitespace-nowrap"
+                      >
+                        {isDeploying ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : selNhLocked ? (
+                          <Lock className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Bot className="w-4 h-4" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isDeploying
+                            ? 'Executing Fully Gotchi Run…'
+                            : selNhLocked
+                              ? 'Locked · NetHunter Missing'
+                              : `Launch Fully Gotchi Run (${liveDeploymentEval.combinedProficiency}% Rating)`}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -1472,6 +2098,141 @@ export const ToolsArsenalLab: React.FC<ToolsArsenalLabProps> = ({
           )}
         </aside>
       </div>
+      )}
+
+      {/* EXTERNAL HARDWARE ADAPTER REQUIRED ALERT DIALOG */}
+      {pendingAdapterAlert && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="external-adapter-alert-title"
+          data-testid="external-adapter-alert"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="w-full max-w-xl rounded-2xl border border-amber-500/60 bg-[#0D131A] p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="rounded-lg border border-amber-500/50 bg-amber-500/15 p-2 shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-amber-300" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <h2
+                    id="external-adapter-alert-title"
+                    className="text-base font-bold text-amber-200"
+                  >
+                    {pendingAdapterAlert.readiness.alertTitle}
+                  </h2>
+                  <p className="text-xs font-mono text-slate-300 truncate">
+                    Tool paused: {pendingAdapterAlert.tool.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss adapter alert"
+                onClick={() => setPendingAdapterAlert(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-[#1A2430] transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-200 leading-relaxed">
+              {pendingAdapterAlert.readiness.alertMessage}
+            </p>
+
+            {pendingAdapterAlert.readiness.requirement.recommendedHardware.length > 0 && (
+              <div className="rounded-xl border border-[#22303D] bg-[#090E14] p-3 space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#5EEAD4]">
+                  Compatible External Hardware Examples
+                </div>
+                <ul className="space-y-1 text-[11px] font-mono text-slate-300">
+                  {pendingAdapterAlert.readiness.requirement.recommendedHardware.map((hw) => (
+                    <li key={hw} className="flex items-start gap-1.5">
+                      <Usb className="w-3 h-3 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{hw}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              {pendingAdapterAlert.readiness.recommendedAction}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="adapter-alert-rescan-btn"
+                disabled={rescanningAdapters}
+                onClick={() => void handleRescanPendingAlert()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#14B8A6] text-[#042F2E] hover:bg-[#2DD4BF] disabled:opacity-60 text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                {rescanningAdapters ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>Re-Scan Adapters</span>
+              </button>
+
+              {onNavigateTab && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="adapter-alert-drivers-btn"
+                    onClick={() => {
+                      setPendingAdapterAlert(null);
+                      onNavigateTab('drivers');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2B3B4C] bg-[#121A24] hover:border-[#14B8A6] text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <Cpu className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+                    <span>Open Drivers &amp; USB Setup</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="adapter-alert-hardware-btn"
+                    onClick={() => {
+                      setPendingAdapterAlert(null);
+                      onNavigateTab('hardware');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2B3B4C] bg-[#121A24] hover:border-[#14B8A6] text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <HardDrive className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                    <span>Open Hardware Inventory</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                data-testid="adapter-alert-continue-btn"
+                onClick={() => {
+                  const current = pendingAdapterAlert;
+                  setPendingAdapterAlert(null);
+                  void executeDeployment(current.tool, current.mode, current.supportIds, {
+                    ...current.options,
+                    skipAdapterCheck: true,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/45 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-semibold text-amber-200 transition-colors whitespace-nowrap"
+              >
+                Continue via Software / Bridge
+              </button>
+
+              <button
+                type="button"
+                data-testid="adapter-alert-dismiss-btn"
+                onClick={() => setPendingAdapterAlert(null)}
+                className="px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition-colors ml-auto"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

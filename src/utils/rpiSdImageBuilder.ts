@@ -57,7 +57,7 @@ WorkingDirectory=/opt/platypi
 Environment=PORT=3000
 Environment=NO_OPEN=1
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node /opt/platypi/portable-server.mjs
+ExecStart=/bin/sh -c 'NODE_BIN=$(command -v node || echo /usr/bin/node); exec "$NODE_BIN" /opt/platypi/portable-server.mjs'
 Restart=always
 RestartSec=3
 StandardOutput=journal
@@ -207,7 +207,12 @@ export const PLATYPI_FIRSTRUN_SH = `#!/usr/bin/env bash
 set -euo pipefail
 
 LOG="/var/log/platypi-firstrun.log"
-exec > >(tee -a "$LOG") 2>&1
+mkdir -p /var/log
+if [ -d /dev/fd ]; then
+  exec > >(tee -a "$LOG") 2>&1
+else
+  exec >>"$LOG" 2>&1
+fi
 
 echo "[PlatyPi OS] Starting first-boot provisioning for Raspberry Pi 5 / Pi 4..."
 
@@ -500,7 +505,7 @@ ConditionPathExists=!/opt/platypi/.firstboot-done
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /boot/firmware/platypi-firstrun.sh
+ExecStart=/bin/sh -c 'if [ -f /boot/firmware/platypi-firstrun.sh ]; then exec /bin/bash /boot/firmware/platypi-firstrun.sh; elif [ -f /boot/platypi-firstrun.sh ]; then exec /bin/bash /boot/platypi-firstrun.sh; fi'
 ExecStartPost=/usr/bin/touch /opt/platypi/.firstboot-done
 RemainAfterExit=yes
 

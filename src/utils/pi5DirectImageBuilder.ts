@@ -162,6 +162,7 @@ export function generateStandalonePi5CmdlineTxt(
     'rootfstype=ext4',
     'fsck.repair=yes',
     'rootwait',
+    ...(config.bootMedia === 'usb-ssd' || config.bootMedia === 'nvme' ? ['rootdelay=5'] : []),
     'quiet',
     'splash',
   ];
@@ -263,6 +264,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+for _ in $(seq 1 15); do
+  partprobe "$LOOP_DEV" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  if [ -b "\${LOOP_DEV}p1" ] && [ -b "\${LOOP_DEV}p2" ]; then
+    break
+  fi
+  sleep 1
+done
+
 echo "[2/7] Formatting FAT32 bootfs and ext4 rootfs..."
 mkfs.vfat -F 32 -n BOOTFS "\${LOOP_DEV}p1"
 mkfs.ext4 -F -L PLATYPI_ROOT "\${LOOP_DEV}p2"
@@ -323,7 +333,7 @@ if [ -f "$SCRIPT_DIR/config.txt" ]; then
   cp -f "$SCRIPT_DIR/config.txt" "$WORK_DIR/root/boot/firmware/config.txt"
 fi
 cat > "$WORK_DIR/root/boot/firmware/cmdline.txt" <<EOF
-console=serial0,115200 console=tty1 root=PARTUUID=\${ROOT_PARTUUID} rootfstype=ext4 fsck.repair=yes rootwait quiet${config.enableUsbGadget ? ' modules-load=dwc2,g_ether' : ''}
+console=serial0,115200 console=tty1 root=PARTUUID=\${ROOT_PARTUUID} rootfstype=ext4 fsck.repair=yes rootwait${config.bootMedia === 'usb-ssd' || config.bootMedia === 'nvme' ? ' rootdelay=5' : ''} quiet${config.enableUsbGadget ? ' modules-load=dwc2,g_ether' : ''}
 EOF
 
 if [ -d "$SCRIPT_DIR/platypi_os" ]; then
@@ -331,10 +341,12 @@ if [ -d "$SCRIPT_DIR/platypi_os" ]; then
   cp -f "$SCRIPT_DIR/platypi_os/platypi.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-pi5-network.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-resize-rootfs.service" "$WORK_DIR/root/etc/systemd/system/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-t114-ble.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-pi5-network.sh" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-launch.sh" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-resize-rootfs.sh" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-firewall-port80.sh" "$WORK_DIR/root/usr/local/bin/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-boot-setup.sh" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-ctl" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-touch2-setup.sh" "$WORK_DIR/root/usr/local/bin/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-kiosk.sh" "$WORK_DIR/root/usr/local/bin/" || true
@@ -344,15 +356,33 @@ if [ -d "$SCRIPT_DIR/platypi_os" ]; then
   cp -f "$SCRIPT_DIR/platypi_os/avahi-platypi-web.service" "$WORK_DIR/root/etc/avahi/services/platypi-web.service" || true
   cp -f "$SCRIPT_DIR/platypi_os/99-platypi-motd.sh" "$WORK_DIR/root/etc/profile.d/" || true
   cp -f "$SCRIPT_DIR/platypi_os/touch2.conf" "$WORK_DIR/root/opt/platypi/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-firstrun.sh" "$WORK_DIR/root/boot/firmware/platypi-firstrun.sh" || true
   chmod +x \\
     "$WORK_DIR/root/usr/local/bin/platypi-pi5-network.sh" \\
     "$WORK_DIR/root/usr/local/bin/platypi-launch.sh" \\
     "$WORK_DIR/root/usr/local/bin/platypi-resize-rootfs.sh" \\
     "$WORK_DIR/root/usr/local/bin/platypi-firewall-port80.sh" \\
+    "$WORK_DIR/root/usr/local/bin/platypi-boot-setup.sh" \\
     "$WORK_DIR/root/usr/local/bin/platypi-ctl" \\
     "$WORK_DIR/root/usr/local/bin/platypi-touch2-setup.sh" \\
     "$WORK_DIR/root/usr/local/bin/platypi-kiosk.sh" || true
 fi
+
+cat > "$WORK_DIR/root/etc/systemd/system/platypi-firstboot.service" <<'UNIT'
+[Unit]
+Description=PlatyPi OS First-Boot Firewall, Boot Splash & Appliance Setup (Pi 5)
+After=local-fs.target network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/platypi-os-postbake-done
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '[ -x /usr/local/bin/platypi-boot-setup.sh ] && /usr/local/bin/platypi-boot-setup.sh || true; [ -x /usr/local/bin/platypi-firewall-port80.sh ] && /usr/local/bin/platypi-firewall-port80.sh || true; mkdir -p /var/lib; touch /var/lib/platypi-os-postbake-done'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 
 ACTIVE_PUBKEY="\${PLATYPI_SSH_PUBKEY:-$EMBEDDED_SSH_PUBKEY}"
 chroot "$WORK_DIR/root" /bin/bash -c "
@@ -365,7 +395,8 @@ chroot "$WORK_DIR/root" /bin/bash -c "
   echo '$SSH_USER ALL=(ALL) NOPASSWD: /usr/local/bin/platypi-ctl, /usr/local/bin/platypi-pi5-network.sh, /bin/systemctl restart platypi.service' > /etc/sudoers.d/010-platypi-os
   chmod 0440 /etc/sudoers.d/010-platypi-os
   ssh-keygen -A || true
-  systemctl enable ssh NetworkManager avahi-daemon bluetooth platypi-resize-rootfs.service platypi-pi5-network.service platypi.service || true
+  systemctl enable ssh NetworkManager avahi-daemon bluetooth platypi-resize-rootfs.service platypi-firstboot.service platypi-pi5-network.service platypi.service || true
+  [ -f /etc/systemd/system/platypi-t114-ble.service ] && systemctl enable platypi-t114-ble.service || true
 "
 
 if [ -n "$ACTIVE_PUBKEY" ]; then
@@ -1142,7 +1173,16 @@ export function buildPi5DirectFlashImageSync(options: {
         entries.push({ path: `platypi_system/${relFile}`, content: fs.readFileSync(fullPath) });
       }
     }
-    entries.push(...collectRuntimeDirEntriesForImage(resolvedRoot, 'dist', 'platypi_system/dist'));
+    const distEntries = collectRuntimeDirEntriesForImage(resolvedRoot, 'dist', 'platypi_system/dist');
+    const hasDistIndex = distEntries.some(
+      (e) => e.path.toLowerCase() === 'platypi_system/dist/index.html'
+    );
+    if (!hasDistIndex && fs.existsSync(path.join(resolvedRoot, 'package.json'))) {
+      throw new Error(
+        'Unable to bundle platypi_system/dist/index.html for the Raspberry Pi 5 OS image. Run npm run build first.'
+      );
+    }
+    entries.push(...distEntries);
     entries.push(...collectRuntimeDirEntriesForImage(resolvedRoot, 'public', 'platypi_system/public'));
   }
 

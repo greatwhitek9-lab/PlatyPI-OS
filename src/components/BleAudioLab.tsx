@@ -10,6 +10,7 @@ import {
 } from '../utils/sensorFusionEngine';
 import { HeltecT114BlePanel } from './HeltecT114BlePanel';
 import { UbertoothOnePanel } from './UbertoothOnePanel';
+import { BleToolSuitePanel } from './BleToolSuitePanel';
 
 interface BleAudioLabProps {
   onCaptureCollected?: (capture: CaptureRecord, templateKey: string) => number;
@@ -45,10 +46,11 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
   onUpdateFusedGps,
   onEarnGuardedXp,
 }) => {
+  const [bleSection, setBleSection] = useState<'suite' | 'ubertooth' | 'heltec' | 'gatt-audio'>('suite');
   const [selectedServiceUuid, setSelectedServiceUuid] = useState(GATT_SERVICES[0].uuid);
   const [customHex, setCustomHex] = useState('4B 6F 61 6C 61 4C 61 62 73');
   const [bleStatus, setBleStatus] = useState(
-    'Reference GATT library active. Use Web Bluetooth below to inspect an authorized device you own.'
+    'Complete BLE Tool Suite active. Use Web Bluetooth or switch to Ubertooth, Heltec T114, or the GATT/Audio Deck.'
   );
 
   const [activeFreq, setActiveFreq] = useState(440);
@@ -289,34 +291,80 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
         {bleStatus}
       </p>
 
-      <HeltecT114BlePanel
-        onLoadHexPayload={(hexPayload, sourceLabel) => {
-          setCustomHex(hexPayload);
-          setBleStatus(`Loaded Heltec T114 BLE payload from ${sourceLabel} into the GATT Hex Decoder below.`);
-        }}
-        onCaptureCollected={onCaptureCollected}
-        onOpenDriversFlasher={onOpenDriversFlasher}
-        activeFusedGps={activeFusedGps}
-        fusedDetectionCount={fusedDetectionCount}
-        onFusedBleFrame={(detection) => onIngestFusedDetections?.([detection])}
-        onFusedGpsFix={(fix) => onUpdateFusedGps?.(fix)}
-        onEarnGuardedXp={onEarnGuardedXp}
-      />
+      <div
+        role="tablist"
+        aria-label="BLE Lab sections"
+        className="flex flex-wrap items-center gap-1.5 p-1 bg-[#0B1017] border border-[#24303D] rounded-lg self-start"
+      >
+        {(
+          [
+            ['suite', 'Complete BLE Tool Suite'],
+            ['ubertooth', 'Ubertooth One Lab'],
+            ['heltec', 'Heltec T114 BLE'],
+            ['gatt-audio', 'GATT Explorer & Audio Deck'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={bleSection === id}
+            data-testid={`ble-section-${id}`}
+            onClick={() => setBleSection(id)}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              bleSection === id
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white hover:bg-[#161E28]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      <UbertoothOnePanel
-        onLoadHexPayload={(hexPayload, sourceLabel) => {
-          setCustomHex(hexPayload);
-          setBleStatus(`Loaded Ubertooth One BLE Link-Layer payload from ${sourceLabel} into the GATT Hex Decoder below.`);
-        }}
-        onCaptureCollected={onCaptureCollected}
-        onOpenDriversFlasher={onOpenDriversFlasher}
-        onOpenKaliCli={onOpenKaliCli}
-        activeFusedGps={activeFusedGps}
-        fusedDetectionCount={fusedDetectionCount}
-        onFusedBleDetection={(detection) => onIngestFusedDetections?.([detection])}
-        onEarnGuardedXp={onEarnGuardedXp}
-      />
+      {bleSection === 'suite' && (
+        <BleToolSuitePanel
+          onOpenKaliCli={onOpenKaliCli}
+          onJumpToUbertooth={() => setBleSection('ubertooth')}
+          onJumpToHeltec={() => setBleSection('heltec')}
+        />
+      )}
 
+      {bleSection === 'heltec' && (
+        <HeltecT114BlePanel
+          onLoadHexPayload={(hexPayload, sourceLabel) => {
+            setCustomHex(hexPayload);
+            setBleSection('gatt-audio');
+            setBleStatus(`Loaded Heltec T114 BLE payload from ${sourceLabel} into the GATT Hex Decoder below.`);
+          }}
+          onCaptureCollected={onCaptureCollected}
+          onOpenDriversFlasher={onOpenDriversFlasher}
+          activeFusedGps={activeFusedGps}
+          fusedDetectionCount={fusedDetectionCount}
+          onFusedBleFrame={(detection) => onIngestFusedDetections?.([detection])}
+          onFusedGpsFix={(fix) => onUpdateFusedGps?.(fix)}
+          onEarnGuardedXp={onEarnGuardedXp}
+        />
+      )}
+
+      {bleSection === 'ubertooth' && (
+        <UbertoothOnePanel
+          onLoadHexPayload={(hexPayload, sourceLabel) => {
+            setCustomHex(hexPayload);
+            setBleSection('gatt-audio');
+            setBleStatus(`Loaded Ubertooth One BLE Link-Layer payload from ${sourceLabel} into the GATT Hex Decoder below.`);
+          }}
+          onCaptureCollected={onCaptureCollected}
+          onOpenDriversFlasher={onOpenDriversFlasher}
+          onOpenKaliCli={onOpenKaliCli}
+          activeFusedGps={activeFusedGps}
+          fusedDetectionCount={fusedDetectionCount}
+          onFusedBleDetection={(detection) => onIngestFusedDetections?.([detection])}
+          onEarnGuardedXp={onEarnGuardedXp}
+        />
+      )}
+
+      {bleSection === 'gatt-audio' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: BLE GATT Profile Explorer & Hex Decoder */}
         <div className="lg:col-span-7 bg-[#11161D] border border-[#24303D] rounded-xl p-6 space-y-5">
@@ -562,6 +610,7 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
           </div>
         </div>
       </div>
+      )}
     </section>
   );
 };

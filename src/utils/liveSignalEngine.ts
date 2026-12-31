@@ -4,6 +4,7 @@ import type {
   LocalSkyContact,
   RfContact,
 } from './radarSkymapLogic.ts';
+import { resolveWifiBandAndFrequency } from './continuousWifiLogic.ts';
 
 export type RealSignalCategory =
   | 'wifi-ap'
@@ -211,17 +212,16 @@ export function parseNetshWlanNetworks(
   let currentSignalPct = 0;
   let currentChannel = '';
   let currentRadio = '';
+  let currentBandHint = '';
 
   const flushBssid = () => {
     if (!currentBssid) return;
     const rssiDbm = Math.max(-100, Math.min(-25, Math.round(currentSignalPct / 2 - 100)));
-    const chNum = Number(currentChannel);
-    const band =
-      currentRadio.includes('6') || chNum > 177
-        ? '6 GHz'
-        : chNum >= 36
-          ? '5 GHz'
-          : '2.4 GHz';
+    const resolved = resolveWifiBandAndFrequency({
+      channel: currentChannel,
+      bandHint: currentBandHint || currentRadio,
+    });
+    const band = resolved.bandLabel;
     const label = currentSsid || '<Hidden SSID>';
     const classified = classifyRealSignalDevice({
       transport: 'WIFI',
@@ -237,7 +237,7 @@ export function parseNetshWlanNetworks(
       identifier: currentBssid.toUpperCase(),
       vendor: classified.vendorHint,
       band,
-      channelOrUuid: currentChannel ? `CH ${currentChannel}` : 'Auto',
+      channelOrUuid: currentChannel ? `CH ${currentChannel}` : `CH ${resolved.channelNum}`,
       securityOrClass: currentAuth,
       rssiDbm,
       matchedSignature: classified.matchedSignature,
@@ -248,6 +248,7 @@ export function parseNetshWlanNetworks(
     currentSignalPct = 0;
     currentChannel = '';
     currentRadio = '';
+    currentBandHint = '';
   };
 
   for (const rawLine of lines) {
@@ -276,6 +277,12 @@ export function parseNetshWlanNetworks(
     const signalMatch = line.match(/^Signal\s*:\s*(\d+)%/i);
     if (signalMatch) {
       currentSignalPct = Number(signalMatch[1]);
+      continue;
+    }
+
+    const bandMatch = line.match(/^Band\s*:\s*(.+)$/i);
+    if (bandMatch) {
+      currentBandHint = bandMatch[1].trim();
       continue;
     }
 
@@ -314,8 +321,12 @@ export function parseNmcliWifiList(
 
     const pct = Number(signalStr) || 0;
     const rssiDbm = Math.max(-100, Math.min(-25, Math.round(pct / 2 - 100)));
-    const freqNum = parseInt(freqStr, 10) || 2412;
-    const band = freqNum >= 5900 ? '6 GHz' : freqNum >= 4900 ? '5 GHz' : '2.4 GHz';
+    const freqNum = parseInt(freqStr, 10);
+    const resolved = resolveWifiBandAndFrequency({
+      channel: chan,
+      frequencyMhz: Number.isFinite(freqNum) ? freqNum : undefined,
+    });
+    const band = resolved.bandLabel;
     const label = ssid || '<Hidden SSID>';
     const classified = classifyRealSignalDevice({
       transport: 'WIFI',
@@ -331,7 +342,7 @@ export function parseNmcliWifiList(
       identifier: bssid.toUpperCase(),
       vendor: classified.vendorHint,
       band,
-      channelOrUuid: chan ? `CH ${chan}` : `${freqNum} MHz`,
+      channelOrUuid: chan ? `CH ${chan}` : `CH ${resolved.channelNum}`,
       securityOrClass: security || 'Open',
       rssiDbm,
       matchedSignature: classified.matchedSignature,

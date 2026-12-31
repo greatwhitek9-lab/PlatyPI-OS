@@ -34,12 +34,23 @@ export class TabErrorBoundary extends React.Component<
     console.error(`[PlatyPi TabErrorBoundary:${this.props.tabLabel}]`, error);
   }
 
+  private isChunkOrImportFailure(): boolean {
+    return /dynamically imported module|loading chunk|importing a module script failed/i.test(
+      this.state.errorMessage
+    );
+  }
+
   private handleReset = () => {
+    if (this.isChunkOrImportFailure() && typeof window !== 'undefined') {
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, errorMessage: '' });
   };
 
   render() {
     if (this.state.hasError) {
+      const importFailure = this.isChunkOrImportFailure();
       return (
         <section
           role="alert"
@@ -54,7 +65,9 @@ export class TabErrorBoundary extends React.Component<
               </h2>
               <p className="text-xs text-[#9FB0C3] leading-relaxed">
                 PlatyPi caught an unexpected error so the rest of your workspace stays responsive.
-                Tap Retry to reload this tab cleanly.
+                {importFailure
+                  ? ' The app updated while your tab was open — click Retry Tab to refresh the module cleanly.'
+                  : ' Tap Retry to reload this tab cleanly.'}
               </p>
               {this.state.errorMessage && (
                 <p className="text-[11px] font-mono text-[#FCA5A5] bg-[#1E1014] border border-[#EF4444]/30 rounded px-2.5 py-1.5 mt-2 break-words">
@@ -73,7 +86,7 @@ export class TabErrorBoundary extends React.Component<
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               Retry Tab
             </button>
-            {/dynamically imported module|loading chunk/i.test(this.state.errorMessage) && (
+            {importFailure && (
               <button
                 type="button"
                 onClick={() => window.location.reload()}

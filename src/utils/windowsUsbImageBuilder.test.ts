@@ -67,13 +67,54 @@ test('Windows kit ZIP and launchers expose Live View, Temp mode, Install, and Un
   assert.ok(kit.fileCount >= 8);
 
   const bat = generateWindowsLiveLauncherBat(DEFAULT_WINDOWS_USB_CONFIG, '1.1.0');
+  assert.match(bat, /EnableDelayedExpansion/);
   assert.match(bat, /--persistent/);
   assert.match(bat, /--temp/);
   assert.match(bat, /--install/);
+  assert.match(bat, /--check/);
   assert.match(bat, /\r\n/);
+  // Must check both portable-server.mjs and dist\index.html before launching
+  assert.match(bat, /platypi_system\\portable-server\.mjs/);
+  assert.match(bat, /platypi_system\\dist\\index\.html/);
+  // Must NOT open browser before Node binds the port (eliminates ERR_CONNECTION_REFUSED race)
+  assert.doesNotMatch(bat, /set "NO_OPEN=1"/);
+  assert.doesNotMatch(bat, /start "" "http:\/\/127\.0\.0\.1:/);
+  // Must search common Windows Node.js install locations when not in Explorer PATH
+  assert.match(bat, /ProgramFiles.*\\nodejs\\node\.exe/);
+  assert.match(bat, /ProgramFiles\(x86\).*\\nodejs\\node\.exe/);
+  // Must pause on non-zero exit so errors remain readable
+  assert.match(bat, /if not "!EXIT_CODE!"=="0"/);
+
+  // Default live-temp mode must initialize PERSIST=0 even if enablePersistence is true
+  const tempBat = generateWindowsLiveLauncherBat(
+    { ...DEFAULT_WINDOWS_USB_CONFIG, defaultLaunchMode: 'live-temp', enablePersistence: true },
+    '1.1.0'
+  );
+  assert.match(tempBat, /set "MODE=live-temp"/);
+  assert.match(tempBat, /set "PERSIST=0"/);
 
   const ps1 = generateWindowsInstallerPs1(DEFAULT_WINDOWS_USB_CONFIG, '1.1.0');
   assert.match(ps1, /-Uninstall/);
   assert.match(ps1, /-SkipWinget/);
   assert.match(ps1, /CreateShortcut/);
+  assert.match(ps1, /platypi_system\\dist\\index\.html/);
+});
+
+test('Windows USB image and kit always include platypi_system/dist/index.html when built from workspace rootDir', () => {
+  const builtImg = buildWindowsWritableUsbImageSync({
+    config: DEFAULT_WINDOWS_USB_CONFIG,
+    versionName: '1.1.0-test',
+    rootDir: process.cwd(),
+  });
+  assert.match(builtImg.sha256Manifest, /platypi_system\/portable-server\.mjs/);
+  assert.match(builtImg.sha256Manifest, /platypi_system\/dist\/index\.html/);
+  assert.match(builtImg.sha256Manifest, /RUN-PLATYPI-LIVE\.bat/);
+  assert.ok(builtImg.filesWritten >= 10);
+
+  const kit = buildWindowsUsbKitZipSync({
+    config: DEFAULT_WINDOWS_USB_CONFIG,
+    versionName: '1.1.0-test',
+    rootDir: process.cwd(),
+  });
+  assert.ok(kit.fileCount >= 10);
 });

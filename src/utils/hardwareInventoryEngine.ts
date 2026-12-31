@@ -60,10 +60,10 @@ export const HARDWARE_INVENTORY_CATEGORIES: HardwareCategoryGroup[] = [
       },
       {
         id: 'wifi-mt7921au',
-        name: 'Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
+        name: 'Panda PAU0F AXE3000 / Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
         chipset: 'MT7921AU',
         category: 'wifi',
-        description: 'Tri-band 2.4/5/6 GHz Wi-Fi 6E USB-C adapter with native mt7921u Linux kernel drivers.',
+        description: 'Tri-band 2.4/5/6 GHz Wi-Fi 6E (AXE3000, dual 5 dBi antennas, WPA3) USB 3.0 adapter with native mt7921u Linux kernel drivers.',
         recommendedLabTab: 'radar',
         recommendedLabLabel: 'Radar Skymap & 6 GHz Wardrive',
       },
@@ -482,7 +482,7 @@ export function computeSuggestedActions(state: SavedHardwareInventoryState): Sug
         : owned['wifi-mt7612u']
         ? 'MediaTek MT7612U'
         : owned['wifi-mt7921au']
-        ? 'Alfa AWUS036AXML (Wi-Fi 6E)'
+        ? 'Panda PAU0F AXE3000 / Alfa AWUS036AXML (Wi-Fi 6E)'
         : 'Intel AX210 Wi-Fi 6E';
 
       suggestions.push({

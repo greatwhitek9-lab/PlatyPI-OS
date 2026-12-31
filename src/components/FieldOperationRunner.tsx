@@ -57,6 +57,12 @@ import {
 } from '../utils/hardwareInventoryEngine';
 import { playSoundCue } from '../utils/soundEffectsEngine';
 import { CtfCelebrationParticles } from './CtfCelebrationParticles';
+import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  logGotchiEvent,
+  startGotchiRun,
+} from '../utils/gotchiLiveFeedEngine';
 
 export interface OperationWorkspaceSideEffect {
   newCapture?: CaptureRecord;
@@ -468,12 +474,35 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
       | undefined;
     let audioMetrics: { sampleRate?: number; baseLatencyMs?: number; tonePlayed?: boolean } | undefined;
 
+    const runId = startGotchiRun({
+      title: `${skill.name} (${bp.phase1Label})`,
+      mode: skill.id === 'dingo-cert-ct' || skill.id === 'wombat-sbom-lint' || skill.id === 'platy-sdr' ? 'multi-tool' : 'full-auto',
+      gotchiName: profile.name,
+      toolName: bp.phase1Label,
+      command: skill.id,
+      plainEnglishStep: formatPlainEnglishStep(
+        profile.name,
+        bp.phase1Label,
+        'executing automated field check',
+        skill.name
+      ),
+      input: { skillId: skill.id, companion: profile.name, objective: bp.phase1Label },
+      progressTotal: 2,
+      autoOpen: true,
+    });
+
     if (skill.id === 'platy-sweep') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'Host Wi-Fi Radio', command: 'GET /api/live/wifi-scan', summary: `${profile.name} queried nearby wireless access points.` });
       wifiScan = (await safeFetchJson('/api/live/wifi-scan')) ?? undefined;
+      logGotchiEvent(runId, { kind: 'output', toolName: 'Host Wi-Fi Radio', summary: `Host radio returned ${wifiScan?.detections?.length ?? 0} AP(s).`, payload: wifiScan ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'platy-filter') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'Wireshark / tshark', command: 'GET /api/live/wireshark/status', summary: `${profile.name} checked packet-capture tool availability.` });
       wiresharkStatus = (await safeFetchJson('/api/live/wireshark/status')) ?? undefined;
+      logGotchiEvent(runId, { kind: 'output', toolName: 'Wireshark / tshark', summary: `tshark installed: ${String(Boolean(wiresharkStatus?.tsharkInstalled))}.`, payload: wiresharkStatus ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'platy-sdr') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'SDR Probe', command: 'GET /api/live/sdr-probe', summary: `${profile.name} probed HackRF / RTL-SDR hardware.` });
       sdrProbe = (await safeFetchJson<typeof sdrProbe>('/api/live/sdr-probe')) ?? undefined;
+      logGotchiEvent(runId, { kind: 'output', toolName: 'SDR Probe', summary: `SDR status checked.`, payload: sdrProbe ?? { note: 'No response' }, progressDone: 1 });
       try {
         const storedLoc = window.localStorage.getItem('platypi_user_sensor_location_v1');
         const parsedLoc = storedLoc ? (JSON.parse(storedLoc) as { lat?: number | null; lon?: number | null }) : null;
@@ -484,54 +513,74 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
           Number.isFinite(parsedLoc.lat) &&
           Number.isFinite(parsedLoc.lon)
         ) {
-          airspace =
-            (await safeFetchJson<typeof airspace>(
-              `/api/live/airspace?lat=${encodeURIComponent(parsedLoc.lat)}&lon=${encodeURIComponent(parsedLoc.lon)}&radiusNm=40`
-            )) ?? undefined;
+          const airUrl = `/api/live/airspace?lat=${encodeURIComponent(parsedLoc.lat)}&lon=${encodeURIComponent(parsedLoc.lon)}&radiusNm=40`;
+          logGotchiEvent(runId, { kind: 'command', toolName: 'ADS-B Airspace', command: `GET ${airUrl}`, summary: `${profile.name} checked live airspace around saved sensor coordinates.` });
+          airspace = (await safeFetchJson<typeof airspace>(airUrl)) ?? undefined;
+          logGotchiEvent(runId, { kind: 'output', toolName: 'ADS-B Airspace', summary: `Received ${airspace?.aircraft?.length ?? 0} live aircraft track(s).`, payload: airspace ?? { note: 'No aircraft data' }, progressDone: 1 });
         }
       } catch {
         // No stored selected area yet — do not pull out-of-area flights
       }
     } else if (skill.id === 'koala-hci') {
+      const target = 'D8:3A:DD:10:44:9B';
+      logGotchiEvent(runId, { kind: 'input', toolName: 'OUI Vendor Lookup', command: 'POST /api/osint/lookup', summary: `${profile.name} sent BLE/HCI MAC prefix to vendor lookup.`, payload: { target } });
       const raw = await safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: 'D8:3A:DD:10:44:9B' }),
+        body: JSON.stringify({ target }),
       });
       osintLookup = normalizeOsintLookupPayload(raw);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'OUI Vendor Lookup', summary: osintLookup?.summary || 'OUI lookup completed.', payload: osintLookup ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'koala-stereo') {
+      logGotchiEvent(runId, { kind: 'step', toolName: 'Web Audio Stereo Test', summary: `${profile.name} is running a safe stereo audio tone sweep.` });
       audioMetrics = await runSafeStereoAudioSweep();
+      logGotchiEvent(runId, { kind: 'output', toolName: 'Web Audio Stereo Test', summary: `Audio sweep complete (${audioMetrics?.sampleRate ?? 'n/a'} Hz).`, payload: audioMetrics ?? {}, progressDone: 1 });
     } else if (skill.id === 'gator-tracker') {
+      const target = '24:0A:C4:11:22:33';
+      logGotchiEvent(runId, { kind: 'input', toolName: 'OUI Tracker Lookup', command: 'POST /api/osint/lookup', summary: `${profile.name} sent tracker MAC prefix for lookup.`, payload: { target } });
       const raw = await safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: '24:0A:C4:11:22:33' }),
+        body: JSON.stringify({ target }),
       });
       osintLookup = normalizeOsintLookupPayload(raw);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'OUI Tracker Lookup', summary: osintLookup?.summary || 'Tracker lookup completed.', payload: osintLookup ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'gator-hygiene') {
+      const target = 'cloudflare-dns.com';
+      logGotchiEvent(runId, { kind: 'input', toolName: 'DNS Hygiene Check', command: 'POST /api/osint/lookup', summary: `${profile.name} checked DNS hygiene for ${target}.`, payload: { target } });
       const raw = await safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: 'cloudflare-dns.com' }),
+        body: JSON.stringify({ target }),
       });
       osintLookup = normalizeOsintLookupPayload(raw);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'DNS Hygiene Check', summary: osintLookup?.summary || 'DNS check completed.', payload: osintLookup ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'gator-firewall' || skill.id === 'echidna-nmap-audit') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'Host Tool Audit', command: 'GET /api/osint/env', summary: `${profile.name} inspected installed security tools and firewall posture.` });
       osintEnv = (await safeFetchJson('/api/osint/env')) ?? undefined;
+      logGotchiEvent(runId, { kind: 'output', toolName: 'Host Tool Audit', summary: `Host environment probe finished (${osintEnv?.platform ?? 'unknown OS'}).`, payload: osintEnv ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'dingo-dns-recon') {
+      const target = 'cloudflare.com';
+      logGotchiEvent(runId, { kind: 'input', toolName: 'DNS Recon', command: 'POST /api/osint/lookup', summary: `${profile.name} queried public DNS records for ${target}.`, payload: { target } });
       const raw = await safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: 'cloudflare.com' }),
+        body: JSON.stringify({ target }),
       });
       osintLookup = normalizeOsintLookupPayload(raw);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'DNS Recon', summary: osintLookup?.summary || 'DNS recon completed.', payload: osintLookup ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'dingo-whois-footprint') {
+      const target = '1.1.1.1';
+      logGotchiEvent(runId, { kind: 'input', toolName: 'WHOIS / IP Lookup', command: 'POST /api/osint/lookup', summary: `${profile.name} inspected public routing metadata for ${target}.`, payload: { target } });
       const raw = await safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: '1.1.1.1' }),
+        body: JSON.stringify({ target }),
       });
       osintLookup = normalizeOsintLookupPayload(raw);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'WHOIS / IP Lookup', summary: osintLookup?.summary || 'IP lookup completed.', payload: osintLookup ?? { note: 'No response' }, progressDone: 1 });
     } else if (skill.id === 'dingo-cert-ct') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'OSINT Env + CT Lookup', command: 'GET /api/osint/env & POST /api/osint/lookup', summary: `${profile.name} ran parallel environment & domain certificate checks for example.org.`, payload: { target: 'example.org' } });
       const [envData, rawLookup] = await Promise.all([
         safeFetchJson<typeof osintEnv>('/api/osint/env'),
         safeFetchJson<Record<string, unknown>>('/api/osint/lookup', {
@@ -542,14 +591,23 @@ export const FieldOperationRunner: React.FC<FieldOperationRunnerProps> = ({
       ]);
       osintEnv = envData ?? undefined;
       osintLookup = normalizeOsintLookupPayload(rawLookup);
+      logGotchiEvent(runId, { kind: 'output', toolName: 'OSINT Env + CT Lookup', summary: osintLookup?.summary || 'Parallel cert/env audit finished.', payload: { env: osintEnv ?? null, lookup: osintLookup ?? null }, progressDone: 1 });
     } else if (skill.id === 'wombat-sbom-lint') {
+      logGotchiEvent(runId, { kind: 'command', toolName: 'SBOM & Packet Tool Probe', command: 'GET /api/osint/env & GET /api/live/wireshark/status', summary: `${profile.name} probed host toolchain and packet analyzers in parallel.` });
       const [envData, wsData] = await Promise.all([
         safeFetchJson<typeof osintEnv>('/api/osint/env'),
         safeFetchJson<typeof wiresharkStatus>('/api/live/wireshark/status'),
       ]);
       osintEnv = envData ?? undefined;
       wiresharkStatus = wsData ?? undefined;
+      logGotchiEvent(runId, { kind: 'output', toolName: 'SBOM & Packet Tool Probe', summary: 'Toolchain status collected.', payload: { env: osintEnv ?? null, wireshark: wiresharkStatus ?? null }, progressDone: 1 });
     }
+
+    finishGotchiRun(runId, {
+      status: 'completed',
+      summary: `${profile.name} finished ${bp.phase1Label} and prepared your Phase 2 review.`,
+      output: wifiScan ?? wiresharkStatus ?? sdrProbe ?? osintLookup ?? osintEnv ?? audioMetrics ?? { status: 'done' },
+    });
 
     const evaluatedPhase1 = buildPhase1Evaluation({
       skill,

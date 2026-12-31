@@ -12,6 +12,7 @@ import {
   Laptop,
   ShieldCheck,
   Smartphone,
+  Watch,
   Wifi,
 } from 'lucide-react';
 import {
@@ -354,6 +355,42 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
       const sizeLabel = formatDownloadSize(result.bytes);
       setApkStatus(
         `Verified online APK ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Install it over your old APK to launch straight into Online Mode over phone data or Wi-Fi.`
+      );
+    } else {
+      setApkStatus(result.error);
+    }
+  };
+
+  const handleDownloadWatchApk = async () => {
+    setIsDownloadingApk(true);
+    setApkStatus('Packaging Wear OS PlatyPi-GalaxyWatch.apk (with port 3000 Phone Host)...');
+    const result = await downloadFromEndpoint('/api/watch-apk', 'PlatyPi-GalaxyWatch.apk', {
+      onProgress: ({ loadedBytes, totalBytes, percent }) => {
+        setApkStatus(
+          `Downloading PlatyPi-GalaxyWatch.apk: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`
+        );
+      },
+    });
+    setIsDownloadingApk(false);
+    if (result.ok) {
+      const sizeLabel = formatDownloadSize(result.bytes);
+      setApkStatus(
+        `Verified signed Galaxy Watch APK ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Sideload via Wireless ADB: adb install -r PlatyPi-GalaxyWatch.apk.`
+      );
+    } else {
+      setApkStatus(result.error);
+    }
+  };
+
+  const handleDownloadWatchKit = async () => {
+    setIsDownloadingApkKit(true);
+    setApkStatus('Packaging PlatyPi-GalaxyWatch-Source-Kit.zip...');
+    const result = await downloadFromEndpoint('/api/watch-apk-kit', 'PlatyPi-GalaxyWatch-Source-Kit.zip');
+    setIsDownloadingApkKit(false);
+    if (result.ok) {
+      const sizeLabel = formatDownloadSize(result.bytes);
+      setApkStatus(
+        `Verified Galaxy Watch Source Kit ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}.`
       );
     } else {
       setApkStatus(result.error);
@@ -857,6 +894,28 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{isDownloadingApkKit ? 'Packaging Kit...' : 'Android Studio Source Kit (.zip)'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isDownloadingApk}
+            data-testid="guide-download-watch-apk"
+            onClick={handleDownloadWatchApk}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold border border-[#14B8A6]/50 bg-[#0B2A27] hover:bg-[#0E3632] text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Watch className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Download PlatyPi-GalaxyWatch.apk</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isDownloadingApkKit}
+            data-testid="guide-download-watch-kit"
+            onClick={handleDownloadWatchKit}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold border border-[#334155] bg-[#0B0F14] hover:bg-[#161E28] text-[#CBD5E1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Watch Source Kit (.zip)</span>
           </button>
 
           {readyApkDownload?.objectUrl && (

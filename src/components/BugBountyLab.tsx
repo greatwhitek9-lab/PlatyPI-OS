@@ -56,6 +56,12 @@ import {
   type LivePostureReport,
   validateLiveTargetUrl,
 } from '../utils/bugBountyLiveCheck';
+import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  logGotchiEvent,
+  startGotchiRun,
+} from '../utils/gotchiLiveFeedEngine';
 
 interface BugBountyLabProps {
   activeCompanion: CompanionId;
@@ -356,6 +362,29 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
       // If a public URL was supplied, run a real live passive HTTP check instead of scripted templates
       const urlCheck = validateLiveTargetUrl(autoTargetAsset);
       if (urlCheck.valid) {
+        const runId = startGotchiRun({
+          title: 'Automated Bug Bounty Posture Check',
+          mode: 'multi-tool',
+          gotchiName: 'Tassiegotchi',
+          toolName: 'HTTP Posture Auditor',
+          tools: ['DNS Resolver', 'HTTP Header Check', 'security.txt Check'],
+          command: `POST /api/bug-bounty/live-check (${urlCheck.normalizedUrl})`,
+          plainEnglishStep: formatPlainEnglishStep(
+            'Tassiegotchi',
+            'HTTP Posture Auditor',
+            'fetching live headers, DNS, and security.txt',
+            urlCheck.normalizedUrl
+          ),
+          input: {
+            url: urlCheck.normalizedUrl,
+            authorizedConfirmed: true,
+            checkSecurityTxt: true,
+            prompt: autoPrompt.trim(),
+          },
+          progressTotal: 3,
+          autoOpen: true,
+        });
+
         const liveRes = await fetch('/api/bug-bounty/live-check', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -372,16 +401,28 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
         } | null;
 
         if (!liveRes.ok || !liveJson?.ok || !liveJson.report) {
-          setAutoError(liveJson?.error || `Live target check failed (HTTP ${liveRes.status}).`);
+          const errMsg = liveJson?.error || `Live target check failed (HTTP ${liveRes.status}).`;
+          setAutoError(errMsg);
           setAutoPipelineLog([
             `1. Live target check attempted on ${urlCheck.normalizedUrl}`,
-            `2. Request failed: ${liveJson?.error || `HTTP ${liveRes.status}`}`,
+            `2. Request failed: ${errMsg}`,
             '3. Zero fabricated findings were logged.',
           ]);
+          finishGotchiRun(runId, {
+            status: 'error',
+            summary: `Tassiegotchi could not complete the live check on ${urlCheck.normalizedUrl}: ${errMsg}`,
+            output: liveJson ?? { status: liveRes.status },
+          });
           return;
         }
 
         const report = liveJson.report;
+        logGotchiEvent(runId, {
+          kind: 'step',
+          toolName: 'DNS Resolver & security.txt',
+          summary: `Resolved ${report.snapshot.resolvedIps.join(', ') || 'n/a'} · HTTP ${report.snapshot.statusCode} (${report.snapshot.latencyMs}ms) · security.txt ${report.snapshot.securityTxt.found ? 'found' : 'missing'}.`,
+          progressDone: 2,
+        });
         setAutoArtifact(buildLiveHeaderEvidenceText(report.snapshot));
         const liveRecords = report.findings.map((finding) =>
           buildBugBountyRecordFromLiveFinding(report, finding, {
@@ -397,6 +438,20 @@ export const BugBountyLab: React.FC<BugBountyLabProps> = ({
             bounties: [...liveRecords, ...prev.bounties],
           }));
         }
+
+        finishGotchiRun(runId, {
+          status: 'completed',
+          summary: `Tassiegotchi graded ${report.snapshot.hostname} as ${report.grade} (${report.score}/100) with ${report.findings.length} observed gap(s).`,
+          output: {
+            hostname: report.snapshot.hostname,
+            httpStatus: report.snapshot.statusCode,
+            latencyMs: report.snapshot.latencyMs,
+            grade: report.grade,
+            score: report.score,
+            findingsCount: report.findings.length,
+            passedCount: report.passedChecks.length,
+          },
+        });
 
         setAutoPipelineLog([
           `1. Live GET -> ${report.snapshot.finalUrl} (HTTP ${report.snapshot.statusCode} ${report.snapshot.statusText}, ${report.snapshot.latencyMs}ms)`,

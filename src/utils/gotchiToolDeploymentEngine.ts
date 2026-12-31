@@ -527,6 +527,152 @@ const TOOL_OVERRIDE_RULES: Record<string, ToolOverrideRule> = {
       platygotchi: '802.11 Monitor Capture Lead',
     },
   },
+  'wifit3-native-windows': {
+    scores: { dingogotchi: 95, platygotchi: 94, wombatgotchi: 84 },
+    multiGotchi: true,
+    squad: ['dingogotchi', 'platygotchi'],
+    synergyReason:
+      'Dingogotchi manages Wifit3 (derv82/wifit3) native Windows/PyUSB launches while Platygotchi validates WinUSB/Zadig USB Wi-Fi adapter readiness.',
+    roles: {
+      dingogotchi: 'Wifit3 Native CLI Lead',
+      platygotchi: 'WinUSB / Adapter Readiness Lead',
+    },
+  },
+  // --- StrykerOSS (Android) Specialist Overrides ---
+  'stryker-core-engine': {
+    scores: { wombatgotchi: 95, cassogotchi: 92, platygotchi: 88, gatorgotchi: 82 },
+    multiGotchi: true,
+    squad: ['wombatgotchi', 'cassogotchi'],
+    synergyReason:
+      'Wombatgotchi manages Debian chroot / QEMU / UML engine health while CassoGotchi maintains SSH bridging and Android OTG stability.',
+    roles: {
+      wombatgotchi: 'Chroot / QEMU Kernel Lead',
+      cassogotchi: 'Android SSH & Engine Bridge',
+    },
+  },
+  'stryker-nmap-scanner': {
+    scores: { dingogotchi: 95, tassiegotchi: 90, echidnagotchi: 88, netgotchi: 92 },
+    multiGotchi: true,
+    squad: ['dingogotchi', 'echidnagotchi'],
+    synergyReason:
+      'Dingogotchi executes fast subnet discovery while Echidnagotchi maps open ports and service banners cleanly.',
+    roles: {
+      dingogotchi: 'Subnet Discovery Scout',
+      echidnagotchi: 'Port & Service Mapper',
+    },
+  },
+  'stryker-wifi-scanner': {
+    scores: { platygotchi: 96, dingogotchi: 90, cassogotchi: 84 },
+    multiGotchi: true,
+    squad: ['platygotchi', 'dingogotchi'],
+    synergyReason:
+      'Platygotchi sweeps 2.4/5/6 GHz channels continuously while Dingogotchi logs SSID encryption posture and bearings.',
+  },
+  'stryker-handshake-mgr': {
+    scores: { platygotchi: 95, wombatgotchi: 86, gatorgotchi: 82 },
+    multiGotchi: false,
+    squad: ['platygotchi'],
+    synergyReason:
+      'Platygotchi manages authorized WPA/PMKID capture metadata and PCAP integrity checks efficiently solo.',
+  },
+  'stryker-wps-auditor': {
+    scores: { gatorgotchi: 94, platygotchi: 90, dingogotchi: 84 },
+    multiGotchi: true,
+    squad: ['gatorgotchi', 'platygotchi'],
+    synergyReason:
+      'Platygotchi detects WPS flags passively while Gatorgotchi verifies router hardening and locks down exposed PIN services.',
+  },
+  'stryker-nuclei-web': {
+    scores: { tassiegotchi: 96, echidnagotchi: 93, dingogotchi: 86 },
+    multiGotchi: true,
+    squad: ['tassiegotchi', 'echidnagotchi'],
+    synergyReason:
+      'Tassiegotchi scopes authorized targets and headers while Echidnagotchi executes fast Nuclei template checks.',
+  },
+  'stryker-hydra-audit': {
+    scores: { echidnagotchi: 92, gatorgotchi: 89, tassiegotchi: 84 },
+    multiGotchi: true,
+    squad: ['echidnagotchi', 'gatorgotchi'],
+    synergyReason:
+      'Echidnagotchi tests authorized default-credential exposure while Gatorgotchi enforces rate limits and hardening recommendations.',
+  },
+  'stryker-msf-console': {
+    scores: { tassiegotchi: 94, echidnagotchi: 92, wombatgotchi: 86, platygotchi: 82 },
+    multiGotchi: true,
+    squad: ['tassiegotchi', 'echidnagotchi', 'wombatgotchi'],
+    synergyReason:
+      'Tassiegotchi leads validation scope, Echidnagotchi matches modules to CVEs, and Wombatgotchi tracks lab evidence cleanly.',
+  },
+  'stryker-searchsploit': {
+    scores: { wombatgotchi: 92, echidnagotchi: 90, tassiegotchi: 88 },
+    multiGotchi: false,
+    squad: ['wombatgotchi'],
+    synergyReason:
+      'Wombatgotchi indexes offline Exploit-DB advisories rapidly with zero network dependency.',
+  },
+  'stryker-ble-scanner': {
+    scores: { koalagotchi: 97, platygotchi: 89, cassogotchi: 80 },
+    multiGotchi: true,
+    squad: ['koalagotchi', 'platygotchi'],
+    synergyReason:
+      'Koalagotchi decodes BLE advertisements and GATT profiles while Platygotchi fuses hits onto the Radar Skymap.',
+  },
+  'stryker-whisperpair-audit': {
+    scores: { koalagotchi: 98, gatorgotchi: 90, platygotchi: 86 },
+    multiGotchi: true,
+    squad: ['koalagotchi', 'gatorgotchi'],
+    synergyReason:
+      'Koalagotchi inspects Fast Pair BLE advertisements (CVE-2025-36911) while Gatorgotchi maps defensive firmware remediation steps.',
+  },
+  'stryker-geomac-changer': {
+    scores: { gatorgotchi: 95, koalagotchi: 86, cassogotchi: 80 },
+    multiGotchi: false,
+    squad: ['gatorgotchi'],
+    synergyReason:
+      'Gatorgotchi specializes in interface privacy hardening and MAC randomization checks solo.',
+  },
+  'stryker-usb-hid-arsenal': {
+    scores: { wombatgotchi: 94, cassogotchi: 90, gatorgotchi: 84 },
+    multiGotchi: true,
+    squad: ['wombatgotchi', 'cassogotchi'],
+    synergyReason:
+      'Wombatgotchi audits USB gadget descriptors while CassoGotchi validates safe endpoint-defense test cases.',
+  },
+  'stryker-vnc-terminal': {
+    scores: { cassogotchi: 93, wombatgotchi: 88, platygotchi: 84 },
+    multiGotchi: false,
+    squad: ['cassogotchi'],
+    synergyReason:
+      'CassoGotchi keeps the Android NeoTerm shell and VNC desktop bridge responsive solo.',
+  },
+  'stryker-wordlists-mgr': {
+    scores: { echidnagotchi: 91, wombatgotchi: 88, cassogotchi: 84 },
+    multiGotchi: false,
+    squad: ['echidnagotchi'],
+    synergyReason:
+      'Echidnagotchi curates, deduplicates, and formats custom dictionaries quickly solo.',
+  },
+  'stryker-monitorer': {
+    scores: { wombatgotchi: 95, platygotchi: 93, cassogotchi: 88 },
+    multiGotchi: true,
+    squad: ['wombatgotchi', 'platygotchi'],
+    synergyReason:
+      'Wombatgotchi checks .ko kernel modules and chipsets while Platygotchi validates clean monitor-mode capture.',
+  },
+  'stryker-simpleusb': {
+    scores: { wombatgotchi: 94, cassogotchi: 87, koalagotchi: 82 },
+    multiGotchi: false,
+    squad: ['wombatgotchi'],
+    synergyReason:
+      'Wombatgotchi identifies USB OTG VID:PID descriptors and kernel drivers solo.',
+  },
+  'stryker-megacut': {
+    scores: { gatorgotchi: 94, dingogotchi: 89, netgotchi: 92 },
+    multiGotchi: true,
+    squad: ['gatorgotchi', 'dingogotchi'],
+    synergyReason:
+      'Dingogotchi inventories LAN neighbor states while Gatorgotchi audits segmentation and rogue-device posture.',
+  },
 };
 
 const TOOL_ROLE_BY_GOTCHI: Record<CompanionId, Record<PlatyPiToolCategory, string>> = {

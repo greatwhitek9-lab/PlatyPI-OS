@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { computeCrc32 } from './zipBuilder.ts';
-import { buildPlatyPiUsbDex } from './apkDexUsbModule.ts';
+import { buildPlatyPiUsbDex, buildPlatyPiWatchDex } from './apkDexUsbModule.ts';
 
 export interface BuildApkOptions {
   packageId?: string;
@@ -15,6 +15,8 @@ export interface BuildApkOptions {
   assets?: Array<{ path: string; content: Uint8Array | string }>;
   signingKeyPem?: string;
   signingCertDer?: Uint8Array;
+  isWatch?: boolean;
+  watchHostPort?: number;
 }
 
 export interface ApkSigningIdentity {
@@ -361,6 +363,7 @@ export function buildAndroidManifestAxml(options: {
   versionCode: number;
   versionName: string;
   activityName?: string;
+  isWatch?: boolean;
 }): Buffer {
   const ANDROID_NS = 'http://schemas.android.com/apk/res/android';
   const activityClass = options.activityName ?? `${options.packageId}.MainActivity`;
@@ -374,6 +377,7 @@ export function buildAndroidManifestAxml(options: {
     { name: 'exported', id: 0x01010010 },
     { name: 'launchMode', id: 0x0101001d },
     { name: 'configChanges', id: 0x0101001f },
+    { name: 'value', id: 0x01010024 },
     { name: 'resource', id: 0x01010025 },
     { name: 'minSdkVersion', id: 0x0101020c },
     { name: 'versionCode', id: 0x0101021b },
@@ -410,7 +414,9 @@ export function buildAndroidManifestAxml(options: {
   strIndex('meta-data');
   strIndex(options.packageId);
   strIndex(options.versionName);
-  strIndex('android.hardware.usb.host');
+  if (!options.isWatch) {
+    strIndex('android.hardware.usb.host');
+  }
   strIndex('android.permission.INTERNET');
   strIndex('android.permission.ACCESS_NETWORK_STATE');
   strIndex('android.permission.ACCESS_WIFI_STATE');
@@ -419,7 +425,9 @@ export function buildAndroidManifestAxml(options: {
   strIndex(activityClass);
   strIndex('android.intent.action.MAIN');
   strIndex('android.intent.category.LAUNCHER');
-  strIndex('android.hardware.usb.action.USB_DEVICE_ATTACHED');
+  if (!options.isWatch) {
+    strIndex('android.hardware.usb.action.USB_DEVICE_ATTACHED');
+  }
 
   const chunks: Buffer[] = [];
   let lineNum = 1;
@@ -509,16 +517,24 @@ export function buildAndroidManifestAxml(options: {
   ]);
 
   pushStartTag('uses-sdk', [
-    { ns: ANDROID_NS, name: 'minSdkVersion', type: 'int', value: 24 },
-    { ns: ANDROID_NS, name: 'targetSdkVersion', type: 'int', value: 34 },
+    { ns: ANDROID_NS, name: 'minSdkVersion', type: 'int', value: options.isWatch ? 30 : 24 },
+    { ns: ANDROID_NS, name: 'targetSdkVersion', type: 'int', value: options.isWatch ? 35 : 34 },
   ]);
   pushEndTag('uses-sdk');
 
-  pushStartTag('uses-feature', [
-    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.host' },
-    { ns: ANDROID_NS, name: 'required', type: 'bool', value: false },
-  ]);
-  pushEndTag('uses-feature');
+  if (options.isWatch) {
+    pushStartTag('uses-feature', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.type.watch' },
+      { ns: ANDROID_NS, name: 'required', type: 'bool', value: true },
+    ]);
+    pushEndTag('uses-feature');
+  } else {
+    pushStartTag('uses-feature', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.host' },
+      { ns: ANDROID_NS, name: 'required', type: 'bool', value: false },
+    ]);
+    pushEndTag('uses-feature');
+  }
 
   pushStartTag('uses-permission', [
     { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.INTERNET' },
@@ -544,6 +560,18 @@ export function buildAndroidManifestAxml(options: {
     { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.CHANGE_WIFI_STATE' },
   ]);
   pushEndTag('uses-permission');
+
+  if (options.isWatch) {
+    pushStartTag('uses-permission', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.WAKE_LOCK' },
+    ]);
+    pushEndTag('uses-permission');
+
+    pushStartTag('uses-permission', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.FOREGROUND_SERVICE' },
+    ]);
+    pushEndTag('uses-permission');
+  }
 
   pushStartTag('uses-permission', [
     { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.permission.ACCESS_COARSE_LOCATION' },
@@ -586,6 +614,14 @@ export function buildAndroidManifestAxml(options: {
     { ns: ANDROID_NS, name: 'roundIcon', type: 'ref', value: 0x7f010000 }, // @mipmap/ic_launcher
   ]);
 
+  if (options.isWatch) {
+    pushStartTag('meta-data', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'com.google.android.wearable.standalone' },
+      { ns: ANDROID_NS, name: 'value', type: 'bool', value: true },
+    ]);
+    pushEndTag('meta-data');
+  }
+
   pushStartTag('activity', [
     { ns: ANDROID_NS, name: 'theme', type: 'ref', value: 0x7f040000 }, // @style/AppTheme
     { ns: ANDROID_NS, name: 'name', type: 'string', value: activityClass },
@@ -604,17 +640,19 @@ export function buildAndroidManifestAxml(options: {
   ]);
   pushEndTag('category');
   pushEndTag('intent-filter');
-  pushStartTag('intent-filter', []);
-  pushStartTag('action', [
-    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
-  ]);
-  pushEndTag('action');
-  pushEndTag('intent-filter');
-  pushStartTag('meta-data', [
-    { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
-    { ns: ANDROID_NS, name: 'resource', type: 'ref', value: 0x7f030000 }, // @xml/device_filter
-  ]);
-  pushEndTag('meta-data');
+  if (!options.isWatch) {
+    pushStartTag('intent-filter', []);
+    pushStartTag('action', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
+    ]);
+    pushEndTag('action');
+    pushEndTag('intent-filter');
+    pushStartTag('meta-data', [
+      { ns: ANDROID_NS, name: 'name', type: 'string', value: 'android.hardware.usb.action.USB_DEVICE_ATTACHED' },
+      { ns: ANDROID_NS, name: 'resource', type: 'ref', value: 0x7f030000 }, // @xml/device_filter
+    ]);
+    pushEndTag('meta-data');
+  }
   pushEndTag('activity');
 
   pushEndTag('application');
@@ -1233,9 +1271,12 @@ export function buildSignedAndroidApk(options: BuildApkOptions): BuiltApkArtifac
     versionCode,
     versionName,
     activityName: `${packageId}.MainActivity`,
+    isWatch: options.isWatch,
   });
   const resourcesArsc = buildResourcesArsc(packageId, appName);
-  const classesDex = buildWebViewMainActivityDex(options.targetUrl, packageId);
+  const classesDex = options.isWatch
+    ? buildPlatyPiWatchDex(options.targetUrl, packageId, options.watchHostPort ?? 3000)
+    : buildWebViewMainActivityDex(options.targetUrl, packageId);
 
   const deviceFilterXml = buildUsbDeviceFilterXmlAxml();
 
@@ -1301,7 +1342,7 @@ export function buildSignedAndroidApk(options: BuildApkOptions): BuiltApkArtifac
 
   return {
     buffer: finalApk,
-    filename: 'PlatyPi.apk',
+    filename: options.isWatch ? 'PlatyPi-GalaxyWatch.apk' : 'PlatyPi.apk',
     packageId,
     versionName,
     versionCode,

@@ -81,16 +81,16 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
   {
     id: 'rtl8812bu-8822bu',
     chipset: 'Realtek RTL8812BU / RTL8822BU',
-    commonAdapters: ['Panda PAU0F (AC1200)', 'Edimax EW-7822ULC', 'BrosTrend AC1200', 'Cudy WU1300S'],
+    commonAdapters: ['Edimax EW-7822ULC', 'BrosTrend AC1200', 'Cudy WU1300S', 'TP-Link Archer T3U'],
     usbIds: ['0bda:b812', '0bda:b82c', '7392:b822', '2357:012d'],
-    keywords: ['panda', 'pau0f', '8812bu', '8822bu', '88x2bu', 'rtw88_8822bu', '0bda:b812'],
+    keywords: ['8812bu', '8822bu', '88x2bu', 'rtw88_8822bu', '0bda:b812', 'ew-7822ulc', 't3u'],
     links: [
       {
-        label: 'Panda Wireless Official Windows Driver (PAU0F)',
+        label: 'BrosTrend / Realtek RTL88x2BU Windows 10/11 Driver',
         os: 'Windows',
-        url: 'https://www.pandawireless.com/download.html',
-        packageOrCommand: 'Download PAU0F Windows 10/11 Setup ZIP',
-        notes: 'Official vendor driver for Windows promiscuous mode & standard AC1200 Wi-Fi.',
+        url: 'https://github.com/morrownr/88x2bu-20210702',
+        packageOrCommand: 'Use vendor Windows 10/11 AC1200 driver package + Npcap',
+        notes: 'Enables standard AC1200 Wi-Fi & Npcap promiscuous captures on Windows.',
       },
       {
         label: 'Linux / Kali / Parrot 88x2bu DKMS Driver (morrownr)',
@@ -116,11 +116,11 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
     keywords: ['ar9271', 'ath9k', 'ath9k_htc', 'awus036nha', 'wn722n v1', '0cf3:9271'],
     links: [
       {
-        label: 'Alfa AWUS036NHA Windows Driver Guide',
+        label: 'Alfa AWUS036NHA Windows Driver Repository (files.alfa.com.tw)',
         os: 'Windows',
-        url: 'https://docs.alfa.com.tw/Support/Windows/AWUS036NHA/',
-        packageOrCommand: 'Download AR9271 Windows NDIS driver package',
-        notes: 'Official Alfa Windows driver documentation and installer.',
+        url: 'https://files.alfa.com.tw/?dir=%5B1%5D%20WiFi%20USB%20adapter/AWUS036NHA',
+        packageOrCommand: 'Download AR9271 Windows NDIS driver package (docs.alfa.com.tw/Product/AWUS036NHA/)',
+        notes: 'Official Alfa Windows driver files and documentation.',
       },
       {
         label: 'Linux firmware-atheros (ath9k_htc)',
@@ -146,10 +146,10 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
     keywords: ['mt7612u', 'mt76x2u', 'awus036acm', 'pau0d', '0e8d:7612', 'mediatek'],
     links: [
       {
-        label: 'Alfa Official Windows Driver Portal (AWUS036ACM)',
+        label: 'Alfa Official Windows Driver Repository (AWUS036ACM)',
         os: 'Windows',
-        url: 'https://docs.alfa.com.tw/Support/',
-        packageOrCommand: 'Select AWUS036ACM under Windows 10/11 drivers',
+        url: 'https://files.alfa.com.tw/?dir=%5B1%5D%20WiFi%20USB%20adapter/AWUS036ACM',
+        packageOrCommand: 'Download AWUS036ACM Windows 10/11 driver ZIP (docs.alfa.com.tw/Product/AWUS036ACM/)',
         notes: 'Official Alfa Windows USB driver download.',
       },
       {
@@ -176,11 +176,11 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
     keywords: ['8812au', '88xxau', '8821au', 'awus036ach', 'awus036ac', '0bda:8812'],
     links: [
       {
-        label: 'Alfa AWUS036ACH Official Windows Driver Portal',
+        label: 'Alfa AWUS036ACH Official Windows Driver Repository',
         os: 'Windows',
-        url: 'https://docs.alfa.com.tw/Support/',
-        packageOrCommand: 'Select AWUS036ACH Windows 10/11 Driver',
-        notes: 'Official Alfa Windows NDIS driver for RTL8812AU.',
+        url: 'https://files.alfa.com.tw/?dir=%5B1%5D%20WiFi%20USB%20adapter/AWUS036ACH/Windows',
+        packageOrCommand: 'Download AWUS036ACH Windows 10/11 Driver ZIP (docs.alfa.com.tw/Product/AWUS036ACH/)',
+        notes: 'Official Alfa Windows NDIS driver repository for RTL8812AU.',
       },
       {
         label: 'RTL8812AU DKMS Driver (morrownr/8812au-20210629)',
@@ -199,11 +199,11 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
     keywords: ['8814au', 'awus1900', 't9uh', '0bda:8813'],
     links: [
       {
-        label: 'Alfa AWUS1900 Windows Driver Portal',
+        label: 'Alfa AWUS1900 Windows Driver Repository',
         os: 'Windows',
-        url: 'https://docs.alfa.com.tw/Support/',
-        packageOrCommand: 'Select AWUS1900 Windows Driver',
-        notes: 'Official Alfa Windows driver for 4-antenna RTL8814AU adapters.',
+        url: 'https://files.alfa.com.tw/?dir=%5B1%5D%20WiFi%20USB%20adapter/AWUS1900',
+        packageOrCommand: 'Download AWUS1900 Windows Driver ZIP (docs.alfa.com.tw/Product/AWUS1900/)',
+        notes: 'Official Alfa Windows driver repository for 4-antenna RTL8814AU adapters.',
       },
       {
         label: 'Linux / Kali RTL8814AU DKMS Driver (morrownr/8814au)',
@@ -217,15 +217,22 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
   {
     id: 'mt7921au',
     chipset: 'MediaTek MT7921AU / MT7921U (Wi-Fi 6 / 6E)',
-    commonAdapters: ['Alfa AWUS036AXML', 'Netgear A8000', 'MSI AXE5400 USB'],
+    commonAdapters: ['Panda PAU0F AXE3000', 'Alfa AWUS036AXML', 'Netgear A8000', 'MSI AXE5400 USB'],
     usbIds: ['0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060'],
-    keywords: ['mt7921', 'mt7921au', 'mt7921u', 'awus036axml', 'a8000', 'wi-fi 6e', '0e8d:7961'],
+    keywords: ['mt7921', 'mt7921au', 'mt7921u', 'pau0f', 'panda pau0f', 'axe3000', 'axe-3000', 'awus036axml', 'a8000', 'wi-fi 6e', '0e8d:7961'],
     links: [
       {
-        label: 'Alfa / MediaTek Wi-Fi 6E Windows Driver Portal',
+        label: 'Panda Wireless Official Windows Driver (PAU0F AXE3000)',
         os: 'Windows',
-        url: 'https://docs.alfa.com.tw/Support/',
-        packageOrCommand: 'Select AWUS036AXML Windows 10/11 Driver',
+        url: 'https://www.pandawireless.com/download.html',
+        packageOrCommand: 'Download PAU0F AXE3000 Windows 10/11 Setup ZIP',
+        notes: 'Official Panda Wireless Windows 10/11 driver for PAU0F Wi-Fi 6E (AXE3000).',
+      },
+      {
+        label: 'Alfa / MediaTek Wi-Fi 6E Windows Driver Repository',
+        os: 'Windows',
+        url: 'https://files.alfa.com.tw/?dir=%5B1%5D%20WiFi%20USB%20adapter/AWUS036AXML',
+        packageOrCommand: 'Download AWUS036AXML Windows 10/11 Wi-Fi + BT Driver ZIP',
         notes: 'Official Windows 10/11 USB 3.0 driver for MT7921AU adapters.',
       },
       {
@@ -233,7 +240,7 @@ export const WIFI_DRIVER_CATALOG: DriverCatalogEntry[] = [
         os: 'Linux / Kali / Parrot',
         url: 'https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/mediatek',
         packageOrCommand: 'sudo apt update && sudo apt install -y firmware-misc-nonfree',
-        notes: 'Requires Linux kernel 5.18+ and WIFI_RAM_CODE_MT7961_1.bin firmware.',
+        notes: 'Requires Linux kernel 5.18+ (5.19+ AP mode) and MT7961 firmware binaries.',
       },
     ],
   },
@@ -464,25 +471,25 @@ export const SUPPORTED_WIFI_ADAPTERS: WifiAdapterProfile[] = [
   {
     id: 'panda-pau0f',
     brand: 'Panda Wireless',
-    model: 'Panda PAU0F (AC1200 Dual-Band)',
-    chipset: 'Realtek RTL8812BU / RTL8822BU',
-    usbVendorIdHex: '0x0BDA',
-    usbProductIdHex: '0xB812',
-    bands: '2.4 GHz & 5 GHz (802.11ac)',
+    model: 'Panda PAU0F (AXE3000 Tri-Band Wi-Fi 6E)',
+    chipset: 'MediaTek MT7921AU',
+    usbVendorIdHex: '0x0E8D',
+    usbProductIdHex: '0x7961',
+    bands: '2.4 GHz, 5 GHz & 6 GHz (802.11ax Wi-Fi 6E · AXE3000)',
     supportsPromiscuous: true,
     supportsMonitorWindowsNpcap: 'Limited (Use WSL2/Linux)',
     supportsMonitorLinux: true,
     windowsDriver: {
-      packageName: 'Panda Wireless PAU0F Windows 10/11 Driver + Npcap (OEM/Wireshark)',
+      packageName: 'Panda Wireless PAU0F AXE3000 Windows 10/11 Driver + Npcap',
       notes:
-        'Install the official Panda Wireless Windows driver for promiscuous LAN captures via Npcap. For raw 802.11 monitor mode on Windows, attach the USB adapter to WSL2/Linux via usbipd-win.',
+        'Install the official Panda Wireless PAU0F Windows 10/11 driver for Tri-Band Wi-Fi 6E (WPA3, up to 1.2 Gbps on 5/6 GHz) and Npcap for promiscuous captures. For raw 802.11 access natively on Windows, bind WinUSB via Zadig for Wifit3 (derv82/wifit3, Grade A MT7921AU support) — or pass through to WSL2/Linux via usbipd-win.',
       officialSource: 'pandawireless.com/download (PAU0F) + npcap.com',
     },
     linuxDriver: {
-      kernelModule: 'rtw88_8822bu (mainline Linux 6.2+) or morrownr/88x2bu DKMS',
-      notes: 'Mainline kernels 6.2+ support passive monitor mode out-of-the-box for 2.4/5 GHz study.',
+      kernelModule: 'mt7921u (in-kernel since Linux 5.18 · AP mode 5.19+)',
+      notes: 'Native plug-and-play monitor mode across 2.4/5/6 GHz with linux-firmware / firmware-misc-nonfree installed. Kernel 6.6+ recommended for best stability.',
     },
-    driverLinks: WIFI_DRIVER_CATALOG[0].links,
+    driverLinks: [...WIFI_DRIVER_CATALOG[5].links, ...WIFI_DRIVER_CATALOG[9].links],
     recommendedChannels: [1, 6, 11, 36, 44, 149],
   },
   {
@@ -500,7 +507,7 @@ export const SUPPORTED_WIFI_ADAPTERS: WifiAdapterProfile[] = [
       packageName: 'Atheros AR9271 Windows NDIS Driver + Npcap',
       notes:
         'Works reliably in promiscuous mode with Wireshark/Npcap on Windows. Plug-and-play native monitor mode when attached to Linux or WSL2.',
-      officialSource: 'docs.alfa.com.tw + npcap.com',
+      officialSource: 'files.alfa.com.tw + docs.alfa.com.tw + npcap.com',
     },
     linuxDriver: {
       kernelModule: 'ath9k_htc (built into Linux kernel + firmware-atheros)',
@@ -524,7 +531,7 @@ export const SUPPORTED_WIFI_ADAPTERS: WifiAdapterProfile[] = [
       packageName: 'Alfa Official Windows 10/11 USB Driver + Npcap',
       notes:
         'AWUS036ACM (MT7612U) is recommended for dual-band passive monitor work because Linux includes the mt76x2u driver natively without DKMS builds.',
-      officialSource: 'docs.alfa.com.tw + npcap.com',
+      officialSource: 'files.alfa.com.tw + docs.alfa.com.tw + npcap.com',
     },
     linuxDriver: {
       kernelModule: 'mt76x2u (in-kernel for ACM) / 88XXau DKMS (for ACH)',
@@ -560,9 +567,9 @@ export const SUPPORTED_WIFI_ADAPTERS: WifiAdapterProfile[] = [
 ];
 
 export const WEBUSB_ADAPTER_FILTERS = [
-  { vendorId: 0x0bda }, // Realtek (Panda PAU0F, Alfa ACH)
+  { vendorId: 0x0bda }, // Realtek (Alfa ACH, RTL8812BU)
   { vendorId: 0x0cf3 }, // Qualcomm Atheros (Alfa NHA, TP-Link v1)
-  { vendorId: 0x0e8d }, // MediaTek (Alfa ACM)
+  { vendorId: 0x0e8d }, // MediaTek (Panda PAU0F AXE3000, Alfa ACM/AXML)
   { vendorId: 0x148f }, // Ralink / MediaTek legacy
   { vendorId: 0x2357 }, // TP-Link (TL-WN722N v2/v3)
 ];

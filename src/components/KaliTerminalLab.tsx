@@ -41,6 +41,12 @@ import {
   type ToolGotchiProfile,
 } from '../utils/gotchiToolDeploymentEngine';
 import {
+  finishGotchiRun,
+  formatPlainEnglishStep,
+  logGotchiEvent,
+  startGotchiRun,
+} from '../utils/gotchiLiveFeedEngine';
+import {
   CODE_LANGUAGE_SPECS,
   type CodeLanguageId,
   type CrossOsToolSpec,
@@ -470,11 +476,38 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
       summary: receipt.summary,
     });
 
+    const runId = startGotchiRun({
+      title: `${tool.name} (Assisted Run)`,
+      mode: 'assisted',
+      gotchiName: names,
+      toolName: tool.name,
+      command: tool.safeCommandExample,
+      plainEnglishStep: formatPlainEnglishStep(
+        names,
+        tool.name,
+        'assisting you with a guided command',
+        tool.safeCommandExample
+      ),
+      input: {
+        command: tool.safeCommandExample,
+        proficiency: `${evalResult.combinedProficiency}%`,
+        coachNote: brief.agentCoachNote,
+      },
+      progressTotal: 2,
+      autoOpen: true,
+    });
+
     await runCliCommand(tool.safeCommandExample, {
       modeBanner:
         `[GOTCHI ASSIST · ${names} · ${evalResult.combinedProficiency}%` +
         `${evalResult.synergyBonusPercent > 0 ? ` (+${evalResult.synergyBonusPercent}% synergy)` : ''}]\n` +
         `Coach: ${brief.agentCoachNote}`,
+    });
+
+    finishGotchiRun(runId, {
+      status: 'completed',
+      summary: `${names} completed assisted run of ${tool.name}. Check the Kali terminal pane for raw stdout.`,
+      output: { executedCommand: tool.safeCommandExample, coachNote: brief.agentCoachNote },
     });
   }, [assistState, onRecordDeploymentReward, runCliCommand]);
 
@@ -486,6 +519,27 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
       const squadNames = evalResult.deployedGotchis
         .map((id) => profile.ratingsById[id]?.companionName ?? id)
         .join(' + ');
+
+      const runId = startGotchiRun({
+        title: `${tool.name} (Full Auto Squad)`,
+        mode: 'full-auto',
+        gotchiName: squadNames,
+        toolName: tool.name,
+        command: tool.safeCommandExample,
+        plainEnglishStep: formatPlainEnglishStep(
+          squadNames,
+          tool.name,
+          'running full autonomous command',
+          tool.safeCommandExample
+        ),
+        input: {
+          command: tool.safeCommandExample,
+          squad: squadNames,
+          synergyBonus: `+${evalResult.synergyBonusPercent}%`,
+        },
+        progressTotal: 2,
+        autoOpen: true,
+      });
 
       const receipt = createToolDeploymentReceipt({
         tool: platypiTool,
@@ -503,10 +557,23 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
         summary: receipt.summary,
       });
 
+      logGotchiEvent(runId, {
+        kind: 'step',
+        toolName: tool.name,
+        summary: `${squadNames} deployed at ${evalResult.combinedProficiency}% proficiency.`,
+        progressDone: 1,
+      });
+
       await runCliCommand(tool.safeCommandExample, {
         modeBanner:
           `[FULLY GOTCHI RUN · ${squadNames} · ${evalResult.combinedProficiency}%` +
           `${evalResult.synergyBonusPercent > 0 ? ` (+${evalResult.synergyBonusPercent}% synergy)` : ''}]`,
+      });
+
+      finishGotchiRun(runId, {
+        status: 'completed',
+        summary: `${squadNames} completed autonomous execution of ${tool.name}.`,
+        output: { summary: receipt.summary, xpPerGotchi: receipt.xpAwardedPerGotchi },
       });
     },
     [resolveToolContext, onRecordDeploymentReward, runCliCommand]

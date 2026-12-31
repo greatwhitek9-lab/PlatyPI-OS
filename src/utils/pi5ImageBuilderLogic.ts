@@ -738,7 +738,11 @@ fi
 
 LOG="/var/log/platypi-pi5-firstrun.log"
 mkdir -p /var/log /var/lib
-exec > >(tee -a "$LOG") 2>&1
+if [ -d /dev/fd ]; then
+  exec > >(tee -a "$LOG") 2>&1
+else
+  exec >>"$LOG" 2>&1
+fi
 
 echo "[PlatyPi OS Pi 5] Converting flashed Pi 5 drive into free-standing PlatyPiOS (${host}.local)..."
 
@@ -874,16 +878,21 @@ PARROT_EOF
   fi
 fi
 
-apt-get update -qq || true
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${aptPkgs.join(' ')} || true
-ssh-keygen -A 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1; then
+  apt-get update -qq || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${aptPkgs.join(' ')} || true
+fi
+command -v ssh-keygen >/dev/null 2>&1 && ssh-keygen -A 2>/dev/null || true
 
 # 8. Enable & start SSH, Firewall/Port-80 redirect, mDNS, Hotspot/USB-C & free-standing PlatyPiOS
 [ -x /usr/local/bin/platypi-boot-setup.sh ] && /usr/local/bin/platypi-boot-setup.sh || true
 [ -x /usr/local/bin/platypi-firewall-port80.sh ] && /usr/local/bin/platypi-firewall-port80.sh || true
-systemctl daemon-reload
-systemctl enable ssh.service bluetooth.service avahi-daemon.service platypi-resize-rootfs.service platypi.service platypi-pi5-network.service || true
-systemctl restart ssh.service avahi-daemon.service platypi-pi5-network.service platypi.service || true
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable ssh.service bluetooth.service avahi-daemon.service platypi-resize-rootfs.service platypi.service platypi-pi5-network.service || true
+  [ -f /etc/systemd/system/platypi-t114-ble.service ] && systemctl enable platypi-t114-ble.service || true
+  systemctl restart ssh.service avahi-daemon.service platypi-pi5-network.service platypi.service || true
+fi
 
 # 9. Clean one-shot firstboot hook from cmdline.txt and mark provisioned
 if [ -f "$BOOT_DIR/cmdline.txt" ]; then

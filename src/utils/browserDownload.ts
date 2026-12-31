@@ -46,6 +46,8 @@ export interface VerifiedDownloadItem {
   verifiedMagic: boolean;
   savedAutomatically: boolean;
   savedViaFilePicker: boolean;
+  savedPath?: string | null;
+  nativeSaveStatus?: 'saving' | 'saved' | 'error' | null;
   error: string | null;
   updatedAt: number;
 }
@@ -53,7 +55,9 @@ export interface VerifiedDownloadItem {
 type DownloadStoreListener = (items: VerifiedDownloadItem[]) => void;
 
 const verifiedDownloadStore = new Map<string, VerifiedDownloadItem>();
+const verifiedBlobCache = new Map<string, { blob: Blob; zipBlob?: Blob | null }>();
 const storeListeners = new Set<DownloadStoreListener>();
+let nativeSaveQueue: Promise<unknown> = Promise.resolve();
 
 function emitDownloadStore(): void {
   const snapshot = getVerifiedDownloads();
@@ -109,6 +113,7 @@ export function dismissVerifiedDownload(idOrFilename: string): void {
   if (!existing) return;
   safeRevokeObjectUrl(existing.objectUrl);
   safeRevokeObjectUrl(existing.zipFallbackObjectUrl);
+  verifiedBlobCache.delete(idOrFilename);
   verifiedDownloadStore.delete(idOrFilename);
   emitDownloadStore();
 }
@@ -310,32 +315,39 @@ export async function saveToNativeAndroidDownloads(
   blobOrBytes: Blob | Uint8Array,
   filename: string,
   mimeType = 'application/octet-stream'
-): Promise<{ ok: boolean; path?: string; bytes?: number; error?: string }> {
-  const bridge = getNativeAndroidStorageBridge();
-  if (!bridge) {
-    return { ok: false, error: 'Native Android bridge not available' };
-  }
+): Promise<{ ok: boolean; path?: string; bytes?: number; storage?: string; error?: string }> {
+  const runTask = async (): Promise<{
+    ok: boolean;
+    path?: string;
+    bytes?: number;
+    storage?: string;
+    error?: string;
+  }> => {
+    const bridge = getNativeAndroidStorageBridge();
+    if (!bridge) {
+      return { ok: false, error: 'Native Android bridge not available' };
+    }
 
-  try {
-    const bytes =
-      blobOrBytes instanceof Uint8Array
-        ? blobOrBytes
-        : new Uint8Array(await blobOrBytes.arrayBuffer());
+    try {
+      const bytes =
+        blobOrBytes instanceof Uint8Array
+          ? blobOrBytes
+          : new Uint8Array(await blobOrBytes.arrayBuffer());
 
-    // Prefer chunked streaming (256 KiB chunks) to prevent memory pressure on large images.
-    // Supports both 2-arg/1-arg/0-arg bridges and 3-arg/2-arg/1-arg (saveId) bridges.
-    if (
-      typeof bridge.beginFileSave === 'function' &&
-      typeof bridge.appendFileChunk === 'function' &&
-      typeof bridge.finishFileSave === 'function'
-    ) {
-      const beginFn = bridge.beginFileSave as (...args: unknown[]) => unknown;
-      const appendFn = bridge.appendFileChunk as (...args: unknown[]) => unknown;
-      const finishFn = bridge.finishFileSave as (...args: unknown[]) => unknown;
-      const useSaveIdProtocol = beginFn.length >= 3 || appendFn.length >= 2;
-      const beginResRaw = useSaveIdProtocol
-        ? beginFn(filename, mimeType, bytes.length)
-        : beginFn(filename, mimeType);
+      // Prefer chunked streaming (256 KiB chunks) to prevent memory pressure on large images.
+      // Safe against Chromium WebView Java proxy reporting fn.length === 0.
+      if (
+        typeof bridge.beginFileSave === 'function' &&
+        typeof bridge.appendFileChunk === 'function' &&
+        typeof bridge.finishFileSave === 'function'
+      ) {
+        const beginFn = bridge.beginFileSave as (...args: unknown[]) => unknown;
+        const appendFn = bridge.appendFileChunk as (...args: unknown[]) => unknown;
+        const finishFn = bridge.finishFileSave as (...args: unknown[]) => unknown;
+        const useSaveIdProtocol = beginFn.length >= 3 || appendFn.length >= 2;
+        const beginResRaw = useSaveIdProtocol
+          ? beginFn(filename, mimeType, bytes.length)
+          : beginFn(filename, mimeType);
 
       let saveId: string | null = null;
       let beginOk = false;
@@ -382,12 +394,18 @@ export async function saveToNativeAndroidDownloads(
           ok?: boolean;
           error?: string;
           path?: string;
+          storage?: string;
           bytes?: number;
         };
         if (!finishRes.ok) {
           return { ok: false, error: finishRes.error || 'Failed finalizing saved file in phone Downloads' };
         }
-        return { ok: true, path: finishRes.path, bytes: finishRes.bytes ?? bytes.length };
+        return {
+          ok: true,
+          path: finishRes.path,
+          storage: finishRes.storage,
+          bytes: finishRes.bytes ?? bytes.length,
+        };
       }
       if (finishResRaw === false) {
         return { ok: false, error: 'Failed finalizing saved file in phone Downloads' };
@@ -402,19 +420,56 @@ export async function saveToNativeAndroidDownloads(
         ok?: boolean;
         error?: string;
         path?: string;
+        storage?: string;
         bytes?: number;
       };
       if (!saveRes.ok) {
         return { ok: false, error: saveRes.error || 'Failed to save to phone Downloads' };
       }
-      return { ok: true, path: saveRes.path, bytes: saveRes.bytes ?? bytes.length };
+      return {
+        ok: true,
+        path: saveRes.path,
+        storage: saveRes.storage,
+        bytes: saveRes.bytes ?? bytes.length,
+      };
     }
 
     return { ok: false, error: 'No supported save method on Android bridge' };
-  } catch (err: unknown) {
-    const error = err instanceof Error ? err.message : String(err);
-    return { ok: false, error };
+    } catch (err: unknown) {
+      const error = err instanceof Error ? err.message : String(err);
+      return { ok: false, error };
+    }
+  };
+
+  // Serialize native Android bridge writes so two concurrent downloads never clobber the active stream.
+  const queued = nativeSaveQueue.then(runTask, runTask);
+  nativeSaveQueue = queued.catch(() => undefined);
+  return queued;
+}
+
+function updateNativeSaveState(
+  storeId: string,
+  patch: {
+    nativeSaveStatus: 'saving' | 'saved' | 'error';
+    savedPath?: string | null;
+    savedAutomatically?: boolean;
+    savedViaFilePicker?: boolean;
+    error?: string | null;
   }
+): void {
+  const latest = verifiedDownloadStore.get(storeId);
+  if (!latest) return;
+  upsertVerifiedDownload({
+    ...latest,
+    nativeSaveStatus: patch.nativeSaveStatus,
+    savedPath: patch.savedPath !== undefined ? patch.savedPath : latest.savedPath,
+    savedAutomatically:
+      patch.savedAutomatically !== undefined ? patch.savedAutomatically : latest.savedAutomatically,
+    savedViaFilePicker:
+      patch.savedViaFilePicker !== undefined ? patch.savedViaFilePicker : latest.savedViaFilePicker,
+    error: patch.error !== undefined ? patch.error : latest.error,
+    updatedAt: Date.now(),
+  });
 }
 
 export function saveVerifiedDownloadNow(idOrFilename: string, asZipFallback = false): boolean {
@@ -426,33 +481,41 @@ export function saveVerifiedDownloadNow(idOrFilename: string, asZipFallback = fa
 
   const bridge = getNativeAndroidStorageBridge();
   if (bridge) {
+    updateNativeSaveState(item.id, { nativeSaveStatus: 'saving', error: null });
     void (async () => {
       try {
-        const res = await fetch(href);
-        const blob = await res.blob();
-        const saved = await saveToNativeAndroidDownloads(blob, targetName, item.mimeType);
+        // Prefer in-memory Blob directly — fetch('blob:null/...') fails inside Android file:// WebView!
+        const cached = verifiedBlobCache.get(item.id);
+        let blob: Blob | null = asZipFallback ? cached?.zipBlob ?? null : cached?.blob ?? null;
+        if (!blob) {
+          const res = await fetch(href);
+          blob = await res.blob();
+        }
+        const saved = await saveToNativeAndroidDownloads(
+          blob,
+          targetName,
+          asZipFallback ? 'application/zip' : item.mimeType
+        );
         if (saved.ok) {
-          upsertVerifiedDownload({
-            ...item,
+          updateNativeSaveState(item.id, {
+            nativeSaveStatus: 'saved',
+            savedPath: saved.path ?? `Download/${targetName}`,
             savedAutomatically: true,
             savedViaFilePicker: true,
             error: null,
-            updatedAt: Date.now(),
           });
         } else {
-          upsertVerifiedDownload({
-            ...item,
+          updateNativeSaveState(item.id, {
+            nativeSaveStatus: 'error',
             savedAutomatically: false,
             error: saved.error || 'Could not save file to Android storage.',
-            updatedAt: Date.now(),
           });
         }
       } catch (err: unknown) {
-        upsertVerifiedDownload({
-          ...item,
+        updateNativeSaveState(item.id, {
+          nativeSaveStatus: 'error',
           savedAutomatically: false,
           error: err instanceof Error ? err.message : 'Android storage save failed.',
-          updatedAt: Date.now(),
         });
       }
     })();
@@ -795,26 +858,47 @@ export function triggerBlobDownload(
   blob: Blob,
   filename: string,
   revokeDelayMs = 600_000,
-  existingObjectUrl?: string
+  existingObjectUrl?: string,
+  storeId?: string
 ): { filename: string; bytes: number; objectUrl: string; hadActiveGesture: boolean } {
   const safeFilename = sanitizeDownloadFilename(filename);
   const objectUrl = existingObjectUrl ?? URL.createObjectURL(blob);
   const hadActiveGesture = hasActiveUserGesture();
 
+  const effectiveStoreId = storeId ?? safeFilename;
   const bridge = getNativeAndroidStorageBridge();
   if (bridge) {
+    verifiedBlobCache.set(effectiveStoreId, {
+      blob,
+      zipBlob: verifiedBlobCache.get(effectiveStoreId)?.zipBlob ?? null,
+    });
+    updateNativeSaveState(effectiveStoreId, { nativeSaveStatus: 'saving', error: null });
     void saveToNativeAndroidDownloads(
       blob,
       safeFilename,
       blob.type || inferMimeTypeForFilename(safeFilename)
-    );
+    ).then((saved) => {
+      if (saved.ok) {
+        updateNativeSaveState(effectiveStoreId, {
+          nativeSaveStatus: 'saved',
+          savedPath: saved.path ?? `Download/${safeFilename}`,
+          savedAutomatically: true,
+          savedViaFilePicker: true,
+          error: null,
+        });
+      } else {
+        updateNativeSaveState(effectiveStoreId, {
+          nativeSaveStatus: 'error',
+          savedAutomatically: false,
+          error: saved.error || 'Could not save file to Android Downloads.',
+        });
+      }
+    });
   }
 
-  // Always attempt programmatic save so desktop/mobile browsers save immediately even if a
-  // multi-chunk transfer lasted longer than 5s; VerifiedDownloadDock + inline controls still
-  // expose a 0ms gesture-backed <a href="blob:..." download> fallback if a cross-origin iframe
-  // suppresses automatic downloads.
-  if (typeof document !== 'undefined' && document.body) {
+  // Skip no-op <a download> click inside Android file:// WebView where the native bridge owns saving.
+  const skipAnchorInOfflineApk = Boolean(bridge) && isOfflineFileRuntime();
+  if (!skipAnchorInOfflineApk && typeof document !== 'undefined' && document.body) {
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
     anchor.download = safeFilename;
@@ -832,7 +916,7 @@ export function triggerBlobDownload(
 
   if (!existingObjectUrl && typeof window !== 'undefined') {
     window.setTimeout(() => {
-      const current = verifiedDownloadStore.get(safeFilename);
+      const current = verifiedDownloadStore.get(effectiveStoreId);
       if (!current || current.objectUrl !== objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }
@@ -847,8 +931,32 @@ export function downloadTextFile(
   filename: string,
   mimeType = 'text/plain;charset=utf-8'
 ): { filename: string; bytes: number } {
+  const safeFilename = sanitizeDownloadFilename(filename);
   const blob = new Blob([content], { type: mimeType });
-  const res = triggerBlobDownload(blob, filename);
+  const objectUrl = URL.createObjectURL(blob);
+  const hasNativeBridge = Boolean(getNativeAndroidStorageBridge());
+  if (hasNativeBridge) {
+    verifiedBlobCache.set(safeFilename, { blob });
+    upsertVerifiedDownload({
+      id: safeFilename,
+      filename: safeFilename,
+      endpoint: 'local-export',
+      status: 'ready',
+      loadedBytes: blob.size,
+      totalBytes: blob.size,
+      percent: 100,
+      objectUrl,
+      mimeType,
+      verifiedMagic: true,
+      savedAutomatically: false,
+      savedViaFilePicker: false,
+      nativeSaveStatus: 'saving',
+      savedPath: null,
+      error: null,
+      updatedAt: Date.now(),
+    });
+  }
+  const res = triggerBlobDownload(blob, safeFilename, 600_000, objectUrl, safeFilename);
   return { filename: res.filename, bytes: res.bytes };
 }
 
@@ -857,12 +965,36 @@ export function downloadBinaryFile(
   filename: string,
   mimeType = 'application/octet-stream'
 ): { filename: string; bytes: number } {
+  const safeFilename = sanitizeDownloadFilename(filename);
   const buffer = bytes.buffer.slice(
     bytes.byteOffset,
     bytes.byteOffset + bytes.byteLength
   ) as ArrayBuffer;
   const blob = new Blob([buffer], { type: mimeType });
-  const res = triggerBlobDownload(blob, filename);
+  const objectUrl = URL.createObjectURL(blob);
+  const hasNativeBridge = Boolean(getNativeAndroidStorageBridge());
+  if (hasNativeBridge) {
+    verifiedBlobCache.set(safeFilename, { blob });
+    upsertVerifiedDownload({
+      id: safeFilename,
+      filename: safeFilename,
+      endpoint: 'local-export',
+      status: 'ready',
+      loadedBytes: blob.size,
+      totalBytes: blob.size,
+      percent: 100,
+      objectUrl,
+      mimeType,
+      verifiedMagic: true,
+      savedAutomatically: false,
+      savedViaFilePicker: false,
+      nativeSaveStatus: 'saving',
+      savedPath: null,
+      error: null,
+      updatedAt: Date.now(),
+    });
+  }
+  const res = triggerBlobDownload(blob, safeFilename, 600_000, objectUrl, safeFilename);
   return { filename: res.filename, bytes: res.bytes };
 }
 
@@ -1294,10 +1426,10 @@ export async function downloadFromEndpoint(
           const blob = new Blob(chunks as BlobPart[], { type: blobMimeType });
           const objectUrl = URL.createObjectURL(blob);
           const zipFallback = buildApkZipFallback(filename, chunks);
-          const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
+          verifiedBlobCache.set(storeId, { blob });
           upsertVerifiedDownload({
             id: storeId,
-            filename: triggerRes.filename,
+            filename: sanitizeDownloadFilename(filename),
             endpoint,
             status: 'ready',
             loadedBytes: blob.size,
@@ -1308,11 +1440,13 @@ export async function downloadFromEndpoint(
             zipFallbackFilename: zipFallback?.zipFilename ?? null,
             mimeType,
             verifiedMagic: true,
-            savedAutomatically: triggerRes.hadActiveGesture,
+            savedAutomatically: hasActiveUserGesture(),
             savedViaFilePicker: false,
+            nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
             error: null,
             updatedAt: Date.now(),
           });
+          const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
           return {
             ok: true,
             filename: triggerRes.filename,
@@ -1431,10 +1565,10 @@ export async function downloadFromEndpoint(
     const blob = new Blob([bytes as BlobPart], { type: blobMimeType });
     const objectUrl = URL.createObjectURL(blob);
     const zipFallback = buildApkZipFallback(filename, [bytes]);
-    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
+    verifiedBlobCache.set(storeId, { blob });
     upsertVerifiedDownload({
       id: storeId,
-      filename: triggerRes.filename,
+      filename: sanitizeDownloadFilename(filename),
       endpoint,
       status: 'ready',
       loadedBytes: blob.size,
@@ -1445,11 +1579,13 @@ export async function downloadFromEndpoint(
       zipFallbackFilename: zipFallback?.zipFilename ?? null,
       mimeType,
       verifiedMagic: true,
-      savedAutomatically: triggerRes.hadActiveGesture,
+      savedAutomatically: hasActiveUserGesture(),
       savedViaFilePicker: false,
+      nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
       error: null,
       updatedAt: Date.now(),
     });
+    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
     return {
       ok: true,
       filename: triggerRes.filename,
@@ -1593,10 +1729,10 @@ export async function downloadFromPostEndpoint(
     const mimeType = inferMimeTypeForFilename(filename, contentType);
     const blob = new Blob([bytes as BlobPart], { type: mimeType });
     const objectUrl = URL.createObjectURL(blob);
-    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl);
+    verifiedBlobCache.set(storeId, { blob });
     upsertVerifiedDownload({
       id: storeId,
-      filename: triggerRes.filename,
+      filename: sanitizeDownloadFilename(filename),
       endpoint,
       status: 'ready',
       loadedBytes: blob.size,
@@ -1605,11 +1741,13 @@ export async function downloadFromPostEndpoint(
       objectUrl,
       mimeType,
       verifiedMagic: true,
-      savedAutomatically: triggerRes.hadActiveGesture,
+      savedAutomatically: hasActiveUserGesture(),
       savedViaFilePicker: false,
+      nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
       error: null,
       updatedAt: Date.now(),
     });
+    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
     return {
       ok: true,
       filename: triggerRes.filename,

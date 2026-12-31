@@ -55,12 +55,19 @@ BSS 00:11:22:33:44:55(on wlan0)
 	freq: 2437
 	signal: -81.00 dBm
 	SSID: OpenLobby
+BSS aa:bb:cc:dd:ee:06(on wlan0)
+	freq: 6135
+	signal: -55.00 dBm
+	SSID: Lab6E
+	RSN:	 * Version: 1
   `;
   const rows = parseLinuxIwScan(iwOut);
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 3);
   assert.equal(rows[0].band, '5 GHz');
   assert.equal(rows[0].channelOrUuid, 'CH 36');
   assert.equal(rows[1].securityOrClass, 'Open / Unencrypted');
+  assert.equal(rows[2].band, '6 GHz');
+  assert.equal(rows[2].channelOrUuid, 'CH 37');
 });
 
 test('parseMacBluetoothProfiler & parseWinBluetoothPnp detect built-in BLE devices', () => {

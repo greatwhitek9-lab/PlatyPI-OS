@@ -8,6 +8,7 @@ import {
   createFullToolAccessPolicy,
   evaluateToolPermissionReadiness,
   filterPlatyPiTools,
+  formatToolOsRepoLabel,
   getToolWindowsSupport,
   isFullToolAccessEnabled,
   normalizePlatyPiToolsCatalogResponse,
@@ -221,6 +222,17 @@ describe('Tool Launcher Filtering & Accessibility Normalization', () => {
     assert.ok(worksOnWin.some((t) => t.id === 'win-sysinternals-suite'));
     assert.ok(worksOnWin.some((t) => t.id === 'win-driver-npcap-capture'));
     assert.ok(worksOnWin.some((t) => t.id === 'win-driver-zadig-winusb'));
+    assert.ok(worksOnWin.some((t) => t.id === 'wifit3-native-windows'));
+    assert.ok(
+      filterPlatyPiTools(PLATYPI_TOOL_CATALOG, 'wifite3', 'All', 'all', 'native').some(
+        (t) => t.id === 'wifit3-native-windows'
+      )
+    );
+    const wifit3Cli = CROSS_OS_SECURITY_TOOLS.find((t) => t.id === 'wifit3');
+    assert.ok(wifit3Cli, 'CROSS_OS_SECURITY_TOOLS should include wifit3');
+    assert.ok(wifit3Cli.osAvailability.includes('windows'));
+    assert.equal(wifit3Cli.windowsBin, 'wifit3-windows-x64.exe');
+    assert.equal(wifit3Cli.windowsCommandExample, 'wifit3-windows-x64.exe --help');
     // Must NOT falsely include Linux-only tools
     assert.equal(worksOnWin.some((t) => t.id === 'parrot-sandbox-koala-vault'), false);
     assert.equal(worksOnWin.some((t) => t.id === 'parrot-airgeddon-prowler'), false);
@@ -243,6 +255,27 @@ describe('Tool Launcher Filtering & Accessibility Normalization', () => {
     assert.equal(winRepo.length, counts.windowsOnly);
     const kpRepo = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'kali-or-parrot');
     assert.equal(kpRepo.some((t) => t.id === 'win-sysinternals-suite'), false);
+    assert.equal(kpRepo.some((t) => t.id === 'stryker-core-engine'), false);
+
+    // osRepoFilter === 'stryker-oss' returns all 18 StrykerOSS Android tools (zalexdev/strykerapp) and companion repos
+    const strykerRepo = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'stryker-oss');
+    assert.equal(strykerRepo.length, 18);
+    assert.ok(strykerRepo.some((t) => t.id === 'stryker-core-engine'));
+    assert.ok(strykerRepo.some((t) => t.id === 'stryker-whisperpair-audit'));
+    assert.ok(strykerRepo.some((t) => t.id === 'stryker-monitorer'));
+    assert.ok(strykerRepo.some((t) => t.id === 'stryker-simpleusb'));
+    assert.ok(strykerRepo.some((t) => t.id === 'stryker-megacut'));
+    assert.equal(formatToolOsRepoLabel('stryker-oss'), 'StrykerOSS (Android)');
+
+    // osRepoFilter === 'android' returns dedicated Android OS companion & mobile tools
+    const androidRepo = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'android');
+    assert.equal(androidRepo.length, 10);
+    assert.ok(androidRepo.some((t) => t.id === 'android-termux-shell'));
+    assert.ok(androidRepo.some((t) => t.id === 'android-termux-usb'));
+    assert.ok(androidRepo.some((t) => t.id === 'android-adb-wireless'));
+    assert.ok(androidRepo.some((t) => t.id === 'android-pcapdroid'));
+    assert.equal(kpRepo.some((t) => t.id === 'android-termux-shell'), false);
+    assert.equal(formatToolOsRepoLabel('android'), 'Android OS');
 
     const wslOrPi5 = filterPlatyPiTools(PLATYPI_TOOL_CATALOG, '', 'All', 'all', 'wsl-or-pi5');
     assert.equal(wslOrPi5.length, counts.wslOrPi5);

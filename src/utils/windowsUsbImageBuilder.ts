@@ -35,6 +35,10 @@ import {
   generateOsDesktopBootJson,
   PLATYPI_BOOTSPLASH_ASSET_RELATIVE_PATH,
 } from './osBootSplashAssets.ts';
+import {
+  buildOfflineWebViewAssetsSync,
+  ensureCompiledDistExistsSync,
+} from './releasePipeline.ts';
 
 export interface BuiltWindowsUsbImage {
   filename: string;
@@ -161,7 +165,33 @@ function collectWindowsUsbEntries(options: {
         entries.push({ path: `platypi_system/${relFile}`, content: fs.readFileSync(fullPath) });
       }
     }
-    entries.push(...collectRuntimeFiles(resolvedRoot, 'dist', 'platypi_system/dist'));
+    // Ensure compiled Vite dist/ exists so RUN-PLATYPI-LIVE.bat always has platypi_system/dist/index.html
+    ensureCompiledDistExistsSync(resolvedRoot);
+    const distEntries = collectRuntimeFiles(resolvedRoot, 'dist', 'platypi_system/dist');
+    const hasDistIndex = distEntries.some(
+      (e) => e.path.toLowerCase() === 'platypi_system/dist/index.html'
+    );
+    if (hasDistIndex) {
+      entries.push(...distEntries);
+    } else {
+      const fallbackAssets = buildOfflineWebViewAssetsSync(resolvedRoot);
+      for (const asset of fallbackAssets) {
+        if (asset.path.startsWith('assets/www/')) {
+          entries.push({
+            path: `platypi_system/dist/${asset.path.slice('assets/www/'.length)}`,
+            content: asset.content,
+          });
+        }
+      }
+      const hasFallbackIndex = entries.some(
+        (e) => e.path.toLowerCase() === 'platypi_system/dist/index.html'
+      );
+      if (!hasFallbackIndex && fs.existsSync(path.join(resolvedRoot, 'package.json'))) {
+        throw new Error(
+          'Unable to bundle platypi_system/dist/index.html for the Windows USB image. Run npm run build first.'
+        );
+      }
+    }
     entries.push(...collectRuntimeFiles(resolvedRoot, 'public', 'platypi_system/public'));
   }
 

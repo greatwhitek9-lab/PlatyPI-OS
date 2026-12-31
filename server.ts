@@ -45,6 +45,23 @@ import { diagnoseHostMissingDrivers, WIFI_DRIVER_CATALOG } from './src/utils/wif
 import { classifyGeminiUpstreamError, withGeminiRetry } from './src/utils/geminiErrorLogic.ts';
 import type { DetectedOsAdapter, SensorSourceId } from './src/utils/sensorFusionEngine.ts';
 import {
+  isExternalUsbAdapter,
+  parseAdbDevicesOutput,
+  parseStrykerPackageInfo,
+} from './src/utils/strykerBridgeEngine.ts';
+import {
+  buildNetHunterAutonomousPlan,
+  findAllowlistedNetHunterTool,
+  NETHUNTER_ALL_BINARIES,
+  NETHUNTER_CHROOT_CANDIDATES,
+  parseNetHunterChrootOutput,
+  parseNetHunterPackagesOutput,
+  parseNetHunterToolProbeOutput,
+  type NetHunterMissionId,
+  type NetHunterMode,
+  type NetHunterStatus,
+} from './src/utils/nethunterEngine.ts';
+import {
   buildUbertoothArgv,
   parseUbertoothBtleOutput,
   parseUbertoothRxOutput,
@@ -266,6 +283,8 @@ import {
   buildPi5StandaloneFrameworkKitZipSync,
   buildPortableSystemEntries,
   buildReleaseApkArtifact,
+  buildReleaseWatchApkArtifact,
+  buildWatchApkKitZip,
   DEFAULT_ANDROID_OFFLINE_ENTRY_URL,
   ensureFreshReleaseFiles,
   EXPECTED_RELEASE_FILENAMES,
@@ -355,6 +374,11 @@ import {
   parseOpenSkyStates,
   parseRtlPowerCsv,
 } from './src/utils/liveSignalEngine.ts';
+import {
+  normalizeWifiBandList,
+  resolveWifiBandAndFrequency,
+  type WifiBandId,
+} from './src/utils/continuousWifiLogic.ts';
 import {
   parseGpsdSkyOrTpv,
   parseLinuxIwScan,
@@ -463,6 +487,28 @@ import {
   ZERO_COST_CLOUD_MODEL,
   ZERO_COST_CONVERT_MAX_OUTPUT_TOKENS,
 } from './src/utils/aiCostSaverLogic.ts';
+import {
+  buildWatchSystemInstruction,
+  createInitialWatchHostState,
+  DEFAULT_WATCH_APK_FILENAME,
+  DEFAULT_WATCH_HTTP_PORT,
+  DEFAULT_WATCH_PACKAGE_ID,
+  GALAXY_WATCH_GENERATION_RANGE,
+  GALAXY_WATCH_MIN_SDK,
+  GALAXY_WATCH_SUPPORTED_ABIS,
+  GALAXY_WATCH_TARGET_SDK,
+  mergeWatchHostStateWithEvolutionEnvelope,
+  normalizeWatchHostState,
+  type WatchHostState,
+} from './src/utils/watchHostEngine.ts';
+import {
+  applyEvolutionEnvelopeToWorkspaceBackup,
+  createInitialGotchiEvolutionEnvelope,
+  extractEvolutionEnvelopeFromWorkspaceBackup,
+  type GotchiEvolutionSyncEnvelope,
+  mergeGotchiEvolutionEnvelopes,
+  normalizeGotchiEvolutionEnvelope,
+} from './src/utils/gotchiEvolutionSyncEngine.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -536,24 +582,45 @@ async function startServer() {
   });
 
   // REAL-SIGNAL ONLY: Host OS passive Wi-Fi scan (Windows netsh / macOS airport+profiler / Linux nmcli+iw) — ZERO emulation
-  app.get('/api/live/wifi-scan', async (_req, res) => {
+  app.get('/api/live/wifi-scan', async (req, res) => {
     const nowIso = new Date().toISOString();
+    const activeBands = normalizeWifiBandList(
+      typeof req.query.bands === 'string' ? req.query.bands : undefined
+    );
+    const bandFilter = new Set<WifiBandId>(activeBands);
+    const finalizeDetections = (raw: ReturnType<typeof parseNetshWlanNetworks>) => {
+      const bandCounts: Record<WifiBandId, number> = { '2.4ghz': 0, '5ghz': 0, '6ghz': 0 };
+      const filtered = raw.filter((det) => {
+        const resolved = resolveWifiBandAndFrequency({
+          bandHint: det.band,
+          channel: det.channelOrUuid,
+        });
+        bandCounts[resolved.bandId] += 1;
+        return bandFilter.has(resolved.bandId);
+      });
+      return { filtered, bandCounts };
+    };
+
     try {
       if (process.platform === 'win32') {
         const { stdout } = await execFileAsync('netsh', ['wlan', 'show', 'networks', 'mode=bssid'], {
           timeout: 4500,
           maxBuffer: 1024 * 1024,
         });
-        const detections = parseNetshWlanNetworks(stdout, nowIso);
+        const { filtered: detections, bandCounts } = finalizeDetections(
+          parseNetshWlanNetworks(stdout, nowIso)
+        );
         return res.json({
           ok: true,
           hardwareAvailable: true,
           source: 'windows-netsh-wlan',
+          activeBands,
+          bandCounts,
           detections,
           note:
             detections.length > 0
-              ? `Detected ${detections.length} live Wi-Fi BSSIDs via built-in Windows WLAN interface.`
-              : 'Windows WLAN scan completed with 0 visible access points.',
+              ? `Detected ${detections.length} live Wi-Fi BSSIDs via Windows WLAN (${activeBands.join(', ')}).`
+              : `Windows WLAN scan completed with 0 visible APs on ${activeBands.join(', ')}.`,
         });
       }
 
@@ -564,14 +631,17 @@ async function startServer() {
             ['-s'],
             { timeout: 5000, maxBuffer: 1024 * 1024 }
           );
-          const apRows = parseMacAirportScan(stdout, nowIso);
-          if (apRows.length > 0) {
+          const rawAp = parseMacAirportScan(stdout, nowIso);
+          if (rawAp.length > 0) {
+            const { filtered: apRows, bandCounts } = finalizeDetections(rawAp);
             return res.json({
               ok: true,
               hardwareAvailable: true,
               source: 'macos-airport',
+              activeBands,
+              bandCounts,
               detections: apRows,
-              note: `Detected ${apRows.length} live Wi-Fi BSSIDs via built-in macOS AirPort radio.`,
+              note: `Detected ${apRows.length} live Wi-Fi BSSIDs via macOS AirPort (${activeBands.join(', ')}).`,
             });
           }
         } catch {
@@ -581,16 +651,20 @@ async function startServer() {
           timeout: 6000,
           maxBuffer: 2 * 1024 * 1024,
         });
-        const spRows = parseMacSystemProfilerAirport(stdout, nowIso);
+        const { filtered: spRows, bandCounts } = finalizeDetections(
+          parseMacSystemProfilerAirport(stdout, nowIso)
+        );
         return res.json({
           ok: true,
           hardwareAvailable: /AirPort|Wi-Fi|en0/i.test(stdout),
           source: 'macos-system-profiler',
+          activeBands,
+          bandCounts,
           detections: spRows,
           note:
             spRows.length > 0
-              ? `Detected ${spRows.length} live Wi-Fi network(s) via built-in macOS Wi-Fi interface.`
-              : 'macOS built-in Wi-Fi probed (0 nearby networks cached by system_profiler).',
+              ? `Detected ${spRows.length} live Wi-Fi network(s) via macOS Wi-Fi (${activeBands.join(', ')}).`
+              : `macOS built-in Wi-Fi probed (0 nearby networks matching ${activeBands.join(', ')}).`,
         });
       }
 
@@ -601,16 +675,20 @@ async function startServer() {
           ['-t', '-f', 'SSID,BSSID,SIGNAL,CHAN,FREQ,SECURITY', 'dev', 'wifi', 'list'],
           { timeout: 4500, maxBuffer: 1024 * 1024 }
         );
-        const detections = parseNmcliWifiList(stdout, nowIso);
+        const { filtered: detections, bandCounts } = finalizeDetections(
+          parseNmcliWifiList(stdout, nowIso)
+        );
         return res.json({
           ok: true,
           hardwareAvailable: true,
           source: 'linux-nmcli',
+          activeBands,
+          bandCounts,
           detections,
           note:
             detections.length > 0
-              ? `Detected ${detections.length} live Wi-Fi BSSIDs via host built-in wireless interface.`
-              : 'Host Wi-Fi scan completed with 0 visible access points.',
+              ? `Detected ${detections.length} live Wi-Fi BSSIDs via host wireless interface (${activeBands.join(', ')}).`
+              : `Host Wi-Fi scan completed with 0 visible APs on ${activeBands.join(', ')}.`,
         });
       } catch {
         const ifaces = fs.existsSync('/sys/class/net')
@@ -621,13 +699,17 @@ async function startServer() {
             timeout: 5500,
             maxBuffer: 2 * 1024 * 1024,
           });
-          const iwDetections = parseLinuxIwScan(stdout, nowIso);
+          const { filtered: iwDetections, bandCounts } = finalizeDetections(
+            parseLinuxIwScan(stdout, nowIso)
+          );
           return res.json({
             ok: true,
             hardwareAvailable: true,
             source: 'linux-iw',
+            activeBands,
+            bandCounts,
             detections: iwDetections,
-            note: `Detected ${iwDetections.length} live Wi-Fi BSSID(s) via built-in Linux iw (${ifaces[0]}).`,
+            note: `Detected ${iwDetections.length} live Wi-Fi BSSID(s) via Linux iw (${ifaces[0]}, ${activeBands.join(', ')}).`,
           });
         }
         throw new Error('No wireless interface available');
@@ -637,6 +719,8 @@ async function startServer() {
         ok: true,
         hardwareAvailable: false,
         source: 'no-host-wifi-hardware',
+        activeBands,
+        bandCounts: { '2.4ghz': 0, '5ghz': 0, '6ghz': 0 },
         detections: [],
         note: 'No physical Wi-Fi radio interface is exposed in this sandbox container (host GPS, ADS-B Flights, Satellites & WebBLE remain active via host hardware fallback). Run locally on Pi/Laptop/Android for live host Wi-Fi scanning.',
       });
@@ -1067,6 +1151,498 @@ async function startServer() {
         adapters.length > 0
           ? `Detected ${adapters.length} local wireless/BLE/T114 adapter(s) on this host.`
           : 'No local OS wireless/BLE adapters exposed in this runtime (connect via Web Serial / Web Bluetooth or run PlatyPi locally on USB / Pi 5 / Android).',
+    });
+  });
+
+  app.get('/api/live/stryker/status', async (_req, res) => {
+    const checkedAtIso = new Date().toISOString();
+    const adapters = await probeOsAdapters();
+    const externalAdapterCount = adapters.filter(isExternalUsbAdapter).length;
+
+    const binsToCheck = [
+      'adb',
+      'nmap',
+      'nuclei',
+      'hydra',
+      'searchsploit',
+      'iw',
+      'lsusb',
+      'bluetoothctl',
+      'python3',
+      'ssh',
+    ] as const;
+    const hostBinaries: Record<string, boolean> = {};
+    const whichCmd = process.platform === 'win32' ? 'where' : 'which';
+    await Promise.all(
+      binsToCheck.map(async (bin) => {
+        try {
+          await execFileAsync(whichCmd, [bin], { timeout: 1500 });
+          hostBinaries[bin] = true;
+        } catch {
+          hostBinaries[bin] = false;
+        }
+      })
+    );
+
+    const adbAvailable = Boolean(hostBinaries.adb);
+    let adbDevices = [] as ReturnType<typeof parseAdbDevicesOutput>;
+    let authorizedAndroidSerial: string | null = null;
+    let strykerPackage = { installed: false, packageName: null as string | null, versionName: null as string | null };
+
+    if (adbAvailable) {
+      try {
+        const { stdout } = await execFileAsync('adb', ['devices', '-l'], { timeout: 2500 });
+        adbDevices = parseAdbDevicesOutput(stdout);
+        const readyDev = adbDevices.find((d) => d.state === 'device' && /^[a-zA-Z0-9._:-]+$/.test(d.serial));
+        if (readyDev) {
+          authorizedAndroidSerial = readyDev.serial;
+          try {
+            const { stdout: pmOut } = await execFileAsync(
+              'adb',
+              ['-s', readyDev.serial, 'shell', 'pm', 'list', 'packages'],
+              { timeout: 3000 }
+            );
+            const prelim = parseStrykerPackageInfo(pmOut);
+            if (prelim.installed && prelim.packageName && /^[a-zA-Z0-9._]+$/.test(prelim.packageName)) {
+              let dumpOut = '';
+              try {
+                const { stdout: dOut } = await execFileAsync(
+                  'adb',
+                  ['-s', readyDev.serial, 'shell', 'dumpsys', 'package', prelim.packageName],
+                  { timeout: 3000 }
+                );
+                dumpOut = dOut;
+              } catch {
+                // Version read optional
+              }
+              strykerPackage = parseStrykerPackageInfo(pmOut, dumpOut);
+            } else {
+              strykerPackage = prelim;
+            }
+          } catch {
+            // Device locked or shell restricted
+          }
+        }
+      } catch {
+        // adb daemon unreachable
+      }
+    }
+
+    const bridgeConnected = Boolean(authorizedAndroidSerial && strykerPackage.installed);
+    const note = bridgeConnected
+      ? `Connected to ${strykerPackage.packageName}${strykerPackage.versionName ? ` v${strykerPackage.versionName}` : ''} on Android (${authorizedAndroidSerial}) · ${externalAdapterCount} external USB adapter(s) detected.`
+      : !adbAvailable
+        ? `adb is not installed on this host. Connect locally via USB/Pi 5 with adb, or use rootless host tools (${externalAdapterCount} external USB adapter(s) detected).`
+        : !authorizedAndroidSerial
+          ? adbDevices.some((d) => d.state === 'unauthorized')
+            ? 'Android phone detected over ADB, but awaiting "Allow USB Debugging" confirmation on the phone screen.'
+            : `No authorized Android device detected over ADB. Connect phone via USB or Wireless Debugging (adb connect <ip>:<port>).`
+          : `Android device (${authorizedAndroidSerial}) connected, but Stryker package was not found in pm list packages.`;
+
+    return res.json({
+      ok: true,
+      checkedAtIso,
+      platform: process.platform,
+      adbAvailable,
+      adbDevices,
+      authorizedAndroidSerial,
+      strykerPackage,
+      bridgeConnected,
+      adapters,
+      externalAdapterCount,
+      hostBinaries,
+      note,
+    });
+  });
+
+  // Helper: probe local host or ADB-connected Android Kali NetHunter environment (zero emulation)
+  async function probeNetHunterStatus(): Promise<NetHunterStatus> {
+    const checkedAtIso = new Date().toISOString();
+    const adapters = await probeOsAdapters();
+    const externalAdapterCount = adapters.filter(isExternalUsbAdapter).length;
+
+    const localChrootFound = NETHUNTER_CHROOT_CANDIDATES.find((p) => {
+      try {
+        return fs.existsSync(p);
+      } catch {
+        return false;
+      }
+    }) ?? null;
+
+    let isLocalKali = false;
+    try {
+      if (fs.existsSync('/etc/os-release')) {
+        const osRel = fs.readFileSync('/etc/os-release', 'utf8');
+        isLocalKali = /kali/i.test(osRel);
+      }
+    } catch {
+      // Ignore unreadable os-release
+    }
+
+    const whichCmd = process.platform === 'win32' ? 'where' : 'which';
+    let adbAvailable = false;
+    try {
+      await execFileAsync(whichCmd, ['adb'], { timeout: 1500 });
+      adbAvailable = true;
+    } catch {
+      adbAvailable = false;
+    }
+
+    let localNhCliAvailable = false;
+    if (process.platform === 'linux') {
+      try {
+        await execFileAsync(whichCmd, ['nh'], { timeout: 1200 });
+        localNhCliAvailable = true;
+      } catch {
+        localNhCliAvailable = false;
+      }
+    }
+
+    let adbDevices = [] as ReturnType<typeof parseAdbDevicesOutput>;
+    let authorizedAndroidSerial: string | null = null;
+    let packages = parseNetHunterPackagesOutput('');
+    let chroot = parseNetHunterChrootOutput('', false);
+    let availableBinaries: string[] = [];
+    let missingBinaries: string[] = [...NETHUNTER_ALL_BINARIES];
+    let hostDiagnosticBinaries: string[] = [];
+    let mode: NetHunterMode = 'offline';
+
+    // Check ADB-attached Android phone running NetHunter first when adb is present
+    if (adbAvailable) {
+      try {
+        const { stdout } = await execFileAsync('adb', ['devices', '-l'], { timeout: 2500 });
+        adbDevices = parseAdbDevicesOutput(stdout);
+        const readyDev = adbDevices.find(
+          (d) => d.state === 'device' && /^[a-zA-Z0-9._:-]+$/.test(d.serial)
+        );
+        if (readyDev) {
+          authorizedAndroidSerial = readyDev.serial;
+          try {
+            const { stdout: pmOut } = await execFileAsync(
+              'adb',
+              ['-s', readyDev.serial, 'shell', 'pm', 'list', 'packages'],
+              { timeout: 3000 }
+            );
+            let dumpOut = '';
+            const prelim = parseNetHunterPackagesOutput(pmOut);
+            if (prelim.nethunterApp) {
+              try {
+                const { stdout: dOut } = await execFileAsync(
+                  'adb',
+                  ['-s', readyDev.serial, 'shell', 'dumpsys', 'package', 'com.offsec.nethunter'],
+                  { timeout: 3000 }
+                );
+                dumpOut = dOut;
+              } catch {
+                // Version optional
+              }
+            }
+            packages = parseNetHunterPackagesOutput(pmOut, dumpOut);
+
+            // Probe root chroot & HID gadgets safely (read-only)
+            const chrootProbeCmd =
+              'for d in /data/local/nhsystem/kali-arm64 /data/local/nhsystem/kali-armhf /data/local/nhsystem/kalifs; do [ -d "$d" ] && echo "CHROOT=$d" && break; done; echo "KERNEL=$(uname -r)"; echo "ARCH=$(uname -m)"; for g in /dev/hidg*; do [ -e "$g" ] && echo "HID=$g"; done';
+            let rootAvailable = false;
+            try {
+              const { stdout: suOut } = await execFileAsync(
+                'adb',
+                ['-s', readyDev.serial, 'shell', `su -c '${chrootProbeCmd}'`],
+                { timeout: 3500 }
+              );
+              rootAvailable = suOut.includes('CHROOT=') || suOut.includes('KERNEL=');
+              chroot = parseNetHunterChrootOutput(suOut, rootAvailable);
+            } catch {
+              // Root not available — try unprivileged kernel/arch probe
+              try {
+                const { stdout: unprivOut } = await execFileAsync(
+                  'adb',
+                  ['-s', readyDev.serial, 'shell', 'echo "KERNEL=$(uname -r)"; echo "ARCH=$(uname -m)"'],
+                  { timeout: 2500 }
+                );
+                chroot = parseNetHunterChrootOutput(unprivOut, false);
+              } catch {
+                // Restricted shell
+              }
+            }
+
+            if (packages.nethunterApp || chroot.chrootPath) {
+              mode = rootAvailable && chroot.chrootPath ? 'adb-nethunter-root' : 'adb-nethunter-rootless';
+              const safeBins = NETHUNTER_ALL_BINARIES.filter((b) => /^[a-zA-Z0-9._-]+$/.test(b));
+              const binLoop = safeBins
+                .map((b) => `command -v ${b} >/dev/null 2>&1 && echo BIN:${b}=1 || echo BIN:${b}=0`)
+                .join('; ');
+              const nhCmd =
+                mode === 'adb-nethunter-root'
+                  ? `su -c 'nh -r sh -c "${binLoop}"'`
+                  : `nh sh -c "${binLoop}"`;
+              try {
+                const { stdout: binOut } = await execFileAsync(
+                  'adb',
+                  ['-s', readyDev.serial, 'shell', nhCmd],
+                  { timeout: 6000 }
+                );
+                const parsedBins = parseNetHunterToolProbeOutput(binOut);
+                availableBinaries = parsedBins.availableBinaries;
+                missingBinaries = parsedBins.missingBinaries;
+              } catch {
+                // Keep empty honest list if nh wrapper unavailable
+              }
+            }
+          } catch {
+            // Device locked or shell denied
+          }
+        }
+      } catch {
+        // adb daemon unreachable
+      }
+    }
+
+    // Fallback: only treat local host as NetHunter when chroot, Kali OS, or `nh` CLI is genuinely present
+    if (mode === 'offline') {
+      if (process.platform === 'linux' && (localChrootFound || isLocalKali || localNhCliAvailable)) {
+        const localChecks = await Promise.all(
+          NETHUNTER_ALL_BINARIES.map(async (bin) => {
+            try {
+              await execFileAsync(whichCmd, [bin], { timeout: 1200 });
+              return { bin, ok: true };
+            } catch {
+              return { bin, ok: false };
+            }
+          })
+        );
+        availableBinaries = localChecks.filter((c) => c.ok).map((c) => c.bin);
+        missingBinaries = localChecks.filter((c) => !c.ok).map((c) => c.bin);
+        mode = 'local-nethunter';
+        const hidGadgets: string[] = [];
+        try {
+          for (const entry of fs.readdirSync('/dev')) {
+            if (/^hidg\d+$/.test(entry)) hidGadgets.push(`/dev/${entry}`);
+          }
+        } catch {
+          // Ignore /dev read errors
+        }
+        chroot = {
+          rootAvailable: typeof process.getuid === 'function' ? process.getuid() === 0 : false,
+          chrootPath: localChrootFound,
+          kernelRelease: os.release(),
+          arch: os.arch(),
+          hidGadgets,
+        };
+      } else {
+        // Non-NetHunter host: strictly lock all NetHunter tools (never spoof host tools as NetHunter!)
+        availableBinaries = [];
+        missingBinaries = [...NETHUNTER_ALL_BINARIES];
+        const hostChecks = await Promise.all(
+          NETHUNTER_ALL_BINARIES.map(async (bin) => {
+            try {
+              await execFileAsync(whichCmd, [bin], { timeout: 800 });
+              return { bin, ok: true };
+            } catch {
+              return { bin, ok: false };
+            }
+          })
+        );
+        hostDiagnosticBinaries = hostChecks.filter((c) => c.ok).map((c) => c.bin);
+        chroot = {
+          rootAvailable: false,
+          chrootPath: null,
+          kernelRelease: os.release(),
+          arch: os.arch(),
+          hidGadgets: [],
+        };
+      }
+    }
+
+    const netHunterPresent = mode !== 'offline';
+    const gotchiAutoReady = netHunterPresent && availableBinaries.length > 0;
+    const note =
+      mode === 'adb-nethunter-root'
+        ? `Connected to rooted Kali NetHunter (${chroot.chrootPath ?? 'chroot'}) on ${authorizedAndroidSerial} · ${availableBinaries.length}/${NETHUNTER_ALL_BINARIES.length} tools verified and unlocked.`
+        : mode === 'adb-nethunter-rootless'
+          ? `Connected to Kali NetHunter Rootless on ${authorizedAndroidSerial} · ${availableBinaries.length}/${NETHUNTER_ALL_BINARIES.length} tools verified and unlocked.`
+          : mode === 'local-nethunter'
+            ? `Running directly inside local Kali / NetHunter (${chroot.arch ?? process.arch}) · ${availableBinaries.length}/${NETHUNTER_ALL_BINARIES.length} tools verified and unlocked.`
+            : 'Kali NetHunter is not detected on this host or over ADB. All NetHunter tools remain locked until NetHunter and the specific tool binary are present (zero emulation).';
+
+    return {
+      checkedAtIso,
+      platform: process.platform,
+      mode,
+      netHunterPresent,
+      adbAvailable,
+      adbDevices,
+      authorizedAndroidSerial,
+      packages,
+      chroot,
+      availableBinaries,
+      missingBinaries,
+      hostDiagnosticBinaries,
+      adapters,
+      externalAdapterCount,
+      gotchiAutoReady,
+      note,
+    };
+  }
+
+  app.get('/api/live/nethunter/status', async (_req, res) => {
+    const status = await probeNetHunterStatus();
+    return res.json({ ok: true, ...status });
+  });
+
+  app.post('/api/live/nethunter/autonomous-run', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      missionId?: string;
+      toolId?: string;
+      dryRun?: boolean;
+    };
+    const allowedMissions: NetHunterMissionId[] = [
+      'full-defensive',
+      'wireless-survey',
+      'ble-audit',
+      'network-health',
+      'toolchain-check',
+    ];
+    const missionId: NetHunterMissionId = allowedMissions.includes(body.missionId as NetHunterMissionId)
+      ? (body.missionId as NetHunterMissionId)
+      : 'full-defensive';
+    const dryRun = Boolean(body.dryRun);
+
+    if (body.toolId && !findAllowlistedNetHunterTool(body.toolId)) {
+      return res.status(400).json({
+        ok: false,
+        reason: 'tool-not-allowlisted',
+        error: 'Requested toolId is not in the allowlisted read-only NetHunter defensive catalog.',
+      });
+    }
+
+    const status = await probeNetHunterStatus();
+    if (!status.netHunterPresent || status.mode === 'offline') {
+      return res.status(409).json({
+        ok: false,
+        reason: 'nethunter-not-present',
+        mode: status.mode,
+        netHunterPresent: false,
+        missionId,
+        executed: [],
+        plannedSteps: [],
+        skippedBinaries: [...NETHUNTER_ALL_BINARIES],
+        note: 'Blocked: Kali NetHunter is not present on this host or attached over ADB. Connect/install NetHunter first.',
+      });
+    }
+
+    if (body.toolId) {
+      const requestedSpec = findAllowlistedNetHunterTool(body.toolId)!;
+      if (!status.availableBinaries.includes(requestedSpec.binary)) {
+        return res.status(409).json({
+          ok: false,
+          reason: 'tool-not-installed',
+          mode: status.mode,
+          netHunterPresent: true,
+          missionId,
+          toolId: body.toolId,
+          binary: requestedSpec.binary,
+          executed: [],
+          plannedSteps: [],
+          note: `Blocked: NetHunter is present, but '${requestedSpec.binary}' is not installed inside it.`,
+        });
+      }
+    }
+
+    const plan = buildNetHunterAutonomousPlan(status, missionId);
+
+    // Optional single-step execution (strictly allowlisted catalog tool IDs only)
+    const targetSteps = body.toolId
+      ? plan.steps.filter((s) => s.toolId === body.toolId)
+      : plan.steps.slice(0, 8);
+
+    if (dryRun) {
+      return res.json({
+        ok: true,
+        dryRun: true,
+        mode: status.mode,
+        netHunterPresent: true,
+        missionId,
+        executed: [],
+        plannedSteps: targetSteps,
+        skippedBinaries: plan.skippedBinaries,
+        note: `Dry-run preview prepared ${targetSteps.length} safe command(s) (${plan.skippedMissingCount} missing tool(s) skipped).`,
+      });
+    }
+
+    const executed: Array<{
+      toolId: string;
+      binary: string;
+      toolName: string;
+      gotchiName: string;
+      command: string;
+      ok: boolean;
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+      durationMs: number;
+    }> = [];
+
+    for (const step of targetSteps) {
+      const spec = findAllowlistedNetHunterTool(step.toolId);
+      if (!spec || !status.availableBinaries.includes(spec.binary)) continue;
+      const t0 = Date.now();
+      try {
+        let out = { stdout: '', stderr: '' };
+        if (
+          (status.mode === 'adb-nethunter-root' || status.mode === 'adb-nethunter-rootless') &&
+          status.authorizedAndroidSerial
+        ) {
+          const inner =
+            status.mode === 'adb-nethunter-root'
+              ? `su -c 'nh -r ${spec.safeCommand.replace(/'/g, "'\\''")}'`
+              : `nh ${spec.safeCommand.replace(/'/g, "'\\''")}`;
+          out = await execFileAsync('adb', ['-s', status.authorizedAndroidSerial, 'shell', inner], {
+            timeout: 6000,
+          });
+        } else {
+          out = await execFileAsync(spec.execFile, spec.execArgs, { timeout: 5000 });
+        }
+        executed.push({
+          toolId: spec.id,
+          binary: spec.binary,
+          toolName: spec.name,
+          gotchiName: spec.gotchiName,
+          command: step.wrappedCommand,
+          ok: true,
+          exitCode: 0,
+          stdout: (out.stdout || '').slice(0, 1200),
+          stderr: (out.stderr || '').slice(0, 600),
+          durationMs: Date.now() - t0,
+        });
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string; message?: string };
+        executed.push({
+          toolId: spec.id,
+          binary: spec.binary,
+          toolName: spec.name,
+          gotchiName: spec.gotchiName,
+          command: step.wrappedCommand,
+          ok: false,
+          exitCode: typeof e.code === 'number' ? e.code : 1,
+          stdout: (e.stdout || '').slice(0, 800),
+          stderr: (e.stderr || e.message || 'Command exited non-zero').slice(0, 600),
+          durationMs: Date.now() - t0,
+        });
+      }
+    }
+
+    return res.json({
+      ok: true,
+      dryRun: false,
+      mode: status.mode,
+      netHunterPresent: true,
+      missionId,
+      executed,
+      skippedBinaries: plan.skippedBinaries,
+      note:
+        executed.length > 0
+          ? `Executed ${executed.length} real read-only NetHunter check(s) (${executed.filter((r) => r.ok).length} succeeded).`
+          : 'No runnable NetHunter tools were available inside the detected NetHunter environment (zero emulation).',
     });
   });
 
@@ -3938,13 +4514,16 @@ async function startServer() {
       }
       const manifest = ensureFreshReleaseFiles(__dirname);
 
-      const workspaceSnapshotJson =
+      const rawWorkspaceSnapshotJson =
         config.includeWorkspaceSnapshot &&
         typeof req.body?.workspaceSnapshotJson === 'string' &&
         req.body.workspaceSnapshotJson.trim().length > 2 &&
         req.body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
           ? req.body.workspaceSnapshotJson
           : null;
+      const workspaceSnapshotJson = rawWorkspaceSnapshotJson
+        ? patchOsSnapshotJsonWithEvolutions(rawWorkspaceSnapshotJson, 'os-image', 'Pi 5 SSD Image')
+        : null;
 
       const rawCaptures =
         config.includeCapturesFolder && Array.isArray(req.body?.captureExports)
@@ -4047,13 +4626,16 @@ async function startServer() {
       (body?.config ?? DEFAULT_LINUX_USB_CONFIG) as Partial<LinuxUsbBuildConfig>
     );
     const validation = validateLinuxUsbConfig(config);
-    const workspaceSnapshotJson =
+    const rawWorkspaceSnapshotJson =
       config.includeWorkspaceSnapshot &&
       typeof body?.workspaceSnapshotJson === 'string' &&
       body.workspaceSnapshotJson.trim().length > 2 &&
       body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
         ? body.workspaceSnapshotJson
         : null;
+    const workspaceSnapshotJson = rawWorkspaceSnapshotJson
+      ? patchOsSnapshotJsonWithEvolutions(rawWorkspaceSnapshotJson, 'os-image', 'Kali/Parrot USB Image')
+      : null;
     const rawCaptures =
       config.includeCapturesFolder && Array.isArray(body?.captureExports)
         ? (body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
@@ -4203,13 +4785,16 @@ async function startServer() {
       (body?.config ?? DEFAULT_WINDOWS_USB_CONFIG) as Partial<WindowsUsbBuildConfig>
     );
     const validation = validateWindowsUsbConfig(config);
-    const workspaceSnapshotJson =
+    const rawWorkspaceSnapshotJson =
       config.includeWorkspaceSnapshot &&
       typeof body?.workspaceSnapshotJson === 'string' &&
       body.workspaceSnapshotJson.trim().length > 2 &&
       body.workspaceSnapshotJson.length <= 2 * 1024 * 1024
         ? body.workspaceSnapshotJson
         : null;
+    const workspaceSnapshotJson = rawWorkspaceSnapshotJson
+      ? patchOsSnapshotJsonWithEvolutions(rawWorkspaceSnapshotJson, 'os-image', 'Windows USB Image')
+      : null;
     const rawCaptures =
       config.includeCapturesFolder && Array.isArray(body?.captureExports)
         ? (body.captureExports as Array<{ filename?: unknown; content?: unknown }>)
@@ -5786,6 +6371,367 @@ HOW TO USE:
     }
   });
 
+  // Samsung Galaxy Watch Wear OS APK (includes embedded WatchHttpServer on port 3000)
+  const watchApkCache = new Map<string, { mtimeMs: number; apkBuf: Buffer; zipBuf?: Buffer }>();
+  const watchKitCache = new Map<string, { mtimeMs: number; zipBuf: Buffer }>();
+  const EVOLUTION_SYNC_FILE = path.resolve(__dirname, '.platypi-cloud-sync', 'gotchi-evolution-sync.json');
+  const loadInitialEvolutionEnvelope = (): GotchiEvolutionSyncEnvelope => {
+    try {
+      if (fs.existsSync(EVOLUTION_SYNC_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(EVOLUTION_SYNC_FILE, 'utf8'));
+        return normalizeGotchiEvolutionEnvelope(parsed);
+      }
+    } catch {
+      // Fallback to fresh envelope
+    }
+    return createInitialGotchiEvolutionEnvelope({
+      source: 'web-host',
+      deviceLabel: 'PlatyPi Host Server',
+    });
+  };
+  let gotchiEvolutionEnvelope: GotchiEvolutionSyncEnvelope = loadInitialEvolutionEnvelope();
+  let watchHostState: WatchHostState = mergeWatchHostStateWithEvolutionEnvelope(
+    createInitialWatchHostState(),
+    gotchiEvolutionEnvelope
+  ).nextWatchState;
+
+  const persistGotchiEvolutionEnvelope = (env: GotchiEvolutionSyncEnvelope) => {
+    try {
+      fs.mkdirSync(path.dirname(EVOLUTION_SYNC_FILE), { recursive: true });
+      const tmpPath = `${EVOLUTION_SYNC_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(env, null, 2), 'utf8');
+      fs.renameSync(tmpPath, EVOLUTION_SYNC_FILE);
+    } catch {
+      // Ignore read-only filesystem errors gracefully
+    }
+  };
+
+  let broadcastEvolutionWsFn: ((env: GotchiEvolutionSyncEnvelope) => void) | null = null;
+
+  const commitIncomingEvolutionEnvelope = (incomingRaw: unknown) => {
+    const incoming = normalizeGotchiEvolutionEnvelope(incomingRaw);
+    const mergedRes = mergeGotchiEvolutionEnvelopes(gotchiEvolutionEnvelope, incoming);
+    gotchiEvolutionEnvelope = mergedRes.merged;
+    watchHostState = mergeWatchHostStateWithEvolutionEnvelope(
+      watchHostState,
+      gotchiEvolutionEnvelope
+    ).nextWatchState;
+    if (mergedRes.changed) {
+      persistGotchiEvolutionEnvelope(gotchiEvolutionEnvelope);
+      broadcastEvolutionWsFn?.(gotchiEvolutionEnvelope);
+    }
+    return mergedRes;
+  };
+
+  function patchOsSnapshotJsonWithEvolutions(
+    rawSnapshotJson: string,
+    source: 'os-image',
+    deviceLabel: string
+  ): string {
+    try {
+      const parsed = parseWorkspaceBackup(rawSnapshotJson);
+      if (!parsed.ok) return rawSnapshotJson;
+      const incoming = extractEvolutionEnvelopeFromWorkspaceBackup(parsed.data, source, deviceLabel);
+      const { merged } = commitIncomingEvolutionEnvelope(incoming);
+      const patched = applyEvolutionEnvelopeToWorkspaceBackup(parsed.data, merged);
+      return JSON.stringify(patched, null, 2);
+    } catch {
+      return rawSnapshotJson;
+    }
+  }
+
+  const wrapWatchApkAsZip = (apkBuf: Buffer, port: number): Buffer =>
+    buildZipArchive([
+      { path: DEFAULT_WATCH_APK_FILENAME, content: apkBuf, compress: false },
+      {
+        path: 'INSTALL-GALAXY-WATCH.txt',
+        content: [
+          'PlatyPi Galaxy Watch (Wear OS Host :3000) — Verified Signed APK',
+          '================================================================',
+          '',
+          `Architecture : Universal DEX (no native .so libs — runs on ${GALAXY_WATCH_SUPPORTED_ABIS.join(', ')})`,
+          `Compatibility: ${GALAXY_WATCH_GENERATION_RANGE}`,
+          `Android API  : minSdk ${GALAXY_WATCH_MIN_SDK} (Wear OS 3.0) / targetSdk ${GALAXY_WATCH_TARGET_SDK} (Wear OS 6 / Android 15)`,
+          '',
+          '1. On your Samsung Galaxy Watch (4, 5, 6, 7, Ultra, or 8+), open Settings -> Developer Options -> enable ADB Debugging & Wireless Debugging.',
+          '2. Find your watch Wi-Fi IP address (e.g. 192.168.1.50).',
+          '3. From PC/Mac/Linux terminal:',
+          '     adb connect <WATCH_IP>:5555',
+          `     adb install -r ${DEFAULT_WATCH_APK_FILENAME}`,
+          '4. Open PlatyPi Watch on your wrist. It launches the Gotchi face and starts an HTTP host on port ' + port + '.',
+          '5. Scan the Watch QR or open http://<WATCH_IP>:' + port + '/ on your mobile phone for full PlatyPi capabilities.',
+          '',
+        ].join('\n'),
+      },
+    ]);
+
+  app.get('/api/watch-apk', (req, res) => {
+    try {
+      const wrapAsZip = req.query.wrap === 'zip';
+      const rawPort = Number(req.query.port);
+      const port =
+        Number.isFinite(rawPort) && rawPort >= 1024 && rawPort <= 65535
+          ? Math.round(rawPort)
+          : DEFAULT_WATCH_HTTP_PORT;
+      const packageId =
+        typeof req.query.packageId === 'string' && /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(req.query.packageId.trim())
+          ? req.query.packageId.trim()
+          : DEFAULT_WATCH_PACKAGE_ID;
+      const targetUrl =
+        typeof req.query.targetUrl === 'string' && req.query.targetUrl.trim()
+          ? req.query.targetUrl.trim()
+          : 'file:///android_asset/www/index.html?watch=1&touch=1';
+
+      const distHtmlPath = path.resolve(__dirname, 'dist', 'index.html');
+      const currentMtime = fs.existsSync(distHtmlPath) ? fs.statSync(distHtmlPath).mtimeMs : 0;
+      const cacheKey = `${packageId}|${port}|${targetUrl}`;
+      let cached = watchApkCache.get(cacheKey);
+      if (!cached || cached.mtimeMs !== currentMtime) {
+        const apkBuf = buildReleaseWatchApkArtifact(__dirname, {
+          packageId,
+          watchHostPort: port,
+          targetUrl,
+        }).buffer;
+        if (watchApkCache.size >= 4) {
+          const oldest = watchApkCache.keys().next().value;
+          if (oldest) watchApkCache.delete(oldest);
+        }
+        cached = { mtimeMs: currentMtime, apkBuf };
+        watchApkCache.set(cacheKey, cached);
+      }
+
+      if (wrapAsZip) {
+        if (!cached.zipBuf) {
+          cached.zipBuf = wrapWatchApkAsZip(cached.apkBuf, port);
+        }
+        return sendBufferOrChunk(
+          req,
+          res,
+          cached.zipBuf,
+          'PlatyPi-GalaxyWatch-APK.zip',
+          'application/zip'
+        );
+      }
+      return sendBufferOrChunk(
+        req,
+        res,
+        cached.apkBuf,
+        DEFAULT_WATCH_APK_FILENAME,
+        'application/vnd.android.package-archive'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package Galaxy Watch APK.';
+      console.error('Galaxy Watch APK error:', msg);
+      return res.status(500).json({ error: 'Unable to package signed Galaxy Watch APK.' });
+    }
+  });
+
+  app.get('/api/watch-apk-kit', (req, res) => {
+    try {
+      const rawPort = Number(req.query.port);
+      const port =
+        Number.isFinite(rawPort) && rawPort >= 1024 && rawPort <= 65535
+          ? Math.round(rawPort)
+          : DEFAULT_WATCH_HTTP_PORT;
+      const distHtmlPath = path.resolve(__dirname, 'dist', 'index.html');
+      const currentMtime = fs.existsSync(distHtmlPath) ? fs.statSync(distHtmlPath).mtimeMs : 0;
+      const cacheKey = `${DEFAULT_WATCH_PACKAGE_ID}|${port}`;
+      let cached = watchKitCache.get(cacheKey);
+      if (!cached || cached.mtimeMs !== currentMtime) {
+        const zipBuf = buildWatchApkKitZip(__dirname, { port });
+        if (watchKitCache.size >= 4) {
+          const oldest = watchKitCache.keys().next().value;
+          if (oldest) watchKitCache.delete(oldest);
+        }
+        cached = { mtimeMs: currentMtime, zipBuf };
+        watchKitCache.set(cacheKey, cached);
+      }
+      return sendBufferOrChunk(
+        req,
+        res,
+        cached.zipBuf,
+        'PlatyPi-GalaxyWatch-Source-Kit.zip',
+        'application/zip'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package Watch source kit.';
+      console.error('Watch source kit error:', msg);
+      return res.status(500).json({ error: 'Unable to package Galaxy Watch Source Kit.' });
+    }
+  });
+
+  app.get('/api/gotchi/evolution-sync', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({
+      ok: true,
+      source: 'server-host',
+      envelope: gotchiEvolutionEnvelope,
+    });
+  });
+
+  app.post('/api/gotchi/evolution-sync', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const candidate = body.envelope && typeof body.envelope === 'object' ? body.envelope : body;
+    const result = commitIncomingEvolutionEnvelope(candidate);
+    return res.status(200).json({
+      ok: true,
+      changed: result.changed,
+      promotedCompanions: result.promotedCompanions,
+      envelope: result.merged,
+      watchState: watchHostState,
+    });
+  });
+
+  app.get('/api/watch/state', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    watchHostState = mergeWatchHostStateWithEvolutionEnvelope(
+      watchHostState,
+      gotchiEvolutionEnvelope
+    ).nextWatchState;
+    return res.status(200).json({
+      ok: true,
+      source: 'server-host',
+      state: watchHostState,
+      evolutionEnvelope: gotchiEvolutionEnvelope,
+    });
+  });
+
+  app.post('/api/watch/state', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const incomingWatch = normalizeWatchHostState({
+      ...watchHostState,
+      ...body,
+      updatedAt: new Date().toISOString(),
+    });
+    const evoResult = commitIncomingEvolutionEnvelope({
+      activeCompanion: incomingWatch.companionId,
+      unlockedStages: incomingWatch.unlockedStages,
+      companionXp: incomingWatch.companionXp,
+      vitals: incomingWatch.vitals,
+      source: body.syncSource || 'galaxy-watch',
+      deviceLabel: body.lastDeviceLabel || 'Galaxy Watch App',
+      revision: incomingWatch.syncRevision,
+      updatedAt: incomingWatch.updatedAt,
+    });
+    watchHostState = {
+      ...incomingWatch,
+      companionId: evoResult.merged.activeCompanion,
+      unlockedStages: evoResult.merged.unlockedStages,
+      companionXp: evoResult.merged.companionXp,
+      vitals: evoResult.merged.vitals,
+      syncRevision: evoResult.merged.revision,
+      syncSource: evoResult.merged.lastSource,
+      lastDeviceLabel: evoResult.merged.lastDeviceLabel,
+      updatedAt: evoResult.merged.updatedAt,
+    };
+    return res.status(200).json({
+      ok: true,
+      saved: true,
+      state: watchHostState,
+      evolutionEnvelope: evoResult.merged,
+      promotedCompanions: evoResult.promotedCompanions,
+    });
+  });
+
+  app.post('/api/watch/qa', async (req, res) => {
+    const rawQuestion = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (!rawQuestion) {
+      return res.status(400).json({ error: 'Enter a question for your Watch Gotchi AI Agent.' });
+    }
+    if (rawQuestion.length > 1200) {
+      return res.status(400).json({ error: 'Watch Q&A question must be under 1,200 characters.' });
+    }
+    if (containsRestrictedOffensiveIntent(rawQuestion) && !isDefensiveCyberEducationQuery(rawQuestion)) {
+      return res.status(400).json({
+        code: 'DEFENSIVE_SAFETY_GUARD',
+        error: 'PlatyPi Watch Agent only assists with defensive monitoring, authorized lab workflows, and host pairing.',
+      });
+    }
+    const safetyFindings = scanScriptSafety(rawQuestion);
+    if (safetyFindings.length > 0 && !isDefensiveCyberEducationQuery(rawQuestion)) {
+      return res.status(400).json({
+        code: 'DEFENSIVE_SAFETY_GUARD',
+        error: safetyFindings[0] || 'Question blocked by PlatyPi defensive safety guard.',
+      });
+    }
+
+    const companionId = normalizeGotchiCompanionId(req.body?.companionId || watchHostState.companionId);
+    const modelCheck = resolveInteractionModelId(req.body?.model);
+    if (!modelCheck.ok) {
+      return res.status(400).json({ error: modelCheck.error });
+    }
+    const rawPrevId =
+      typeof req.body?.previousInteractionId === 'string' ? req.body.previousInteractionId.trim() : '';
+    if (rawPrevId && !validateInteractionId(rawPrevId)) {
+      return res.status(400).json({ error: 'Invalid previousInteractionId format.' });
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'GEMINI_KEY_MISSING',
+        error: 'GEMINI_API_KEY is not configured on the server. Add your Gemini API key in Settings > Secrets for live Watch Agent Q&A.',
+      });
+    }
+
+    const basePersona = COMPANION_PERSONAS[companionId] || COMPANION_PERSONAS.platygotchi;
+    const systemInstruction = buildWatchSystemInstruction(companionId, basePersona);
+    const payload = buildCompanionInteractionPayload({
+      model: modelCheck.model,
+      companionId,
+      systemInstruction,
+      input: rawQuestion,
+      previousInteractionId: rawPrevId || undefined,
+      thinkingLevel: 'minimal',
+      maxOutputTokens: ZERO_COST_ASSISTANT_MAX_OUTPUT_TOKENS,
+    });
+
+    try {
+      const interaction = await withGeminiRetry(() =>
+        ai.interactions.create(payload as unknown as Parameters<typeof ai.interactions.create>[0])
+      );
+      const answer = extractAllModelOutputText(interaction) || 'No reply text returned from Gemini agent.';
+      const interactionId =
+        interaction && typeof interaction === 'object' && 'id' in interaction
+          ? String((interaction as { id?: unknown }).id || '') || null
+          : null;
+      aiCostStats.cloudCalls += 1;
+      const turn = {
+        id: `wqa-${Date.now()}`,
+        question: rawQuestion,
+        answer,
+        companionId,
+        model: modelCheck.model,
+        interactionId,
+        createdAt: new Date().toISOString(),
+      };
+      watchHostState = normalizeWatchHostState({
+        ...watchHostState,
+        companionId,
+        qaHistory: [turn, ...watchHostState.qaHistory].slice(0, 12),
+        updatedAt: turn.createdAt,
+      });
+      return res.status(200).json({
+        ok: true,
+        companionId,
+        companionName: GOTCHI_SUMMARY_CATALOG[companionId].name,
+        model: modelCheck.model,
+        interactionId,
+        previousInteractionId: rawPrevId || null,
+        answer,
+        turn,
+      });
+    } catch (err: unknown) {
+      const mapped = mapGeminiApiError(err, 'Watch Agent Q&A');
+      return res.status(mapped.status).json({
+        code: mapped.code,
+        error: mapped.message,
+      });
+    }
+  });
+
   // Single-file executable per base OS: Windows 11 .exe, macOS .command, Kali/Parrot/Pi OS .run, Android Termux .sh
   app.get('/api/installer/:os', (req, res) => {
     try {
@@ -6183,10 +7129,26 @@ HOW TO USE:
       companions,
       checkedAt: new Date().toISOString(),
     });
+      for (const client of pairedHostCompanions.keys()) {
+        if (client.readyState === WebSocket.OPEN) {
+          try {
+            client.send(payload);
+          } catch {
+            // Ignore closing socket error
+          }
+        }
+      }
+  };
+
+  broadcastEvolutionWsFn = (env: GotchiEvolutionSyncEnvelope) => {
+    const wsPayload = JSON.stringify({
+      type: 'gotchi:evolution-sync',
+      envelope: env,
+    });
     for (const client of pairedHostCompanions.keys()) {
       if (client.readyState === WebSocket.OPEN) {
         try {
-          client.send(payload);
+          client.send(wsPayload);
         } catch {
           // Ignore closing socket error
         }
@@ -10420,10 +11382,13 @@ Rules:
       const allowedModes = new Set([
         'monitor',
         'managed',
+        'promiscuous',
         'hci-up',
         'passive-ble',
         'iq-rx',
         'adsb-1090',
+        'subghz-rx-audit',
+        'ble-control-link',
         'serial-bridge',
         'gnss-nmea',
         'nfc-poll',
@@ -11311,13 +12276,16 @@ Rules:
       const recordPath = resolveCloudSyncRecordPath(check.normalized);
       const updatedAt = new Date().toISOString();
       const deviceLabel = sanitizeSyncDeviceLabel(req.body?.deviceLabel, 'PlatyPi Device');
-      const summary = summarizeCloudSnapshot(parsed.data);
+      const incomingEvo = extractEvolutionEnvelopeFromWorkspaceBackup(parsed.data, 'android-phone', deviceLabel);
+      const mergedEvo = commitIncomingEvolutionEnvelope(incomingEvo);
+      const syncedSnapshot = applyEvolutionEnvelopeToWorkspaceBackup(parsed.data, mergedEvo.merged);
+      const summary = summarizeCloudSnapshot(syncedSnapshot);
       const envelope = {
         schema: 'platypi-cloud-sync-v1',
         updatedAt,
         deviceLabel,
         summary,
-        snapshot: parsed.data,
+        snapshot: syncedSnapshot,
       };
       const tmpPath = `${recordPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(envelope), 'utf8');
@@ -11327,6 +12295,7 @@ Rules:
         updatedAt,
         deviceLabel,
         summary,
+        evolutionEnvelope: mergedEvo.merged,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to save cloud workspace snapshot.';
@@ -11364,12 +12333,17 @@ Rules:
       if (!validated.ok) {
         return res.status(500).json({ ok: false, error: 'Stored cloud backup failed validation.' });
       }
+      const syncedSnapshot = applyEvolutionEnvelopeToWorkspaceBackup(
+        validated.data,
+        gotchiEvolutionEnvelope
+      );
       return res.json({
         ok: true,
-        updatedAt: envelope.updatedAt || validated.data.exportedAt,
+        updatedAt: envelope.updatedAt || syncedSnapshot.exportedAt,
         deviceLabel: sanitizeSyncDeviceLabel(envelope.deviceLabel, 'Cloud Device'),
-        summary: envelope.summary ?? summarizeCloudSnapshot(validated.data),
-        snapshot: validated.data,
+        summary: summarizeCloudSnapshot(syncedSnapshot),
+        snapshot: syncedSnapshot,
+        evolutionEnvelope: gotchiEvolutionEnvelope,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to read cloud workspace snapshot.';
@@ -11472,6 +12446,10 @@ Rules:
           existing.lastSeenAt = new Date().toISOString();
           broadcastHostLinkState();
         }
+        return;
+      }
+      if (type === 'gotchi:evolution-sync' && msg.envelope && typeof msg.envelope === 'object') {
+        commitIncomingEvolutionEnvelope(msg.envelope);
       }
     });
 

@@ -263,59 +263,103 @@ export function generateWindowsLiveLauncherBat(
   config: WindowsUsbBuildConfig,
   versionName: string
 ): string {
+  const defaultPersist =
+    config.defaultLaunchMode === 'live-temp'
+      ? '0'
+      : config.enablePersistence
+        ? '1'
+        : '0';
+
   return toCrlf(`@echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title PlatyPi OS v${versionName} - Windows Writable USB Launcher
 cd /d "%~dp0"
 
 set "USB_ROOT=%~dp0"
 set "PORT=${config.appPort}"
 set "MODE=${config.defaultLaunchMode}"
-set "PERSIST=${config.enablePersistence ? '1' : '0'}"
+set "PERSIST=${defaultPersist}"
 
-if /I "%~1"=="--persistent" set "MODE=live-persistent" & set "PERSIST=1"
-if /I "%~1"=="--temp" set "MODE=live-temp" & set "PERSIST=0"
-if /I "%~1"=="--install" (
-  powershell -ExecutionPolicy Bypass -File "%USB_ROOT%INSTALL-PLATYPI-WINDOWS.ps1"
-  exit /b %errorlevel%
+if /I "%~1"=="--persistent" (
+  set "MODE=live-persistent"
+  set "PERSIST=1"
 )
+if /I "%~1"=="--temp" (
+  set "MODE=live-temp"
+  set "PERSIST=0"
+)
+if /I "%~1"=="--install" set "MODE=install"
 if /I "%~1"=="--check" set "MODE=check"
+
+if /I "!MODE!"=="install" (
+  if not exist "!USB_ROOT!INSTALL-PLATYPI-WINDOWS.ps1" (
+    echo [!] Missing INSTALL-PLATYPI-WINDOWS.ps1 next to this launcher.
+    pause
+    exit /b 1
+  )
+  powershell -ExecutionPolicy Bypass -File "!USB_ROOT!INSTALL-PLATYPI-WINDOWS.ps1"
+  set "EXIT_CODE=!errorlevel!"
+  if not "!EXIT_CODE!"=="0" (
+    echo.
+    echo [!] Installer exited with error code !EXIT_CODE!.
+    pause
+  )
+  exit /b !EXIT_CODE!
+)
 
 echo ========================================================================
 echo   PlatyPi OS v${versionName} - Direct Windows USB Launch
-echo   USB Root : %USB_ROOT%
-echo   Mode     : %MODE%
-echo   URL      : http://127.0.0.1:%PORT%
+echo   USB Root : !USB_ROOT!
+echo   Mode     : !MODE!
+echo   URL      : http://127.0.0.1:!PORT!
 echo ========================================================================
 echo.
 
-REM Locate Node.js: prefer portable node.exe on USB, fall back to system PATH
+REM Locate Node.js: prefer portable node.exe on USB, then PATH, then standard Windows install dirs
 set "NODE_BIN="
-if exist "%USB_ROOT%node\\node.exe" set "NODE_BIN=%USB_ROOT%node\\node.exe"
+if exist "!USB_ROOT!node\\node.exe" set "NODE_BIN=!USB_ROOT!node\\node.exe"
 if not defined NODE_BIN (
   for /f "delims=" %%N in ('where node 2^>nul') do (
-    if not defined NODE_BIN set "NODE_BIN=%%N"
+    if not defined NODE_BIN set "NODE_BIN=%%~fN"
   )
 )
+if not defined NODE_BIN if exist "%ProgramFiles%\\nodejs\\node.exe" set "NODE_BIN=%ProgramFiles%\\nodejs\\node.exe"
+if not defined NODE_BIN if exist "%ProgramFiles(x86)%\\nodejs\\node.exe" set "NODE_BIN=%ProgramFiles(x86)%\\nodejs\\node.exe"
+if not defined NODE_BIN if exist "%LOCALAPPDATA%\\Programs\\nodejs\\node.exe" set "NODE_BIN=%LOCALAPPDATA%\\Programs\\nodejs\\node.exe"
+if not defined NODE_BIN if defined NVM_SYMLINK if exist "%NVM_SYMLINK%\\node.exe" set "NODE_BIN=%NVM_SYMLINK%\\node.exe"
 
-if /I "%MODE%"=="check" (
-  if defined NODE_BIN (
-    echo [OK] Node.js found: %NODE_BIN%
-    "%NODE_BIN%" -v
-  ) else (
-    echo [!] Node.js not found yet (run this launcher normally or install Node.js LTS).
-  )
-  echo [OK] USB volume ready at %USB_ROOT%
-  pause
-  exit /b 0
+if /I "!MODE!"=="check" goto :do_check
+goto :after_check
+
+:do_check
+if defined NODE_BIN (
+  echo [OK] Node.js found: !NODE_BIN!
+  "!NODE_BIN!" -v
+) else (
+  echo [!] Node.js not found yet. Install Node.js LTS or place portable node.exe in !USB_ROOT!node\\node.exe
 )
+if exist "!USB_ROOT!platypi_system\\portable-server.mjs" (
+  echo [OK] Server runtime found: !USB_ROOT!platypi_system\\portable-server.mjs
+) else (
+  echo [!] Missing !USB_ROOT!platypi_system\\portable-server.mjs
+)
+if exist "!USB_ROOT!platypi_system\\dist\\index.html" (
+  echo [OK] Web desktop bundle found: !USB_ROOT!platypi_system\\dist\\index.html
+) else (
+  echo [!] Missing !USB_ROOT!platypi_system\\dist\\index.html
+)
+echo [OK] USB volume ready at !USB_ROOT!
+pause
+exit /b 0
 
+:after_check
 if not defined NODE_BIN (
-  echo [!] Node.js was not found on this USB drive or Windows PATH.
+  echo [!] Node.js was not found on this USB drive or Windows.
   ${
     config.offerPortableNodeDownload
-      ? `echo     Tip: Place portable Node.js in %USB_ROOT%node\\node.exe or install with:
-  echo       winget install OpenJS.NodeJS.LTS`
+      ? `echo     Option 1: Place portable Windows x64 node.exe in !USB_ROOT!node\\node.exe
+  echo     Option 2: Install Node.js LTS in PowerShell/CMD:
+  echo       winget install --id OpenJS.NodeJS.LTS -e`
       : `echo     Install Node.js LTS from https://nodejs.org/ and re-run.`
   }
   echo.
@@ -323,35 +367,61 @@ if not defined NODE_BIN (
   exit /b 1
 )
 
-if not exist "%USB_ROOT%platypi_system\\portable-server.mjs" (
+if not exist "!USB_ROOT!platypi_system\\portable-server.mjs" (
   echo [!] Missing platypi_system\\portable-server.mjs next to this launcher.
+  echo     Re-extract the full PlatyPi-OS-Windows-USB-Kit.zip or re-flash the image.
+  echo.
   pause
   exit /b 1
 )
 
-if "%PERSIST%"=="1" (
-  if not exist "%USB_ROOT%platypi-data" mkdir "%USB_ROOT%platypi-data"
-  set "PLATYPI_DATA_DIR=%USB_ROOT%platypi-data"
-  echo [PlatyPi] Writable USB storage active: %USB_ROOT%platypi-data
-) else (
-  set "PLATYPI_DATA_DIR=%TEMP%\\platypi-live-%RANDOM%"
-  mkdir "%PLATYPI_DATA_DIR%" >nul 2>nul
-  echo [PlatyPi] Temporary workspace active: %PLATYPI_DATA_DIR%
+if not exist "!USB_ROOT!platypi_system\\dist\\index.html" (
+  echo [!] Missing platypi_system\\dist\\index.html web bundle next to this launcher.
+  echo     Please re-download the updated PlatyPi Windows USB image or ZIP kit.
+  echo.
+  pause
+  exit /b 1
 )
 
-set "PLATYPI_USB_ROOT=%USB_ROOT%"
+if "!PERSIST!"=="1" (
+  if not exist "!USB_ROOT!platypi-data" mkdir "!USB_ROOT!platypi-data" >nul 2>nul
+  if exist "!USB_ROOT!platypi-data" (
+    set "PLATYPI_DATA_DIR=!USB_ROOT!platypi-data"
+    echo [PlatyPi] Writable USB storage active: !USB_ROOT!platypi-data
+  ) else (
+    set "PERSIST=0"
+    set "PLATYPI_DATA_DIR=%TEMP%\\platypi-live-%RANDOM%"
+    mkdir "!PLATYPI_DATA_DIR!" >nul 2>nul
+    echo [PlatyPi] USB drive appears read-only. Using temp workspace: !PLATYPI_DATA_DIR!
+  )
+) else (
+  set "PLATYPI_DATA_DIR=%TEMP%\\platypi-live-%RANDOM%"
+  mkdir "!PLATYPI_DATA_DIR!" >nul 2>nul
+  echo [PlatyPi] Temporary workspace active: !PLATYPI_DATA_DIR!
+)
+
+set "PLATYPI_USB_ROOT=!USB_ROOT!"
 set "PLATYPI_MODE=live"
 set "PLATYPI_HOST_OS=windows"
-set "NO_OPEN=1"
+set "HOST=127.0.0.1"
+set "PORT=!PORT!"
 
-start "" "http://127.0.0.1:%PORT%"
-pushd "%USB_ROOT%platypi_system"
-"%NODE_BIN%" "%USB_ROOT%platypi_system\\portable-server.mjs"
-set "EXIT_CODE=%errorlevel%"
+echo [PlatyPi] Starting local PlatyPi OS server...
+echo [PlatyPi] Your browser will open automatically once the server is ready.
+echo.
+
+pushd "!USB_ROOT!platypi_system"
+"!NODE_BIN!" "!USB_ROOT!platypi_system\\portable-server.mjs"
+set "EXIT_CODE=!errorlevel!"
 popd
 
-if "%PERSIST%"=="0" if exist "%PLATYPI_DATA_DIR%" rd /s /q "%PLATYPI_DATA_DIR%" >nul 2>nul
-exit /b %EXIT_CODE%
+if "!PERSIST!"=="0" if exist "!PLATYPI_DATA_DIR!" rd /s /q "!PLATYPI_DATA_DIR!" >nul 2>nul
+if not "!EXIT_CODE!"=="0" (
+  echo.
+  echo [!] PlatyPi OS exited with error code !EXIT_CODE!.
+  pause
+)
+exit /b !EXIT_CODE!
 `);
 }
 
@@ -396,6 +466,9 @@ Write-Host "====================================================================
 
 if (-not (Test-Path (Join-Path $UsbRoot "platypi_system\\portable-server.mjs"))) {
   throw "Could not find platypi_system\\portable-server.mjs on $UsbRoot."
+}
+if (-not (Test-Path (Join-Path $UsbRoot "platypi_system\\dist\\index.html"))) {
+  throw "Could not find platypi_system\\dist\\index.html on $UsbRoot. Re-download the Windows USB image or kit."
 }
 
 Write-Host "[1/4] Copying PlatyPi OS runtime and saved USB data to $TargetDir..." -ForegroundColor Cyan

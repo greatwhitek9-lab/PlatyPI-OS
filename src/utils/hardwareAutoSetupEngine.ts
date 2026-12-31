@@ -15,6 +15,7 @@ import {
 export type HardwareTaskModeId =
   | 'monitor'
   | 'managed'
+  | 'promiscuous'
   | 'hci-up'
   | 'passive-ble'
   | 'iq-rx'
@@ -110,6 +111,8 @@ export interface HardwareAutoSetupResult {
   setupScriptContent: string;
   modeCommandPreview: string;
   checkedAt: string;
+  isUnlistedExternal?: boolean;
+  officialDriverUrl?: string | null;
 }
 
 export const SAFE_IFACE_REGEX = /^[a-zA-Z0-9_-]{2,20}$/;
@@ -118,37 +121,56 @@ export const SAFE_HCI_REGEX = /^hci\d{1,2}$/;
 export const PLATYPI_HARDWARE_SETUP_STORAGE_KEY = 'platypi_hardware_setup_status_v1';
 export const PLATYPI_HARDWARE_SETUP_CHANGED_EVENT = 'platypi:hardware-setup-status-changed';
 
+export interface HardwareAutoSetupResultExtendedFields {
+  isUnlistedExternal?: boolean;
+  officialDriverUrl?: string | null;
+}
+
 const WIFI_MODES: HardwareModeOption[] = [
   {
     id: 'monitor',
     label: 'Monitor Mode (802.11 Passive Capture)',
-    shortLabel: 'Monitor Mode',
-    description: 'Places the adapter into unassociated passive capture mode for wardriving, handshake auditing, and deauth detection.',
+    shortLabel: 'Monitor',
+    description: 'Places the adapter into unassociated raw RF capture mode for wardriving, handshake auditing, and deauth detection.',
     cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type monitor && sudo ip link set <iface> up',
   },
   {
     id: 'managed',
-    label: 'Managed Mode (Standard Wi-Fi Client)',
-    shortLabel: 'Managed Mode',
-    description: 'Returns the adapter to normal station mode for connecting to authorized lab access points.',
-    cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type managed && sudo ip link set <iface> up',
+    label: 'Regular Mode (Standard Managed Wi-Fi)',
+    shortLabel: 'Regular',
+    description: 'Returns the adapter to normal managed station mode for standard OS connectivity and authorized AP association.',
+    cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type managed && sudo ip link set <iface> promisc off && sudo ip link set <iface> up',
+  },
+  {
+    id: 'promiscuous',
+    label: 'Promiscuous Mode (Capture All BSS / NIC Frames)',
+    shortLabel: 'Promiscuous',
+    description: 'Keeps managed association while enabling IFF_PROMISC / Npcap promiscuous packet capture on the interface.',
+    cliPreview: 'sudo ip link set <iface> down && sudo iw dev <iface> set type managed && sudo ip link set <iface> up && sudo ip link set <iface> promisc on',
   },
 ];
 
 const BLE_MODES: HardwareModeOption[] = [
   {
     id: 'hci-up',
-    label: 'HCI Active (BlueZ Ready)',
-    shortLabel: 'HCI Active',
+    label: 'Regular Mode (HCI Active / BlueZ Ready)',
+    shortLabel: 'Regular',
     description: 'Unblocks rfkill and powers up the Bluetooth HCI interface for pairing, GATT audits, and beacon sweeps.',
     cliPreview: 'sudo rfkill unblock bluetooth && sudo hciconfig <hci> up',
   },
   {
     id: 'passive-ble',
-    label: 'Passive BLE Sniff Mode',
-    shortLabel: 'Passive Sniff',
-    description: 'Prepares dedicated baseband / advertisement capture tooling across BLE channels 37, 38, and 39.',
+    label: 'Monitor / Passive BLE Sniff Mode',
+    shortLabel: 'Monitor',
+    description: 'Prepares passive BLE advertisement capture across channels 37, 38, and 39 (btmon / sniffer).',
     cliPreview: 'ubertooth-btle -f || sudo btmon',
+  },
+  {
+    id: 'promiscuous',
+    label: 'Promiscuous Mode (BLE Connection Follow)',
+    shortLabel: 'Promiscuous',
+    description: 'Follows BLE advertising and data channels in promiscuous baseband mode (requires Ubertooth One or nRF52840 Sniffer firmware).',
+    cliPreview: 'ubertooth-btle -p -A 37',
   },
 ];
 
@@ -273,15 +295,15 @@ export const HARDWARE_SETUP_PROFILES: Record<string, HardwareAutoSetupProfile> =
     itemId: 'wifi-mt7921au',
     driverId: 'mt7921au',
     category: 'wifi',
-    displayName: 'Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
+    displayName: 'Panda PAU0F AXE3000 / Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
     chipset: 'MT7921AU',
     usbIds: ['0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060'],
     pciMatchHints: [],
-    usbMatchHints: ['mt7921', 'mt7961', '0e8d:7961', 'awus036axml'],
+    usbMatchHints: ['mt7921', 'mt7961', '0e8d:7961', 'panda', 'pau0f', 'axe3000', 'axe-3000', 'awus036axml'],
     kernelModules: ['mt7921u'],
     defaultMode: 'monitor',
     availableModes: WIFI_MODES,
-    taskSummary: 'Tri-band 2.4/5/6 GHz Wi-Fi 6E wardriving and passive capture',
+    taskSummary: 'Tri-band 2.4/5/6 GHz Wi-Fi 6E (AXE3000) wardriving and passive capture',
   },
   'wifi-mt7601u': {
     itemId: 'wifi-mt7601u',
@@ -643,6 +665,82 @@ export function getModeOption(
   return profile.availableModes[0] ?? HOST_MODES[0];
 }
 
+export interface ModeAvailabilityStatus {
+  available: boolean;
+  reason?: string;
+}
+
+const BLE_PROMISCUOUS_CAPABLE_IDS = new Set([
+  'ble-ubertooth',
+  'ble-heltec-t114',
+  'ble-nrf52840',
+]);
+
+/**
+ * Determines whether a given operational mode (Monitor / Regular / Promiscuous) is genuinely
+ * available for the hardware profile on the current host OS.
+ */
+export function isModeAvailableForProfile(
+  profile: Pick<HardwareAutoSetupProfile, 'itemId' | 'category' | 'chipset'>,
+  modeId: HardwareTaskModeId,
+  hostPlatform?: string | null
+): ModeAvailabilityStatus {
+  const platform = (hostPlatform ?? '').toLowerCase();
+  const isWindows = platform === 'win32' || platform === 'windows';
+  const isMac = platform === 'darwin' || platform === 'macos';
+  const isApkOffline = platform === 'android' || platform === 'browser' || platform === 'offline';
+
+  if (profile.category === 'wifi') {
+    if (modeId === 'monitor') {
+      if (isMac) {
+        return {
+          available: false,
+          reason: 'macOS restricts USB Wi-Fi monitor mode; pass adapter through to a Linux VM.',
+        };
+      }
+      if (isWindows) {
+        return {
+          available: true,
+          reason: 'Uses Npcap raw 802.11 (when NDIS driver supports it) or WSL2 usbipd-win.',
+        };
+      }
+      if (isApkOffline) {
+        return {
+          available: true,
+          reason: 'Requires root/Termux or Pi 5 bridge to execute iw monitor switch.',
+        };
+      }
+      return { available: true };
+    }
+    if (modeId === 'managed' || modeId === 'promiscuous') {
+      return { available: true };
+    }
+    return { available: false, reason: 'Not applicable for Wi-Fi adapters.' };
+  }
+
+  if (profile.category === 'ble') {
+    if (modeId === 'promiscuous') {
+      if (BLE_PROMISCUOUS_CAPABLE_IDS.has(profile.itemId)) {
+        return { available: true };
+      }
+      const lowerChip = profile.chipset.toLowerCase();
+      if (lowerChip.includes('ubertooth') || lowerChip.includes('nrf52') || lowerChip.includes('cc2400')) {
+        return { available: true };
+      }
+      return {
+        available: false,
+        reason: 'Promiscuous BLE link-following requires Ubertooth One or nRF52840 sniffer firmware (standard HCI dongles only support passive advertising sweeps).',
+      };
+    }
+    if (modeId === 'hci-up' || modeId === 'passive-ble') {
+      return { available: true };
+    }
+    return { available: false, reason: 'Not applicable for BLE adapters.' };
+  }
+
+  return { available: true };
+}
+
 export interface ParsedWifiInterface {
   name: string;
   phy: string;
@@ -855,16 +953,36 @@ export function buildHardwareModeSetupScript(params: {
   lines.push('');
   lines.push(`echo "[3/3] Switching device into ${params.mode.label}..."`);
   if (params.profile.category === 'wifi') {
-    const modeName = params.mode.id === 'managed' ? 'managed' : 'monitor';
     lines.push(`IFACE="${iface}"`);
-    lines.push('sudo ip link set "$IFACE" down');
-    lines.push(`sudo iw dev "$IFACE" set type ${modeName}`);
-    lines.push('sudo ip link set "$IFACE" up');
-    lines.push('iw dev "$IFACE" info');
+    if (params.mode.id === 'promiscuous') {
+      lines.push('sudo ip link set "$IFACE" down');
+      lines.push('sudo iw dev "$IFACE" set type managed');
+      lines.push('sudo ip link set "$IFACE" up');
+      lines.push('sudo ip link set "$IFACE" promisc on');
+      lines.push('ip link show "$IFACE" && iw dev "$IFACE" info');
+    } else if (params.mode.id === 'managed') {
+      lines.push('sudo ip link set "$IFACE" down');
+      lines.push('sudo iw dev "$IFACE" set type managed');
+      lines.push('sudo ip link set "$IFACE" promisc off || true');
+      lines.push('sudo ip link set "$IFACE" up');
+      lines.push('iw dev "$IFACE" info');
+    } else {
+      lines.push('sudo ip link set "$IFACE" down');
+      lines.push('sudo iw dev "$IFACE" set type monitor');
+      lines.push('sudo ip link set "$IFACE" promisc off || true');
+      lines.push('sudo ip link set "$IFACE" up');
+      lines.push('iw dev "$IFACE" info');
+    }
   } else if (params.profile.category === 'ble') {
     lines.push('sudo rfkill unblock bluetooth || true');
     lines.push(`sudo hciconfig ${iface} up || true`);
-    lines.push(params.mode.id === 'passive-ble' ? 'ubertooth-btle -f || sudo btmon' : `hciconfig -a ${iface}`);
+    if (params.mode.id === 'promiscuous') {
+      lines.push('ubertooth-btle -p -A 37 || echo "Connect Ubertooth One or nRF52840 sniffer for promiscuous BLE"');
+    } else if (params.mode.id === 'passive-ble') {
+      lines.push('ubertooth-btle -f || sudo btmon');
+    } else {
+      lines.push(`hciconfig -a ${iface}`);
+    }
   } else if (params.profile.category === 'sdr') {
     if (params.mode.id === 'subghz-rx-audit') {
       lines.push('lsusb | grep -iE "1d50:(60ff|605b|6048|6047)|0451:4715" || echo "PandwaRF CC1111 not detected over USB"');

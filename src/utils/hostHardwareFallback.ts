@@ -1,6 +1,7 @@
 import { classifyRealSignalDevice, type LiveRfDetection } from './liveSignalEngine.ts';
 import type { DetectedOsAdapter } from './sensorFusionEngine.ts';
 import type { LocalGnssSatObservation } from './satelliteTrackerEngine.ts';
+import { resolveWifiBandAndFrequency } from './continuousWifiLogic.ts';
 
 export interface HostLocationFix {
   lat: number;
@@ -84,13 +85,16 @@ export function parseMacAirportScan(
     const ssid = match[1].trim() || '<Hidden SSID>';
     const bssid = match[2].toUpperCase();
     const rssiDbm = Number(match[3]) || -78;
-    const channelToken = match[4].split(',')[0].trim();
-    const chNum = Number.parseInt(channelToken, 10);
-    const band = Number.isFinite(chNum) && chNum >= 32 ? '5 GHz' : '2.4 GHz';
+    const channelRaw = match[4].split(',')[0].trim();
+    const chNum = Number.parseInt(channelRaw.replace(/[^0-9]/g, ''), 10);
+    const resolved = resolveWifiBandAndFrequency({
+      channel: Number.isFinite(chNum) ? chNum : undefined,
+      bandHint: match[4],
+    });
     const security = match[5].trim() || 'Open / Unencrypted';
 
     results.push(
-      buildWifiDetection(ssid, bssid, rssiDbm, Number.isFinite(chNum) ? chNum : 1, band, security, nowIso)
+      buildWifiDetection(ssid, bssid, rssiDbm, resolved.channelNum, resolved.bandLabel, security, nowIso)
     );
   }
 
@@ -111,6 +115,7 @@ export function parseMacSystemProfilerAirport(
   let inOtherNetworks = false;
   let currentSsid = '';
   let currentChannel = 1;
+  let currentBandHint = '';
   let currentRssi = -72;
   let currentSecurity = 'WPA2 Personal';
   let currentBssid = '';
@@ -120,15 +125,18 @@ export function parseMacSystemProfilerAirport(
     const key = (currentBssid || currentSsid).toUpperCase();
     if (seen.has(key)) return;
     seen.add(key);
-    const band = currentChannel >= 32 ? '5 GHz' : '2.4 GHz';
+    const resolved = resolveWifiBandAndFrequency({
+      channel: currentChannel,
+      bandHint: currentBandHint,
+    });
     const fallbackBssid = `02:00:00:${String(results.length).padStart(2, '0')}:00:01`;
     results.push(
       buildWifiDetection(
         currentSsid,
         currentBssid || fallbackBssid,
         currentRssi,
-        currentChannel,
-        band,
+        resolved.channelNum,
+        resolved.bandLabel,
         currentSecurity,
         nowIso
       )
@@ -142,6 +150,7 @@ export function parseMacSystemProfilerAirport(
       inOtherNetworks = true;
       currentSsid = '';
       currentBssid = '';
+      currentBandHint = '';
       continue;
     }
     if (!inOtherNetworks) continue;
@@ -151,6 +160,7 @@ export function parseMacSystemProfilerAirport(
       flush();
       currentSsid = headingMatch[1].trim();
       currentChannel = 6;
+      currentBandHint = '';
       currentRssi = -72;
       currentSecurity = 'WPA2 Personal';
       currentBssid = '';
@@ -165,6 +175,7 @@ export function parseMacSystemProfilerAirport(
     if (key === 'bssid') {
       currentBssid = val.toUpperCase();
     } else if (key === 'channel') {
+      currentBandHint = val;
       const ch = Number.parseInt(val, 10);
       if (Number.isFinite(ch)) currentChannel = ch;
     } else if (key === 'security') {
@@ -202,16 +213,12 @@ export function parseLinuxIwScan(
     const ssid = (ssidMatch?.[1] ?? '').trim() || '<Hidden SSID>';
     const freqMhz = freqMatch ? Number(freqMatch[1]) : 2437;
     const rssiDbm = sigMatch ? Math.round(Number(sigMatch[1])) : -76;
-    const channel =
-      freqMhz >= 5925
-        ? Math.max(1, Math.round((freqMhz - 5950) / 5))
-        : freqMhz >= 5000
-          ? Math.max(36, Math.round((freqMhz - 5000) / 5))
-          : Math.max(1, Math.min(14, Math.round((freqMhz - 2407) / 5)));
-    const band = freqMhz >= 5925 ? '6 GHz' : freqMhz >= 4900 ? '5 GHz' : '2.4 GHz';
+    const resolved = resolveWifiBandAndFrequency({ frequencyMhz: freqMhz });
     const security = hasRsn ? 'WPA2/WPA3 (RSN)' : hasWpa ? 'WPA' : 'Open / Unencrypted';
 
-    results.push(buildWifiDetection(ssid, bssid, rssiDbm, channel, band, security, nowIso));
+    results.push(
+      buildWifiDetection(ssid, bssid, rssiDbm, resolved.channelNum, resolved.bandLabel, security, nowIso)
+    );
   }
 
   return results;
