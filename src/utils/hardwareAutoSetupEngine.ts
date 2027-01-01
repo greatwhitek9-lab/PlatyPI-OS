@@ -299,7 +299,7 @@ export const HARDWARE_SETUP_PROFILES: Record<string, HardwareAutoSetupProfile> =
     chipset: 'MT7921AU',
     usbIds: ['0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060'],
     pciMatchHints: [],
-    usbMatchHints: ['mt7921', 'mt7961', '0e8d:7961', 'panda', 'pau0f', 'axe3000', 'axe-3000', 'awus036axml'],
+    usbMatchHints: ['mt7921', 'mt7961', '7921', '7922', '7961', 'rz608', '0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060', 'panda', 'pau0f', 'axe3000', 'axe-3000', 'awus036axml'],
     kernelModules: ['mt7921u'],
     defaultMode: 'monitor',
     availableModes: WIFI_MODES,
@@ -1011,6 +1011,117 @@ export function buildHardwareModeSetupScript(params: {
   };
 }
 
+export interface WindowsNetAdapterCandidate {
+  Name?: string;
+  InterfaceDescription?: string;
+  Status?: string;
+  PromiscuousMode?: boolean;
+  PnPDeviceID?: string;
+}
+
+/**
+ * Matches a Windows `Get-NetAdapter` entry to a hardware profile using:
+ *   1. Exact USB VID:PID inside `PnPDeviceID` (e.g. `USB\VID_0E8D&PID_7961\...`)
+ *   2. Specific chipset/model hints in `Name` + `InterfaceDescription`
+ *   3. Single wireless adapter fallback when the USB device is already confirmed on the bus
+ */
+export function matchWindowsNetAdapterForProfile<T extends WindowsNetAdapterCandidate>(
+  adapters: T[],
+  usbIds: string[],
+  hints: string[],
+  busAlreadyDetected: boolean
+): T | null {
+  if (!Array.isArray(adapters) || adapters.length === 0) return null;
+
+  const normalizedUsbIds = new Set(usbIds.map((u) => u.trim().toLowerCase()).filter(Boolean));
+  if (normalizedUsbIds.size > 0) {
+    const byVidPid = adapters.find((a) => {
+      const pnp = String(a.PnPDeviceID ?? '').toLowerCase();
+      const m = /vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/.exec(pnp);
+      if (m && normalizedUsbIds.has(`${m[1]}:${m[2]}`)) return true;
+      return Array.from(normalizedUsbIds).some((id) => pnp.includes(id));
+    });
+    if (byVidPid) return byVidPid;
+  }
+
+  const lowerHints = hints.map((h) => h.trim().toLowerCase()).filter((h) => h.length >= 3);
+  if (lowerHints.length > 0) {
+    const byHint = adapters.find((a) => {
+      const desc = `${a.Name ?? ''} ${a.InterfaceDescription ?? ''}`.toLowerCase();
+      return lowerHints.some((h) => desc.includes(h));
+    });
+    if (byHint) return byHint;
+  }
+
+  if (busAlreadyDetected) {
+    const wifiOnly = adapters.filter((a) =>
+      /(wi-?fi|wireless|802\.11|wlan|mediatek|realtek.*(?:88|81|76)|atheros|ralink|rz608)/i.test(
+        `${a.Name ?? ''} ${a.InterfaceDescription ?? ''}`
+      )
+    );
+    // Prefer USB-backed PnPDeviceID adapters when multiple Wi-Fi NICs exist
+    const usbWifi = wifiOnly.filter((a) => /^usb\\/i.test(String(a.PnPDeviceID ?? '')));
+    if (usbWifi.length === 1) return usbWifi[0];
+    if (wifiOnly.length === 1) return wifiOnly[0];
+    const secondary = wifiOnly.find((a) => /wi-?fi\s*[2-9]/i.test(String(a.Name ?? '')));
+    if (secondary) return secondary;
+  }
+
+  return null;
+}
+
+/**
+ * Strictly parses Npcap `wlanhelper.exe <adapter> mode` stdout so error/usage messages
+ * that merely contain the word "monitor" are never misreported as monitor mode.
+ */
+export function parseWlanHelperModeOutput(stdout: string | null | undefined): 'monitor' | 'managed' | 'promiscuous' | null {
+  const cleaned = String(stdout ?? '').trim().toLowerCase();
+  if (!cleaned) return null;
+  if (/\b(error|failed|fail|cannot|not supported|unsupported|denied|access|usage|invalid|unknown)\b/.test(cleaned)) {
+    return null;
+  }
+  const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    if (line === 'monitor' || /^(?:current\s+)?mode\s*[:=]\s*monitor\b/.test(line)) {
+      return 'monitor';
+    }
+    if (
+      line === 'managed' ||
+      line === 'master' ||
+      line === 'extsta' ||
+      line === 'station' ||
+      /^(?:current\s+)?mode\s*[:=]\s*(?:managed|master|extsta|station)\b/.test(line)
+    ) {
+      return 'managed';
+    }
+    if (
+      line === 'promiscuous' ||
+      line === 'networkmonitor' ||
+      /^(?:current\s+)?mode\s*[:=]\s*(?:promiscuous|networkmonitor)\b/.test(line)
+    ) {
+      return 'promiscuous';
+    }
+  }
+  return null;
+}
+
+/**
+ * Prevents stale background `/api/hardware/scan` responses from reverting a freshly applied
+ * mode switch or resetting `targetMode` back to `monitor` when the scan did not switch modes.
+ */
+export function shouldAcceptHardwareSetupUpdate(
+  existing: HardwareAutoSetupResult | undefined,
+  incoming: HardwareAutoSetupResult
+): boolean {
+  if (!existing) return true;
+  const existingTs = Date.parse(existing.checkedAt || '');
+  const incomingTs = Date.parse(incoming.checkedAt || '');
+  if (Number.isFinite(existingTs) && Number.isFinite(incomingTs) && incomingTs < existingTs) {
+    return false;
+  }
+  return true;
+}
+
 export function loadHardwareSetupStatuses(): Record<string, HardwareAutoSetupResult> {
   if (typeof window === 'undefined') return {};
   try {
@@ -1027,7 +1138,30 @@ export function saveHardwareSetupStatus(result: HardwareAutoSetupResult): void {
   if (typeof window === 'undefined') return;
   try {
     const existing = loadHardwareSetupStatuses();
-    const updated = { ...existing, [result.itemId]: result };
+    const prev = existing[result.itemId];
+    if (!shouldAcceptHardwareSetupUpdate(prev, result)) {
+      return;
+    }
+    const merged: HardwareAutoSetupResult =
+      prev &&
+      prev.modeApplied &&
+      !result.modeApplied &&
+      result.detected === prev.detected &&
+      result.currentMode &&
+      prev.currentMode &&
+      result.currentMode.toLowerCase() === prev.currentMode.toLowerCase()
+        ? {
+            ...result,
+            targetMode: prev.targetMode,
+            targetModeLabel: prev.targetModeLabel,
+            modeApplied: prev.modeApplied,
+            message: prev.message,
+          }
+        : result;
+    if (prev && JSON.stringify(prev) === JSON.stringify(merged)) {
+      return;
+    }
+    const updated = { ...existing, [merged.itemId]: merged };
     window.localStorage.setItem(PLATYPI_HARDWARE_SETUP_STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(
       new CustomEvent(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, { detail: updated })

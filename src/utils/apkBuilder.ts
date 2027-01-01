@@ -772,6 +772,10 @@ export function buildUsbDeviceFilterXmlAxml(): Buffer {
     [{ ns: null, name: 'vendor-id', type: 'string', value: '3315' }],
     // MediaTek MT7612U / MT7961 / MT7921AU USB Wi-Fi (0x0E8D)
     [{ ns: null, name: 'vendor-id', type: 'string', value: '3725' }],
+    // Netgear Nighthawk / A8000 / A7000 MT7921AU / MT7612U USB Wi-Fi (0x0846)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '2118' }],
+    // TP-Link Archer / RTL8812AU / RTL8821CU / UB500 USB Adapters (0x2357)
+    [{ ns: null, name: 'vendor-id', type: 'string', value: '9047' }],
     // Ralink RT5370 / RT3070 / RT5572 USB Wi-Fi (0x148F)
     [{ ns: null, name: 'vendor-id', type: 'string', value: '5263' }],
     // Heltec T114 v2 / Adafruit nRF52840 (0x239A) & Nordic nRF52840 (0x1915)

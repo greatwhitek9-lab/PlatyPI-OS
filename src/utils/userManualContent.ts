@@ -70,11 +70,11 @@ const WORKSPACE_TAB_PURPOSE: Record<string, string> = {
   hardware: 'Personal inventory of 23+ Wi-Fi, BLE, SDR/LoRa, MCU, and GPS gear items plus custom entries.',
   assistant: 'Natural-language Scripts Studio (DuckyScript, .gs, PowerShell, JSON), safety linter & Hybrid AI Router.',
   radar: 'Real-signal 3D live radar, ADS-B aircraft/satellite skymaps, continuous Wi-Fi sweep & Biscuit wardriving.',
-  captures: 'PCAP/PCAPNG analyzer, nRF24L01+/CC1101 inspector, Wi-Fi Deauth Detector, HackRF & RTL-SDR waterfall.',
+  captures: 'Unified Wi-Fi Monitor (Packets, Handshakes, Deauth Detector), /captures Wireshark auto-export, HackRF & RTL-SDR.',
   'ble-audio': 'Ubertooth One BTLE/LAP/SpecAn, Heltec T114 BLE 5.0 sniffer, GATT hex decoder & WebAudio calibration.',
   'api-keys': 'Secure credential vault for WiGLE v1.4, Wardrift, and passive recon/upload integrations.',
   tools: 'Curated GitHub security tool discovery, install commands, HexStrike arsenal & Gotchi tool deployment.',
-  terminal: 'Sandboxed Kali/Parrot/Windows Bash, Python 3 & Node shell, 33+ guided tools & SecLists Wordlists Vault.',
+  terminal: 'Sandboxed Kali/Parrot/Windows Bash/Python/Node IDE, Plain-English AI Defensive Script Builder & SecLists Vault.',
   drivers: 'Live USB/PCI/kernel probe for 26 adapters across Kali/Debian, Pi OS, Arch, Windows & macOS.',
   bounty: 'Tassiegotchi wildcard scope validator, FIRST CVSS v3.1 calculator, 6-phase hunt coach & disclosure export.',
   defense: 'Passive OSINT (DNS/SPF/DMARC/RDAP/OUI), Deep Research briefs, tracker alerts & hardening checklists.',
@@ -335,10 +335,13 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
           rows: CYBERPUNK_LAYOUTS.map((l) => [l.name, l.description]),
         },
       },
-      { type: 'heading', level: 2, text: 'Touch Mode, On-Screen Keyboard & Screen Fit' },
+      { type: 'heading', level: 2, text: 'Streamlined Boot Splash & Unified Top Header Bar' },
       {
         type: 'bullets',
         items: [
+          { label: 'Fast-Enter Cyberpunk Boot Splash', text: 'Displays live boot diagnostics with 1-click entry (or automatic launch via ?autostart=1) directly into your 6-workspace desktop.' },
+          { label: '1-Click Wi-Fi Monitor Button', text: 'Opens the Unified Wi-Fi Monitor (Packets, Handshakes, and Real-Time Deauth Detector) from anywhere without hunting across overlapping windows.' },
+          { label: 'Pi 5, Hardware & Tools Popover', text: 'Header controls give single-row access to Pi 5 / Host Link, Hardware Manager (MT7921AU Monitor/Regular/Promiscuous state), Save USB, and the Tools popover (Touch Mode, Accessibility, All Tools Ctrl+K, and Quick Actions).' },
           { label: 'Touch / Touch ON Toggle', text: 'Switches the interface to 44–50 px thumb-friendly tap targets, enables the swipeable bottom Touch Control Dock, adds a one-tap 8-Gotchi Quick Deck, and offers a Fullscreen kiosk toggle.' },
           { label: '5" & 7" Pi Touch Display 2 Presets', text: 'Switch density between 5" HiDPI, 7" Raspberry Pi Touch Display 2, and Auto detection directly inside the Touch Quick Control Deck.' },
           { label: 'Built-In Hacker’s Virtual Keyboard', text: 'Provides Ctrl, Alt, Tab, Esc, arrows, and terminal symbols on touch screens without needing a physical keyboard.' },
@@ -453,14 +456,28 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
           { label: 'Remote ID & ALPR Awareness', text: 'Tracks passive broadcast Remote ID drones and public optical/ALPR camera markers when real feeds are attached.' },
         ],
       },
-      { type: 'heading', level: 2, text: 'Captures Workbench, SDR Waterfall & Deauth Detector' },
+      { type: 'heading', level: 2, text: 'Unified Wi-Fi Monitor (Packets, Handshakes & Real-Time Deauth Detector)' },
+      {
+        type: 'paragraph',
+        text: 'Launch the Unified Wi-Fi Monitor from the top header (Wi-Fi Monitor) or Recon & RF -> Captures. All three wireless analysis workflows operate in one synchronized window:',
+      },
       {
         type: 'bullets',
         items: [
-          { label: 'PCAP / PCAPNG Inspector', text: 'Import Wireshark captures or browse staged traces under /captures. Export summaries as .txt, .json, .csv, or .md educational reports.' },
+          { label: 'Packets Tab (Live tshark/Npcap + Offline .pcap)', text: 'Inspect real IEEE 802.11 / Radiotap / Ethernet frames, filter by protocol/SSID/BSSID, examine hex + ASCII byte dumps, and stage snapshots straight into /captures with Save to /captures.' },
+          { label: 'Handshakes Tab (EAPOL M1–M4 Reconstruction)', text: 'Tracks real 4-way EAPOL exchanges by BSSID/STA, displays key-message completeness (M1–M4), and logs captured sessions into /captures/handshakes with Wireshark .pcap and audit exports.' },
+          { label: 'Real-Time Deauth Detector Tab', text: 'Evaluates 0x0C Deauthentication and 0x0A Disassociation bursts in real time, displays CLEAR / ELEVATED / CRITICAL alert rates and per-BSSID tallies, logs incidents to /api/deauth/alerts with automated .pcap snippet capture, exports JSON/CSV logs, and jumps to matching frames with Inspect.' },
+          { label: 'Live Band & Channel Hopper (2.4 / 5 / 6 GHz PSC)', text: 'Switch between Locked Channel, 2.4 GHz (1/6/11 or full), 5 GHz, 6 GHz PSC, or Tri-Band automated scan loops. Tunes compatible host adapters directly via POST /api/packets/channel.' },
+          { label: 'MT7921AU Wi-Fi 6E & Multi-Mode Hardware Control', text: 'Supports Panda PAU0F AXE3000 & Alfa AWUS036AXML (0e8d:7961) WebUSB pairing plus accurate host kernel switching and verification across Monitor, Regular (Managed), and Promiscuous modes on Windows (RUN-PLATYPI-LIVE.bat), Kali/Parrot, Pi 5 OS, and Android.' },
+        ],
+      },
+      { type: 'heading', level: 2, text: '/captures Folder, Auto-Export Checkboxes & SDR Waterfall' },
+      {
+        type: 'bullets',
+        items: [
+          { label: '/captures Auto-Routing & Wireshark Checkboxes', text: 'Captures and EAPOL handshakes automatically populate /captures/wifi and /captures/handshakes. Persistent checkboxes control Wireshark Binary Capture (.pcap), Wireshark Display Filter (.txt), Structured JSON (.json), CSV Table (.csv), Study Report (.md), and Auto-export on capture / handshake. Hashcat (.hc22000) and John the Ripper cracking exports remain disabled under defensive safety policy.' },
           { label: 'HackRF One & RTL-SDR Live Spectrum', text: 'Connect HackRF One (1 MHz–6 GHz) or RTL-SDR Blog V3/V4 (500 kHz–1.766 GHz) via WebUSB or host hackrf_sweep / rtl_power bridges to view live dBm waterfall bins. Also imports saved .csv sweeps.' },
           { label: 'nRF24L01+ / CC1101 Inspector', text: 'Receive-only Sub-GHz (315/433/868/915 MHz) and 2.4 GHz spectral inspection for sensor and ISM band diagnostics.' },
-          { label: 'Wi-Fi Deauth Detector', text: 'Monitors management frame bursts to spot suspicious deauthentication storms targeting your own networks.' },
         ],
       },
       { type: 'heading', level: 2, text: 'Audio & BLE Lab (Ubertooth One & Heltec T114)' },
@@ -486,6 +503,17 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
     title: 'Tools & CLI Workspace (GitHub, Kali CLI, Drivers & Bounty)',
     summary: 'Sandboxed Bash/Python/Node shell, 8 SecLists wordlists, 20 curated GitHub repos, 26-driver probe, and Tassiegotchi Bug Bounty workbench.',
     blocks: [
+      { type: 'heading', level: 2, text: 'Plain-English AI Defensive Script Builder (Kali CLI)' },
+      {
+        type: 'paragraph',
+        text: 'Above the Split Terminal & IDE in Tools & CLI -> Kali CLI, enter a plain-English defensive goal (such as auditing staged captures, summarizing beacon telemetry, or scanning ~/wordlists) to synthesize and optionally auto-run a safe Bash, Python 3, or Node.js script via the Gemini Interactions API (POST /api/terminal/nl-script, with deterministic offline fallback).',
+      },
+      {
+        type: 'callout',
+        tone: 'safety',
+        title: 'Defensive Sandbox Policy Gate',
+        text: 'Both the NL prompt validator and generated-code linter enforce strict read-only workspace boundaries (~/) inside platypi-kali-sandbox. Requests for offensive pentesting, deauth floods, exploitation, spoofing, or Hashcat/John credential cracking are rejected automatically.',
+      },
       { type: 'heading', level: 2, text: 'Kali CLI Sandbox & 3 Gotchi Execution Modes' },
       {
         type: 'paragraph',
@@ -608,7 +636,7 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
         items: [
           { label: 'Direct Disk Image', text: 'PlatyPi-OS-Windows-Writable-USB.img.gz — spec-compliant DOS MBR + FAT32 writable image built via POST /api/windows-usb/build-image.' },
           { label: 'Portable Kit ZIP', text: 'PlatyPi-OS-Windows-USB-Kit.zip — extract directly onto any FAT32/exFAT USB stick without raw flashing.' },
-          { label: 'Live View Launcher', text: 'Double-click RUN-PLATYPI-LIVE.bat to launch PlatyPi OS directly from the USB drive (persistent or temporary mode).' },
+          { label: 'Live View Launcher & USB Adapter Control', text: 'Double-click RUN-PLATYPI-LIVE.bat to launch PlatyPi OS directly from the USB drive with host Npcap/tshark & WebUSB/WinUSB adapter control (including MT7921AU Panda PAU0F / Alfa AWUS036AXML).' },
           { label: 'Install & Uninstall Option', text: 'Run INSTALL-PLATYPI-WINDOWS.ps1 to install cleanly onto Windows, or pass -Uninstall to remove cleanly without touching user data.' },
           { label: 'USB Writer Script', text: 'Write-PlatyPi-USB.ps1 formats and writes the image safely with drive-letter verification.' },
         ],
@@ -616,13 +644,13 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
       { type: 'heading', level: 2, text: '2. Kali & Parrot Writable USB Overlay' },
       {
         type: 'paragraph',
-        text: 'Important: This is NOT a Kali or Parrot replacement OS image. It is a single writable PlatyPi OS overlay image (volume label PLATYPI_OS) designed to run ON TOP OF your existing Kali Linux or Parrot OS machine with both Live View and Install options.',
+        text: 'Important: This is NOT a Kali or Parrot replacement OS image. It is a single writable PlatyPi OS overlay image (volume label PLATYPI_OS) designed to run ON TOP OF your existing Kali Linux or Parrot OS machine with both Live View and Install options, including elevated iw/airmon-ng kernel mode control for MT7921AU and companion Wi-Fi adapters.',
       },
       {
         type: 'bullets',
         items: [
           { label: 'Image & Kit Downloads', text: 'PlatyPi-OS-Writable-USB-<arch>.img.gz and PlatyPi-OS-Writable-USB-Kit.zip via /api/linux-usb/build-image and /api/linux-usb/build-kit.' },
-          { label: 'Live View', text: 'Run RUN-PLATYPI-LIVE.sh directly from the USB drive to launch PlatyPi OS over your live Kali or Parrot desktop.' },
+          { label: 'Live View', text: 'Run RUN-PLATYPI-LIVE.sh directly from the USB drive to launch PlatyPi OS over your live Kali or Parrot desktop with USB Wi-Fi Monitor/Regular/Promiscuous switching.' },
           { label: 'Install Option', text: 'Run INSTALL-PLATYPI-OS.sh to install PlatyPi OS cleanly alongside your existing Kali/Parrot tools and desktop launcher (PlatyPi-OS.desktop).' },
           { label: 'USB Writer', text: 'write-platypi-usb.sh (Linux/macOS) or Write-PlatyPi-USB.ps1 (Windows), plus included GRUB2 and Syslinux overlay menu configs.' },
         ],
@@ -702,6 +730,9 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
             ['Pi 5 Hotspot / Gadget SSH', 'TCP :22', 'Auto-probed by Android APK at 10.42.0.1 / 10.55.0.1 / platypi.local.'],
             ['Cloud Sync Code Payload', '512 KB max', 'Operator Sync Code hashed with SHA-256; Push/Pull/Auto-Sync.'],
             ['Manual PDF Download', 'GET /api/manual/pdf', 'Serves PlatyPi-OS-1.1-User-Manual.pdf directly.'],
+            ['Unified Monitor Channel Hopper', 'POST /api/packets/channel', 'Tunes host Wi-Fi adapters across 2.4 / 5 / 6 GHz PSC channels.'],
+            ['Real-Time Deauth Alerts Log', 'GET & DELETE /api/deauth/alerts', 'Persists automated deauth spike alerts & PCAP snippets.'],
+            ['Kali NL Defensive Script API', 'POST /api/terminal/nl-script', 'Synthesizes & runs read-only Bash/Python/Node audit scripts in ~/ sandbox.'],
             ['USB Image Endpoints', '/api/windows-usb/* & /api/linux-usb/*', 'Build writable .img.gz, .zip kits, launchers, and writer scripts.'],
             ['Pi 5 SSD Image Endpoint', 'POST /api/pi5-os/build-direct-image', 'Builds standalone NVMe / USB 3.0 SSD .img.gz with embedded snapshot.'],
             ['Android APK Endpoints', '/api/android-apk & /api/android-apk-kit', 'Add &wrap=zip for preview-safe archive downloads.'],
@@ -713,9 +744,11 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
       {
         type: 'bullets',
         items: [
-          { label: '/api/live/*', text: 'Host Wi-Fi/BLE scans, adapters, Ubertooth, Biscuit, GPS location, satellites, airspace, SDR probe/sweep, and Wireshark/tshark.' },
+          { label: '/api/live/*', text: 'Host Wi-Fi/BLE scans, adapters, MT7921AU kernel mode switch, Ubertooth, Biscuit, GPS location, satellites, airspace, SDR probe/sweep, and Wireshark/tshark.' },
+          { label: '/api/packets/* & /api/deauth/alerts', text: 'Unified Wi-Fi Monitor live capture streaming, Band/Channel Hopper tuning, and automated deauth alert snippet storage.' },
+          { label: '/api/terminal/*', text: 'Sandboxed Bash/Python/Node terminal, file IDE, and Plain-English AI Defensive Script Builder (nl-script).' },
           { label: '/api/flash-drive/* & /api/pi5-os/*', text: 'Drive discovery, provisioning, custom bundles, standalone SSD image, one-shot/bootfs builders, and SSH probing.' },
-          { label: '/api/windows-usb/* & /api/linux-usb/*', text: 'Writable USB images, portable kits, Live View launchers, and USB writer scripts for Windows, Kali, and Parrot.' },
+          { label: '/api/windows-usb/* & /api/linux-usb/*', text: 'Writable USB images, portable kits, Live View launchers (RUN-PLATYPI-LIVE.bat/.sh), and USB writer scripts for Windows, Kali, and Parrot.' },
           { label: '/api/t114-flasher/*', text: 'UF2 firmware catalog, board detection, bootloader flashing, and adapter state binding.' },
           { label: '/api/router/*, /api/models/* & /api/ai-wallet/*', text: 'Hybrid AI routing, Wake/Sleep model vault controls, cost profiles, and Urban Poacher AI Coin ledger.' },
           { label: '/api/osint/*, /api/deep-research/* & /api/wardrive/*', text: 'Passive DNS/RDAP/OUI lookups, structured threat research briefs, and WiGLE/Wardrift uploads.' },

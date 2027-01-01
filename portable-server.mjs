@@ -5,6 +5,8 @@
  * local hardware APIs (Windows netsh Wi-Fi, HackRF One, RTL-SDR, live ADS-B, WiGLE/Wardrift).
  */
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -548,6 +550,18 @@ const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
 
   try {
+    // Allow Android APK (file:// Origin: null), LAN phones, and cross-origin clients to call /api/* routes
+    if (pathname.startsWith('/api/')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range, Authorization');
+      res.setHeader('Access-Control-Max-Age', '600');
+      if (method === 'OPTIONS') {
+        res.writeHead(204);
+        return res.end();
+      }
+    }
+
     if (method === 'GET' && pathname === '/api/health') {
       const apiKey = process.env.GEMINI_API_KEY;
       return sendJson(res, 200, {
@@ -3403,6 +3417,2000 @@ const server = http.createServer(async (req, res) => {
       }
 
       return sendJson(res, 503, { error: 'Neither local llama.cpp (:8080) nor GEMINI_API_KEY in .env is available. All offline labs still work!' });
+    }
+
+    // =========================================================================
+    // ONLINE STATUS & CROSS-DEVICE CLOUD SYNC VAULT (Zero-PII Sync Code Hash)
+    // =========================================================================
+    if (method === 'GET' && pathname === '/api/online/status') {
+      const apiKey = process.env.GEMINI_API_KEY;
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return sendJson(res, 200, {
+        ok: true,
+        geminiConfigured: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
+        osintReady: true,
+        liveFeedsReady: true,
+        cloudSyncReady: true,
+        activeMultiplayerRooms: 0,
+        checkedAt: new Date().toISOString(),
+      });
+    }
+
+    if (
+      method === 'POST' &&
+      (pathname === '/api/cloud-sync/generate' ||
+        pathname === '/api/cloud-sync/push' ||
+        pathname === '/api/cloud-sync/pull')
+    ) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const clientIp = req.socket?.remoteAddress || 'unknown';
+      if (!globalThis.__platypiPortableSyncRateMap) {
+        globalThis.__platypiPortableSyncRateMap = new Map();
+      }
+      const syncRateMap = globalThis.__platypiPortableSyncRateMap;
+      const nowMs = Date.now();
+      const recentHits = (syncRateMap.get(clientIp) || []).filter((ts) => nowMs - ts < 60_000);
+      if (recentHits.length >= 45) {
+        syncRateMap.set(clientIp, recentHits);
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Cloud sync rate limit reached. Wait a minute and retry.',
+        });
+      }
+      recentHits.push(nowMs);
+      syncRateMap.set(clientIp, recentHits);
+      if (syncRateMap.size > 500) {
+        for (const [k, v] of syncRateMap.entries()) {
+          if (v.every((ts) => nowMs - ts >= 60_000)) syncRateMap.delete(k);
+        }
+      }
+
+      const normalizeCode = (raw) =>
+        typeof raw === 'string'
+          ? raw
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9-]/g, '')
+              .replace(/-{2,}/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 64)
+          : '';
+
+      const validateCode = (raw) => {
+        if (typeof raw !== 'string' || !raw.trim()) {
+          return { valid: false, normalized: '', error: 'Enter or generate an Operator Sync Code.' };
+        }
+        const normalized = normalizeCode(raw);
+        const compact = normalized.replace(/-/g, '');
+        if (compact.length < 16) {
+          return {
+            valid: false,
+            normalized,
+            error: 'Sync Code must have at least 16 letters/digits (generate one or paste your full code).',
+          };
+        }
+        if (/^(.)\1+$/.test(compact)) {
+          return {
+            valid: false,
+            normalized,
+            error: 'Sync Code cannot consist of a single repeated character.',
+          };
+        }
+        return { valid: true, normalized };
+      };
+
+      const sanitizeDeviceLabel = (raw, fallback = 'PlatyPi Device') => {
+        if (typeof raw !== 'string') return fallback;
+        const cleaned = raw.replace(/[\r\n\t<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 48);
+        return cleaned || fallback;
+      };
+
+      const summarizeSnapshot = (snap) => {
+        const xpMap = snap && typeof snap.companionXp === 'object' && snap.companionXp ? snap.companionXp : {};
+        const xpValues = Object.values(xpMap).filter((v) => typeof v === 'number' && Number.isFinite(v));
+        const totalCompanionXp = xpValues.reduce((sum, n) => sum + Math.max(0, Math.round(n)), 0);
+        const captures = Array.isArray(snap?.captures) ? snap.captures : [];
+        const checklist = Array.isArray(snap?.checklist) ? snap.checklist : [];
+        const checklistDoneCount = checklist.filter((item) => Boolean(item && item.completed)).length;
+        const ctfPoints =
+          snap?.monthlyCtfState && typeof snap.monthlyCtfState.evolutionPoints === 'number'
+            ? Math.max(0, Math.round(snap.monthlyCtfState.evolutionPoints))
+            : 0;
+        const bondMemoryCount = snap?.cyberBondState?.bondMemories
+          ? Object.values(snap.cyberBondState.bondMemories).reduce(
+              (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+              0
+            )
+          : 0;
+        return {
+          totalCompanionXp,
+          companionCount: xpValues.length,
+          captureCount: captures.length,
+          checklistDoneCount,
+          checklistTotalCount: checklist.length,
+          ctfPoints,
+          bondMemoryCount,
+          exportedAt: typeof snap?.exportedAt === 'string' ? snap.exportedAt : new Date().toISOString(),
+        };
+      };
+
+      const cloudSyncDir = path.resolve(__dirname, '.platypi-cloud-sync');
+      const resolveSyncRecordPath = (normalizedCode) => {
+        const digest = crypto.createHash('sha256').update(`platypi-sync-v1:${normalizedCode}`).digest('hex');
+        const candidate = path.resolve(cloudSyncDir, `${digest}.json`);
+        if (!candidate.startsWith(cloudSyncDir + path.sep)) {
+          throw new Error('Invalid cloud sync path resolution.');
+        }
+        return candidate;
+      };
+
+      if (pathname === '/api/cloud-sync/generate') {
+        const rawHex = crypto.randomBytes(10).toString('hex').toUpperCase();
+        const syncCode = `PLATYPI-${rawHex.slice(0, 4)}-${rawHex.slice(4, 8)}-${rawHex.slice(8, 12)}-${rawHex.slice(12, 16)}-${rawHex.slice(16, 20)}`;
+        return sendJson(res, 200, { ok: true, syncCode });
+      }
+
+      const body = await readJsonBody(req, 640 * 1024);
+      const check = validateCode(body?.syncCode);
+      if (!check.valid) {
+        return sendJson(res, 400, { ok: false, error: check.error || 'Invalid Operator Sync Code.' });
+      }
+
+      if (pathname === '/api/cloud-sync/push') {
+        const maxPayloadBytes = 512 * 1024;
+        const rawSnapshot =
+          typeof body?.snapshotJson === 'string'
+            ? body.snapshotJson
+            : body?.snapshot && typeof body.snapshot === 'object'
+              ? JSON.stringify(body.snapshot)
+              : '';
+        if (!rawSnapshot || Buffer.byteLength(rawSnapshot, 'utf8') > maxPayloadBytes) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Workspace snapshot must be valid JSON under 512 KB.',
+          });
+        }
+        let parsedSnapshot;
+        try {
+          parsedSnapshot = JSON.parse(rawSnapshot);
+          if (!parsedSnapshot || typeof parsedSnapshot !== 'object' || Array.isArray(parsedSnapshot)) {
+            throw new Error('Snapshot must be a JSON object.');
+          }
+        } catch {
+          return sendJson(res, 400, { ok: false, error: 'Snapshot JSON could not be parsed.' });
+        }
+
+        fs.mkdirSync(cloudSyncDir, { recursive: true });
+        const recordPath = resolveSyncRecordPath(check.normalized);
+        const updatedAt = new Date().toISOString();
+        const deviceLabel = sanitizeDeviceLabel(body?.deviceLabel, 'PlatyPi Device');
+        const summary = summarizeSnapshot(parsedSnapshot);
+        const envelope = {
+          schema: 'platypi-cloud-sync-v1',
+          updatedAt,
+          deviceLabel,
+          summary,
+          snapshot: parsedSnapshot,
+        };
+        const tmpPath = `${recordPath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(envelope), 'utf8');
+        fs.renameSync(tmpPath, recordPath);
+        return sendJson(res, 200, {
+          ok: true,
+          updatedAt,
+          deviceLabel,
+          summary,
+        });
+      }
+
+      // /api/cloud-sync/pull
+      const recordPath = resolveSyncRecordPath(check.normalized);
+      if (!fs.existsSync(recordPath)) {
+        return sendJson(res, 404, {
+          ok: false,
+          error: 'No backup found yet for this Operator Sync Code. Push from your primary device first.',
+        });
+      }
+      const envelope = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+      const snapshot = envelope && typeof envelope.snapshot === 'object' ? envelope.snapshot : null;
+      if (!snapshot || Array.isArray(snapshot)) {
+        return sendJson(res, 500, { ok: false, error: 'Stored sync backup failed validation.' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        updatedAt: envelope.updatedAt || snapshot.exportedAt || new Date().toISOString(),
+        deviceLabel: sanitizeDeviceLabel(envelope.deviceLabel, 'Cloud Device'),
+        summary: summarizeSnapshot(snapshot),
+        snapshot,
+      });
+    }
+
+    // =========================================================================
+    // HARDWARE BUS DETECTION & REAL ADAPTER MODE SWITCHING (Linux + Windows)
+    // =========================================================================
+    if (
+      (method === 'GET' && (pathname === '/api/hardware/profiles' || pathname === '/api/hardware/scan')) ||
+      (method === 'POST' && pathname === '/api/hardware/auto-setup')
+    ) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const SAFE_IFACE_RE = /^[a-zA-Z0-9_-]{2,20}$/;
+      const SAFE_WIN_IFACE_RE = /^[a-zA-Z0-9 _()-]{1,64}$/;
+      const SAFE_WIN_GUID_RE = /^\{[0-9a-fA-F-]{36}\}$/;
+      const SAFE_HCI_RE = /^hci\d{1,2}$/;
+      const ALLOWED_MODES = new Set([
+        'monitor', 'managed', 'promiscuous', 'hci-up', 'passive-ble',
+        'iq-rx', 'adsb-1090', 'subghz-rx-audit', 'ble-control-link',
+        'serial-bridge', 'gnss-nmea', 'nfc-poll', 'host-ready',
+      ]);
+
+      const runHwCmd = async (cmd, args, timeoutMs = 4000) => {
+        try {
+          const { stdout, stderr } = await execFileAsync(cmd, args, {
+            timeout: timeoutMs,
+            maxBuffer: 256 * 1024,
+            shell: false,
+            windowsHide: true,
+          });
+          return { ok: true, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
+        } catch (err) {
+          return {
+            ok: false,
+            stdout: String(err?.stdout ?? ''),
+            stderr: String(err?.stderr ?? err?.message ?? ''),
+          };
+        }
+      };
+
+      const isPromiscLinux = (ifaceName) => {
+        if (process.platform !== 'linux' || !SAFE_IFACE_RE.test(ifaceName)) return false;
+        try {
+          const raw = fs.readFileSync(`/sys/class/net/${ifaceName}/flags`, 'utf8').trim();
+          const val = Number.parseInt(raw, 16);
+          return Number.isFinite(val) && (val & 0x100) !== 0;
+        } catch {
+          return false;
+        }
+      };
+
+      const parseIwDevs = (stdout) => {
+        const out = [];
+        let curPhy = 'phy0';
+        let cur = null;
+        for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+          const line = rawLine.trim();
+          const phyMatch = /^phy#(\d+)/i.exec(line);
+          if (phyMatch) {
+            curPhy = `phy${phyMatch[1]}`;
+            continue;
+          }
+          const ifMatch = /^Interface\s+([a-zA-Z0-9_-]+)/i.exec(line);
+          if (ifMatch) {
+            if (cur) out.push(cur);
+            cur = { name: ifMatch[1], phy: curPhy, type: 'managed' };
+            continue;
+          }
+          const typeMatch = /^type\s+([a-zA-Z0-9._-]+)/i.exec(line);
+          if (typeMatch && cur) {
+            cur.type = typeMatch[1].toLowerCase();
+          }
+        }
+        if (cur) out.push(cur);
+        return out;
+      };
+
+      const parseHciconfigDevs = (stdout) => {
+        const out = [];
+        let curName = null;
+        for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+          const head = /^(hci\d+):/i.exec(rawLine.trim());
+          if (head) {
+            curName = head[1].toLowerCase();
+            continue;
+          }
+          if (curName && /\bUP\b/.test(rawLine)) {
+            out.push({ name: curName, isUp: true });
+            curName = null;
+          } else if (curName && /\bDOWN\b/.test(rawLine)) {
+            out.push({ name: curName, isUp: false });
+            curName = null;
+          }
+        }
+        if (curName) out.push({ name: curName, isUp: false });
+        return out;
+      };
+
+      const findLinuxBinPortable = (binName) => {
+        if (process.platform !== 'linux') return binName;
+        if (binName === 'iw' && process.env.PLATYPI_IW_PATH) {
+          const envIw = String(process.env.PLATYPI_IW_PATH).trim();
+          if (path.basename(envIw) === 'iw' && fs.existsSync(envIw)) return envIw;
+        }
+        const candidates = [
+          `/usr/sbin/${binName}`,
+          `/sbin/${binName}`,
+          `/usr/bin/${binName}`,
+          `/bin/${binName}`,
+          `/data/data/com.termux/files/usr/bin/${binName}`,
+        ];
+        for (const p of candidates) {
+          if (fs.existsSync(p)) return p;
+        }
+        return binName;
+      };
+
+      const readLinuxSysfsWifi = () => {
+        if (process.platform !== 'linux') return [];
+        const out = [];
+        try {
+          for (const name of fs.readdirSync('/sys/class/net')) {
+            if (!SAFE_IFACE_RE.test(name)) continue;
+            if (!fs.existsSync(`/sys/class/net/${name}/wireless`) && !fs.existsSync(`/sys/class/net/${name}/phy80211`)) {
+              continue;
+            }
+            let phy = 'phy0';
+            try {
+              const p = fs.readFileSync(`/sys/class/net/${name}/phy80211/name`, 'utf8').trim();
+              if (p) phy = p;
+            } catch { /* ignore */ }
+            let type = 'managed';
+            try {
+              const arp = Number.parseInt(fs.readFileSync(`/sys/class/net/${name}/type`, 'utf8').trim(), 10);
+              if (arp === 803 || arp === 802 || arp === 801) type = 'monitor';
+              else if (isPromiscLinux(name)) type = 'promiscuous';
+            } catch { /* ignore */ }
+            out.push({ name, phy, type });
+          }
+        } catch { /* ignore */ }
+        return out;
+      };
+
+      const readLinuxWifiMode = async (ifaceName) => {
+        const iwBin = findLinuxBinPortable('iw');
+        const iwRes = await runHwCmd(iwBin, ['dev'], 2500);
+        if (iwRes.ok) {
+          const found = parseIwDevs(iwRes.stdout).find((w) => w.name === ifaceName);
+          if (found) {
+            if (found.type === 'managed' && isPromiscLinux(found.name)) return 'promiscuous';
+            return found.type;
+          }
+        }
+        const sysfsMatch = readLinuxSysfsWifi().find((w) => w.name === ifaceName);
+        return sysfsMatch ? sysfsMatch.type : null;
+      };
+
+      let winAdminChecked = null;
+      const checkIsElevated = async () => {
+        if (typeof process.getuid === 'function') return process.getuid() === 0;
+        if (process.platform !== 'win32') return false;
+        if (process.env.PLATYPI_IS_ADMIN === '1') return true;
+        if (winAdminChecked !== null) return winAdminChecked;
+        const netRes = await runHwCmd('net', ['session'], 1500);
+        winAdminChecked = netRes.ok;
+        return winAdminChecked;
+      };
+
+      const findWlanHelper = async () => {
+        if (process.platform !== 'win32') return null;
+        const envHelper = process.env.PLATYPI_WLANHELPER_PATH;
+        if (
+          envHelper &&
+          path.basename(envHelper).toLowerCase() === 'wlanhelper.exe' &&
+          fs.existsSync(envHelper)
+        ) {
+          return envHelper;
+        }
+        const windir = process.env.WINDIR || 'C:\\Windows';
+        const candidates = [
+          path.join(windir, 'System32', 'Npcap', 'wlanhelper.exe'),
+          path.join(windir, 'Sysnative', 'Npcap', 'wlanhelper.exe'),
+          path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Npcap', 'wlanhelper.exe'),
+          path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Npcap', 'wlanhelper.exe'),
+          'wlanhelper.exe',
+        ];
+        for (const candidate of candidates) {
+          if (candidate.includes('\\')) {
+            if (fs.existsSync(candidate)) return candidate;
+          } else {
+            const whereRes = await runHwCmd('where', [candidate], 1500);
+            if (whereRes.ok && whereRes.stdout.trim()) return whereRes.stdout.trim().split(/\r?\n/)[0].trim();
+          }
+        }
+        return null;
+      };
+
+      const readWindowsNetAdapters = async () => {
+        const queries = [
+          'Get-NetAdapter -Physical | Select-Object Name, InterfaceDescription, Status, PromiscuousMode, PnPDeviceID, InterfaceGuid | ConvertTo-Json -Compress',
+          'Get-NetAdapter | Select-Object Name, InterfaceDescription, Status, PnPDeviceID, InterfaceGuid | ConvertTo-Json -Compress',
+          'Get-NetAdapter -Physical | Select-Object Name, InterfaceDescription, Status | ConvertTo-Json -Compress',
+        ];
+        for (const psScript of queries) {
+          const netRes = await runHwCmd(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', psScript],
+            4500
+          );
+          if (netRes.ok && netRes.stdout.trim()) {
+            try {
+              const parsed = JSON.parse(netRes.stdout.trim());
+              const list = Array.isArray(parsed) ? parsed : [parsed];
+              if (list.length > 0) return list;
+            } catch {
+              // Try next query
+            }
+          }
+        }
+        return [];
+      };
+
+      const parseWlanHelperModeStrict = (stdout) => {
+        const cleaned = String(stdout ?? '').trim().toLowerCase();
+        if (!cleaned) return null;
+        if (/\b(error|failed|fail|cannot|not supported|unsupported|denied|access|usage|invalid|unknown)\b/.test(cleaned)) {
+          return null;
+        }
+        const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        for (const line of lines) {
+          if (line === 'monitor' || /^(?:current\s+)?mode\s*[:=]\s*monitor\b/.test(line)) return 'monitor';
+          if (
+            line === 'managed' ||
+            line === 'master' ||
+            line === 'extsta' ||
+            line === 'station' ||
+            /^(?:current\s+)?mode\s*[:=]\s*(?:managed|master|extsta|station)\b/.test(line)
+          ) {
+            return 'managed';
+          }
+          if (
+            line === 'promiscuous' ||
+            line === 'networkmonitor' ||
+            /^(?:current\s+)?mode\s*[:=]\s*(?:promiscuous|networkmonitor)\b/.test(line)
+          ) {
+            return 'promiscuous';
+          }
+        }
+        return null;
+      };
+
+      const runWlanHelper = async (helperPath, adapterName, adapterGuid, args, timeoutMs = 3500) => {
+        const targets = [];
+        if (adapterGuid && SAFE_WIN_GUID_RE.test(adapterGuid)) targets.push(adapterGuid);
+        if (SAFE_WIN_IFACE_RE.test(adapterName) && !targets.includes(adapterName)) targets.push(adapterName);
+        let lastRes = { ok: false, stdout: '', stderr: '' };
+        for (const target of targets) {
+          const res = await runHwCmd(helperPath, [target, ...args], timeoutMs);
+          lastRes = res;
+          if (res.ok && (args[0] !== 'mode' || args.length > 1 || parseWlanHelperModeStrict(res.stdout))) {
+            return res;
+          }
+        }
+        return lastRes;
+      };
+
+      const readWindowsWifiMode = async (adapterName, fallbackStatus, knownAdapters) => {
+        const helperPath = await findWlanHelper();
+        const adapters = Array.isArray(knownAdapters) ? knownAdapters : await readWindowsNetAdapters();
+        const matched = adapters.find((a) => a.Name === adapterName);
+        const adapterGuid = matched && typeof matched.InterfaceGuid === 'string' ? matched.InterfaceGuid : null;
+        if (helperPath && (SAFE_WIN_IFACE_RE.test(adapterName) || (adapterGuid && SAFE_WIN_GUID_RE.test(adapterGuid)))) {
+          const modeRes = await runWlanHelper(helperPath, adapterName, adapterGuid, ['mode'], 3000);
+          if (modeRes.ok) {
+            const parsedMode = parseWlanHelperModeStrict(modeRes.stdout);
+            if (parsedMode === 'monitor') return { mode: 'monitor', helperPath, adapterGuid };
+            if (parsedMode === 'promiscuous') return { mode: 'promiscuous', helperPath, adapterGuid };
+            if (parsedMode === 'managed') {
+              if (matched && matched.PromiscuousMode === true) {
+                return { mode: 'promiscuous', helperPath, adapterGuid };
+              }
+              return { mode: 'managed', helperPath, adapterGuid };
+            }
+          }
+        }
+        const status = matched?.Status ?? fallbackStatus;
+        if (matched && matched.PromiscuousMode === true) {
+          return { mode: 'promiscuous', helperPath, adapterGuid };
+        }
+        return {
+          mode: String(status || '').toLowerCase() === 'up' ? 'managed' : 'down',
+          helperPath,
+          adapterGuid,
+        };
+      };
+
+      const KNOWN_HW_PROFILES = [
+        { itemId: 'wifi-rtl8812au', displayName: 'Alfa AWUS036ACH', chipset: 'RTL8812AU', category: 'wifi', usbIds: ['0bda:8812', '0bda:881a', '0bda:8813'], hints: ['8812', 'awus036ach', 'rtl8812'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rtl8814au', displayName: 'Alfa AWUS1900', chipset: 'RTL8814AU', category: 'wifi', usbIds: ['0bda:8813'], hints: ['8814', 'awus1900'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rtl8821au', displayName: 'Alfa AWUS036ACS', chipset: 'RTL8821AU', category: 'wifi', usbIds: ['0bda:0811', '0bda:8811', '0bda:a811'], hints: ['8821', 'awus036acs', 'rtl8821'], defaultMode: 'monitor' },
+        { itemId: 'wifi-mt7612u', displayName: 'Alfa AWUS036ACM / Panda PAU0D', chipset: 'MT7612U', category: 'wifi', usbIds: ['0e8d:7612'], hints: ['7612', 'awus036acm', 'pau0d', 'mediatek'], defaultMode: 'monitor' },
+        { itemId: 'wifi-mt7921au', displayName: 'Panda PAU0F AXE3000 / Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)', chipset: 'MT7921AU', category: 'wifi', usbIds: ['0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060'], hints: ['mt7921', 'mt7961', '7921', '7922', '7961', 'rz608', '0e8d:7961', '0e8d:7922', '0e8d:0616', '0846:9060', 'panda', 'pau0f', 'axe3000', 'axe-3000', 'awus036axml'], defaultMode: 'monitor' },
+        { itemId: 'wifi-ar9271', displayName: 'Alfa AWUS036NHA / TL-WN722N v1', chipset: 'AR9271', category: 'wifi', usbIds: ['0cf3:9271'], hints: ['9271', 'ar9271', 'atheros', 'awus036nha', 'wn722n'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rt5370', displayName: 'Ralink RT5370 / Panda PAU05', chipset: 'RT5370', category: 'wifi', usbIds: ['148f:5370', '148f:5372'], hints: ['5370', '5372', 'ralink', 'pau05'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rtl8188eu', displayName: 'Realtek RTL8188EUS', chipset: 'RTL8188EUS', category: 'wifi', usbIds: ['0bda:8179', '2357:010c'], hints: ['8188', 'wn722n'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rtl8188fu', displayName: 'Realtek RTL8188FTV', chipset: 'RTL8188FU', category: 'wifi', usbIds: ['0bda:f179'], hints: ['f179', '8188f'], defaultMode: 'monitor' },
+        { itemId: 'wifi-mt7601u', displayName: 'MediaTek MT7601U', chipset: 'MT7601U', category: 'wifi', usbIds: ['148f:7601'], hints: ['7601', 'mt7601'], defaultMode: 'monitor' },
+        { itemId: 'wifi-rtl88x2bu', displayName: 'Realtek RTL8812BU / RTL8822BU', chipset: 'RTL88x2BU', category: 'wifi', usbIds: ['0bda:b812', '0bda:b82c', '2357:012d'], hints: ['8812bu', '8822bu', 'b812', 'archer'], defaultMode: 'monitor' },
+        { itemId: 'ble-csr40', displayName: 'CSR 4.0 Bluetooth Dongle', chipset: 'CSR8510', category: 'ble', usbIds: ['0a12:0001'], hints: ['csr', '8510', 'bluetooth'], defaultMode: 'hci-up' },
+        { itemId: 'ble-ubertooth', displayName: 'Ubertooth One', chipset: 'CC2400', category: 'ble', usbIds: ['1d50:6002'], hints: ['ubertooth', 'cc2400'], defaultMode: 'passive-ble' },
+        { itemId: 'sdr-rtlsdr', displayName: 'RTL-SDR Blog V3/V4', chipset: 'RTL2832U', category: 'sdr', usbIds: ['0bda:2838', '0bda:2832'], hints: ['2838', '2832', 'rtl-sdr', 'rtlsdr'], defaultMode: 'iq-rx' },
+        { itemId: 'sdr-hackrf', displayName: 'HackRF One', chipset: 'MAX2837/LPC4320', category: 'sdr', usbIds: ['1d50:6089'], hints: ['hackrf', '6089'], defaultMode: 'iq-rx' },
+      ];
+
+      const collectHostState = async () => {
+        let usbLines = [];
+        let pciLines = [];
+        let wifiIfaces = [];
+        let hciIfaces = [];
+        let winAdapters = [];
+        if (process.platform === 'linux') {
+          const [usbRes, pciRes, iwRes, hciRes] = await Promise.all([
+            runHwCmd('lsusb', [], 2500),
+            runHwCmd('lspci', ['-nn'], 2500),
+            runHwCmd(findLinuxBinPortable('iw'), ['dev'], 2500),
+            runHwCmd(findLinuxBinPortable('hciconfig'), [], 2500),
+          ]);
+          if (usbRes.ok) usbLines = usbRes.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 64);
+          if (pciRes.ok) pciLines = pciRes.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 48);
+          if (iwRes.ok) wifiIfaces = parseIwDevs(iwRes.stdout);
+          if (wifiIfaces.length === 0) wifiIfaces = readLinuxSysfsWifi();
+          if (hciRes.ok) hciIfaces = parseHciconfigDevs(hciRes.stdout);
+        } else if (process.platform === 'win32') {
+          const [pnpRes, adapters] = await Promise.all([
+            runHwCmd(
+              'powershell.exe',
+              [
+                '-NoProfile', '-NonInteractive', '-Command',
+                'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 48 | ForEach-Object { "$($_.Class) | $($_.FriendlyName) | $($_.InstanceId)" }',
+              ],
+              4500
+            ),
+            readWindowsNetAdapters(),
+          ]);
+          if (pnpRes.ok) {
+            for (const raw of pnpRes.stdout.split(/\r?\n/)) {
+              const line = raw.trim();
+              if (!line) continue;
+              const m = /vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/i.exec(line);
+              usbLines.push(m ? `${line} (${m[1].toLowerCase()}:${m[2].toLowerCase()})` : line);
+            }
+          }
+          winAdapters = adapters;
+        }
+        return { usbLines, pciLines, wifiIfaces, hciIfaces, winAdapters };
+      };
+
+      const findSysfsWifiByUsbIds = (usbIds, wifiIfaces) => {
+        if (process.platform !== 'linux' || !usbIds?.length || !wifiIfaces?.length) return null;
+        const set = new Set(usbIds.map((u) => u.toLowerCase()));
+        for (const w of wifiIfaces) {
+          try {
+            const p = `/sys/class/net/${w.name}/device/uevent`;
+            if (!fs.existsSync(p)) continue;
+            const text = fs.readFileSync(p, 'utf8').toLowerCase();
+            const m = /product=([0-9a-f]+)\/([0-9a-f]+)\//i.exec(text);
+            if (m && set.has(`${m[1].padStart(4, '0')}:${m[2].padStart(4, '0')}`)) return w;
+          } catch {
+            // Ignore unreadable sysfs file
+          }
+        }
+        return null;
+      };
+
+      const evaluateHwItem = async (itemSpec, hostState, requestedMode, executeModeSwitch) => {
+        const checkedAt = new Date().toISOString();
+        const platform = process.platform;
+        const isLinux = platform === 'linux';
+        const isWin = platform === 'win32';
+        const isElevated = await checkIsElevated();
+        const usbIds = Array.isArray(itemSpec.usbIds) ? itemSpec.usbIds : [];
+        const hints = Array.isArray(itemSpec.hints) ? itemSpec.hints.map((h) => h.toLowerCase()) : [];
+
+        let detected = false;
+        let detectedVia = 'none';
+        let matchedDeviceLine = null;
+        let interfaceName = null;
+        let currentMode = null;
+
+        for (const line of hostState.usbLines) {
+          const lower = line.toLowerCase();
+          if (usbIds.some((id) => lower.includes(id.toLowerCase())) || hints.some((h) => h.length >= 4 && lower.includes(h))) {
+            detected = true;
+            detectedVia = 'usb';
+            matchedDeviceLine = line;
+            break;
+          }
+        }
+        if (!detected) {
+          for (const line of hostState.pciLines) {
+            const lower = line.toLowerCase();
+            if (usbIds.some((id) => lower.includes(id.toLowerCase())) || hints.some((h) => h.length >= 4 && lower.includes(h))) {
+              detected = true;
+              detectedVia = 'pci';
+              matchedDeviceLine = line;
+              break;
+            }
+          }
+        }
+
+        if (itemSpec.category === 'wifi') {
+          if (isLinux) {
+            const sysfsMatch = findSysfsWifiByUsbIds(usbIds, hostState.wifiIfaces);
+            if (sysfsMatch) {
+              detected = true;
+              detectedVia = 'iw';
+              interfaceName = sysfsMatch.name;
+              currentMode =
+                sysfsMatch.type === 'managed' && isPromiscLinux(sysfsMatch.name)
+                  ? 'promiscuous'
+                  : sysfsMatch.type;
+              matchedDeviceLine = matchedDeviceLine || `${sysfsMatch.name} (${sysfsMatch.phy}, ${currentMode})`;
+            } else if (detected && hostState.wifiIfaces.length > 0) {
+              const cand =
+                hostState.wifiIfaces.find((w) => /^wlx/i.test(w.name)) ||
+                hostState.wifiIfaces.find((w) => w.name !== 'wlan0') ||
+                hostState.wifiIfaces[0];
+              if (cand) {
+                interfaceName = cand.name;
+                currentMode = cand.type === 'managed' && isPromiscLinux(cand.name) ? 'promiscuous' : cand.type;
+              }
+            }
+          } else if (isWin && hostState.winAdapters.length > 0) {
+            const vidSet = new Set(usbIds.map((u) => u.toLowerCase()));
+            let matchedWin = hostState.winAdapters.find((a) => {
+              const pnp = String(a.PnPDeviceID || '').toLowerCase();
+              const m = /vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/.exec(pnp);
+              if (m && vidSet.has(`${m[1]}:${m[2]}`)) return true;
+              return Array.from(vidSet).some((id) => pnp.includes(id));
+            });
+            if (!matchedWin) {
+              matchedWin = hostState.winAdapters.find((a) => {
+                const desc = `${a.Name ?? ''} ${a.InterfaceDescription ?? ''}`.toLowerCase();
+                return hints.some((h) => h.length >= 3 && desc.includes(h));
+              });
+            }
+            if (!matchedWin && detected) {
+              const wifiOnly = hostState.winAdapters.filter((a) =>
+                /(wi-?fi|wireless|802\.11|wlan|mediatek|realtek.*(?:88|81|76)|atheros|ralink|rz608)/i.test(
+                  `${a.Name ?? ''} ${a.InterfaceDescription ?? ''}`
+                )
+              );
+              const usbWifi = wifiOnly.filter((a) => /^usb\\/i.test(String(a.PnPDeviceID || '')));
+              matchedWin =
+                usbWifi.length === 1
+                  ? usbWifi[0]
+                  : wifiOnly.length === 1
+                  ? wifiOnly[0]
+                  : wifiOnly.find((a) => /wi-?fi\s*[2-9]/i.test(String(a.Name || '')));
+            }
+            if (matchedWin && matchedWin.Name) {
+              detected = true;
+              detectedVia = detectedVia === 'none' ? 'usb' : detectedVia;
+              interfaceName = matchedWin.Name;
+              const winInfo = await readWindowsWifiMode(matchedWin.Name, matchedWin.Status);
+              currentMode = winInfo.mode;
+              matchedDeviceLine = matchedDeviceLine || `${matchedWin.Name} (${matchedWin.InterfaceDescription || itemSpec.chipset})`;
+            }
+          }
+        } else if (itemSpec.category === 'ble' && detected && hostState.hciIfaces.length > 0) {
+          const hci = hostState.hciIfaces.find((h) => h.name !== 'hci0') || hostState.hciIfaces[0];
+          if (hci) {
+            interfaceName = hci.name;
+            currentMode = hci.isUp ? 'hci-up' : 'down';
+          }
+        }
+
+        const targetMode =
+          !executeModeSwitch &&
+          detected &&
+          currentMode &&
+          (currentMode === 'managed' || currentMode === 'monitor' || currentMode === 'promiscuous')
+            ? currentMode
+            : ALLOWED_MODES.has(requestedMode)
+            ? requestedMode
+            : (itemSpec.defaultMode || 'monitor');
+        let modeApplied = false;
+        let needsElevation = false;
+        const steps = [
+          {
+            id: 'detect',
+            label: 'Hardware Detection',
+            status: detected ? 'ok' : 'error',
+            detail: detected
+              ? `Device found: ${itemSpec.chipset}${matchedDeviceLine ? ` (${matchedDeviceLine})` : ''}.`
+              : `Device not found: ${itemSpec.chipset} was not physically detected on the OS bus.`,
+          },
+        ];
+
+        let modeErrorDetail = '';
+        if (detected && executeModeSwitch && itemSpec.category === 'wifi' && interfaceName) {
+          if (isLinux && SAFE_IFACE_RE.test(interfaceName)) {
+            if (!isElevated) {
+              needsElevation = true;
+              modeErrorDetail = `Root/sudo privileges are required to switch ${interfaceName} into ${targetMode} mode.`;
+              steps.push({ id: 'mode', label: 'Mode Setup', status: 'warn', detail: modeErrorDetail });
+            } else {
+              const ipBin = findLinuxBinPortable('ip');
+              const iwBin = findLinuxBinPortable('iw');
+              const nmcliBin = findLinuxBinPortable('nmcli');
+              if (targetMode === 'promiscuous') {
+                await runHwCmd(ipBin, ['link', 'set', interfaceName, 'down'], 3000);
+                const mRes = await runHwCmd(iwBin, ['dev', interfaceName, 'set', 'type', 'managed'], 3500);
+                await runHwCmd(ipBin, ['link', 'set', interfaceName, 'up'], 3000);
+                const pRes = await runHwCmd(ipBin, ['link', 'set', interfaceName, 'promisc', 'on'], 3000);
+                await runHwCmd(nmcliBin, ['device', 'set', interfaceName, 'managed', 'yes'], 2500);
+                const verified = await readLinuxWifiMode(interfaceName);
+                if (verified) currentMode = verified;
+                modeApplied = verified === 'promiscuous';
+                if (!modeApplied) {
+                  modeErrorDetail = `Could not verify promiscuous mode on ${interfaceName} (${(pRes.stderr || mRes.stderr || '').trim().slice(0, 120) || `adapter remains in ${currentMode || 'unknown'} mode`}).`;
+                }
+                steps.push({
+                  id: 'mode',
+                  label: 'Mode Setup',
+                  status: modeApplied ? 'ok' : 'error',
+                  detail: modeApplied
+                    ? `Verified ${interfaceName} is active in promiscuous mode (IFF_PROMISC).`
+                    : modeErrorDetail,
+                });
+              } else {
+                const desiredIw = targetMode === 'managed' ? 'managed' : 'monitor';
+                if (desiredIw === 'monitor') {
+                  await runHwCmd(nmcliBin, ['device', 'set', interfaceName, 'managed', 'no'], 2500);
+                }
+                await runHwCmd(ipBin, ['link', 'set', interfaceName, 'down'], 3000);
+                const setRes = await runHwCmd(iwBin, ['dev', interfaceName, 'set', 'type', desiredIw], 3500);
+                await runHwCmd(ipBin, ['link', 'set', interfaceName, 'promisc', 'off'], 2500);
+                await runHwCmd(ipBin, ['link', 'set', interfaceName, 'up'], 3000);
+                if (desiredIw === 'managed') {
+                  await runHwCmd(nmcliBin, ['device', 'set', interfaceName, 'managed', 'yes'], 2500);
+                }
+                const verified = await readLinuxWifiMode(interfaceName);
+                if (verified) currentMode = verified;
+                modeApplied = verified === desiredIw;
+                if (!modeApplied) {
+                  modeErrorDetail = `Could not verify ${desiredIw} mode on ${interfaceName} (${setRes.stderr.trim().slice(0, 120) || `adapter remains in ${currentMode || 'unknown'} mode`}).`;
+                }
+                steps.push({
+                  id: 'mode',
+                  label: 'Mode Setup',
+                  status: modeApplied ? 'ok' : 'error',
+                  detail: modeApplied
+                    ? `Verified ${interfaceName} is active in ${desiredIw === 'managed' ? 'regular (managed)' : desiredIw} mode.`
+                    : modeErrorDetail,
+                });
+              }
+            }
+          } else if (isWin && SAFE_WIN_IFACE_RE.test(interfaceName)) {
+            const winInfoBefore = await readWindowsWifiMode(interfaceName, null, hostState.winAdapters);
+            const winGuid = winInfoBefore.adapterGuid;
+            if (targetMode === 'managed') {
+              let swOut = '';
+              if (winInfoBefore.helperPath) {
+                const swRes = await runWlanHelper(winInfoBefore.helperPath, interfaceName, winGuid, ['mode', 'managed'], 4000);
+                swOut = `${swRes.stderr || ''} ${swRes.stdout || ''}`.trim().slice(0, 140);
+              }
+              if (winInfoBefore.mode === 'down') {
+                await runHwCmd(
+                  'powershell.exe',
+                  ['-NoProfile', '-NonInteractive', '-Command', `Enable-NetAdapter -Name '${interfaceName.replace(/'/g, "''")}' -Confirm:$false`],
+                  4000
+                );
+              }
+              const after = await readWindowsWifiMode(interfaceName, null);
+              currentMode = after.mode;
+              modeApplied = after.mode === 'managed';
+              if (!modeApplied) {
+                needsElevation = !isElevated;
+                modeErrorDetail = `Could not switch "${interfaceName}" to Regular (Managed) mode — adapter remains in ${after.mode || 'unknown'} mode${swOut ? ` (${swOut})` : isElevated ? ' (Windows driver refused mode switch).' : '. Relaunch RUN-PLATYPI-LIVE.bat and accept the Administrator prompt.'}`;
+              }
+              steps.push({
+                id: 'mode',
+                label: 'Mode Setup',
+                status: modeApplied ? 'ok' : 'error',
+                detail: modeApplied ? `Verified "${interfaceName}" is active in regular (managed) mode.` : modeErrorDetail,
+              });
+            } else if (targetMode === 'monitor') {
+              if (!winInfoBefore.helperPath) {
+                needsElevation = !isElevated;
+                modeErrorDetail = 'Npcap wlanhelper.exe not found. Install Npcap with 802.11 raw/monitor support (as Administrator) or pass the USB adapter into WSL2/Linux for monitor mode.';
+                steps.push({ id: 'mode', label: 'Mode Setup', status: 'error', detail: modeErrorDetail });
+              } else {
+                const swRes = await runWlanHelper(winInfoBefore.helperPath, interfaceName, winGuid, ['mode', 'monitor'], 4000);
+                const after = await readWindowsWifiMode(interfaceName, null);
+                currentMode = after.mode;
+                modeApplied = after.mode === 'monitor';
+                if (!modeApplied) {
+                  const privBlocked = /access|denied|admin|priv/i.test(swRes.stderr + swRes.stdout);
+                  needsElevation = !isElevated || privBlocked;
+                  modeErrorDetail = isElevated
+                    ? `Windows driver for "${interfaceName}" stayed in ${after.mode || 'unknown'} mode (${(swRes.stderr || swRes.stdout).trim().slice(0, 140) || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WSL2 usbipd-win'}).`
+                    : `Administrator rights required to switch "${interfaceName}" into monitor mode (${(swRes.stderr || swRes.stdout).trim().slice(0, 140) || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`;
+                }
+                steps.push({
+                  id: 'mode',
+                  label: 'Mode Setup',
+                  status: modeApplied ? 'ok' : 'error',
+                  detail: modeApplied
+                    ? `Verified "${interfaceName}" is active in monitor mode via Npcap.`
+                    : modeErrorDetail,
+                });
+              }
+            } else if (targetMode === 'promiscuous') {
+              if (winInfoBefore.helperPath && winInfoBefore.mode === 'monitor') {
+                await runWlanHelper(winInfoBefore.helperPath, interfaceName, winGuid, ['mode', 'managed'], 4000);
+              }
+              const after = await readWindowsWifiMode(interfaceName, null);
+              currentMode = after.mode;
+              modeApplied = after.mode === 'promiscuous';
+              if (!modeApplied) {
+                needsElevation = !isElevated;
+                modeErrorDetail =
+                  winInfoBefore.mode === 'monitor' && after.mode === 'managed'
+                    ? `Exited monitor mode on "${interfaceName}" into Regular (managed). Windows NDIS enables promiscuous capture per-session inside Packet Viewer / Wireshark (Npcap).`
+                    : `Windows does not persist standalone IFF_PROMISC on "${interfaceName}" outside an active capture. Open Packet Viewer or Wireshark to capture in promiscuous mode via Npcap.`;
+                steps.push({ id: 'mode', label: 'Mode Setup', status: 'warn', detail: modeErrorDetail });
+              } else {
+                steps.push({
+                  id: 'mode',
+                  label: 'Mode Setup',
+                  status: 'ok',
+                  detail: `Verified "${interfaceName}" has PromiscuousMode active.`,
+                });
+              }
+            }
+          }
+        } else if (detected && executeModeSwitch && itemSpec.category === 'ble' && interfaceName && isLinux && SAFE_HCI_RE.test(interfaceName)) {
+          if (!isElevated) {
+            needsElevation = true;
+            modeErrorDetail = `Root/sudo privileges are required to switch ${interfaceName}.`;
+            steps.push({ id: 'mode', label: 'Mode Setup', status: 'warn', detail: modeErrorDetail });
+          } else {
+            await runHwCmd(findLinuxBinPortable('rfkill'), ['unblock', 'bluetooth'], 2500);
+            const upRes = await runHwCmd(findLinuxBinPortable('hciconfig'), [interfaceName, 'up'], 2500);
+            if (upRes.ok) {
+              currentMode = targetMode;
+              modeApplied = true;
+              steps.push({ id: 'mode', label: 'Mode Setup', status: 'ok', detail: `Activated ${interfaceName} for ${targetMode}.` });
+            } else {
+              modeErrorDetail = `Unable to activate ${interfaceName}.`;
+              steps.push({ id: 'mode', label: 'Mode Setup', status: 'error', detail: modeErrorDetail });
+            }
+          }
+        } else if (detected && executeModeSwitch && itemSpec.category === 'wifi' && !interfaceName) {
+          modeErrorDetail = isWin
+            ? `Detected ${itemSpec.chipset} on USB, but no Windows Wi-Fi interface matched it. Check Device Manager for driver status, run PlatyPi as Administrator, and click Re-Scan.`
+            : `Detected ${itemSpec.chipset} on USB, but no Linux wireless interface (wlan*) was bound yet. Check driver/lsmod and click Re-Scan.`;
+          steps.push({ id: 'mode', label: 'Mode Setup', status: 'error', detail: modeErrorDetail });
+        } else if (!detected) {
+          steps.push({ id: 'mode', label: 'Mode Setup', status: 'skipped', detail: 'Skipped — device not found on OS bus.' });
+        }
+
+        const state = !detected
+          ? 'not-detected'
+          : modeApplied
+            ? 'detected-ready'
+            : needsElevation
+              ? 'needs-privilege'
+              : modeErrorDetail
+                ? 'error'
+                : 'detected-ready';
+
+        const message = !detected
+          ? `Device not found — ${itemSpec.chipset} was not physically detected by the OS.`
+          : modeApplied
+            ? `Device connected — ${itemSpec.chipset}${interfaceName ? ` (${interfaceName})` : ''} verified in ${currentMode || targetMode} mode.`
+            : modeErrorDetail || `Device found — ${itemSpec.chipset}${interfaceName ? ` (${interfaceName})` : ''} detected in ${currentMode || 'unknown'} mode.`;
+
+        steps.push({
+          id: 'verify',
+          label: 'Readiness Check',
+          status: detected && modeApplied ? 'ok' : detected ? (modeErrorDetail ? 'error' : 'warn') : 'error',
+          detail: message,
+        });
+
+        const modeCmdPreview = isWin
+          ? (interfaceName ? `wlanhelper "${interfaceName}" mode ${targetMode === 'managed' ? 'managed' : 'monitor'}` : 'Get-NetAdapter -Physical')
+          : targetMode === 'promiscuous'
+            ? `sudo ip link set ${interfaceName || 'wlan1'} down && sudo iw dev ${interfaceName || 'wlan1'} set type managed && sudo ip link set ${interfaceName || 'wlan1'} up && sudo ip link set ${interfaceName || 'wlan1'} promisc on`
+            : `sudo ip link set ${interfaceName || 'wlan1'} down && sudo iw dev ${interfaceName || 'wlan1'} set type ${targetMode === 'managed' ? 'managed' : 'monitor'} && sudo ip link set ${interfaceName || 'wlan1'} up`;
+
+        return {
+          ok: true,
+          itemId: itemSpec.itemId,
+          displayName: itemSpec.displayName,
+          chipset: itemSpec.chipset,
+          category: itemSpec.category,
+          state,
+          detected,
+          detectedVia,
+          matchedDeviceLine,
+          interfaceName,
+          currentMode,
+          targetMode,
+          targetModeLabel: targetMode === 'managed' ? 'Regular' : targetMode.charAt(0).toUpperCase() + targetMode.slice(1),
+          modeApplied,
+          needsElevation,
+          driverStatus: detected ? 'installed' : 'unknown',
+          needsDriverConfirmation: false,
+          driverInstallPlan: null,
+          hostPlatform: platform,
+          hostSupportsDirectUsb: isLinux || isWin,
+          isElevated,
+          message,
+          steps,
+          setupScriptFilename: `platypi-setup-${itemSpec.itemId}.${isWin ? 'ps1' : 'sh'}`,
+          setupScriptContent: isWin ? `# PlatyPi Windows setup for ${itemSpec.displayName}\n${modeCmdPreview}\n` : `#!/bin/bash\n# PlatyPi setup for ${itemSpec.displayName}\n${modeCmdPreview}\n`,
+          modeCommandPreview: modeCmdPreview,
+          checkedAt,
+        };
+      };
+
+      if (method === 'GET' && pathname === '/api/hardware/profiles') {
+        return sendJson(res, 200, { ok: true, profiles: KNOWN_HW_PROFILES });
+      }
+
+      if (method === 'GET' && pathname === '/api/hardware/scan') {
+        const hostState = await collectHostState();
+        const attached = [];
+        const seenWifiIfaces = new Set();
+
+        for (const prof of KNOWN_HW_PROFILES) {
+          const evaluated = await evaluateHwItem(prof, hostState, prof.defaultMode, false);
+          if (evaluated.detected) {
+            if (evaluated.interfaceName && prof.category === 'wifi') seenWifiIfaces.add(evaluated.interfaceName);
+            attached.push(evaluated);
+          }
+        }
+
+        // Also expose unmatched physical Windows Wi-Fi adapters or Linux external wlan1+/wlx* interfaces
+        if (process.platform === 'linux') {
+          for (const w of hostState.wifiIfaces) {
+            if (seenWifiIfaces.has(w.name) || w.name === 'wlan0') continue;
+            const currentMode = w.type === 'managed' && isPromiscLinux(w.name) ? 'promiscuous' : w.type;
+            attached.push({
+              ok: true,
+              itemId: `ext-wifi-${w.name.toLowerCase().replace(/[^a-z0-9_-]/g, '')}`,
+              displayName: `External Wi-Fi Adapter (${w.name})`,
+              chipset: w.phy,
+              category: 'wifi',
+              state: 'detected-ready',
+              detected: true,
+              detectedVia: 'iw',
+              matchedDeviceLine: `${w.name} (${w.phy}, ${currentMode})`,
+              interfaceName: w.name,
+              currentMode,
+              targetMode: 'monitor',
+              targetModeLabel: 'Monitor',
+              modeApplied: false,
+              needsElevation: typeof process.getuid === 'function' ? process.getuid() !== 0 : false,
+              driverStatus: 'installed',
+              needsDriverConfirmation: false,
+              driverInstallPlan: null,
+              hostPlatform: 'linux',
+              hostSupportsDirectUsb: true,
+              isElevated: typeof process.getuid === 'function' ? process.getuid() === 0 : false,
+              message: `Device found — ${w.name} currently in ${currentMode} mode.`,
+              steps: [{ id: 'detect', label: 'Hardware Detection', status: 'ok', detail: `Detected ${w.name} (${w.phy}) in ${currentMode} mode.` }],
+              setupScriptFilename: `platypi-setup-${w.name}.sh`,
+              setupScriptContent: `#!/bin/bash\nsudo ip link set ${w.name} down && sudo iw dev ${w.name} set type monitor && sudo ip link set ${w.name} up\n`,
+              modeCommandPreview: `sudo iw dev ${w.name} info`,
+              checkedAt: new Date().toISOString(),
+              isUnlistedExternal: true,
+            });
+          }
+        } else if (process.platform === 'win32') {
+          for (const a of hostState.winAdapters) {
+            const desc = `${a.Name ?? ''} ${a.InterfaceDescription ?? ''}`.toLowerCase();
+            if (!/(wi-?fi|wireless|802\.11|wlan)/i.test(desc)) continue;
+            if (!a.Name || seenWifiIfaces.has(a.Name)) continue;
+            const winInfo = await readWindowsWifiMode(a.Name, a.Status);
+            const dynId = `ext-wifi-${a.Name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}`;
+            attached.push({
+              ok: true,
+              itemId: dynId,
+              displayName: a.InterfaceDescription || a.Name,
+              chipset: a.InterfaceDescription || 'Wi-Fi Adapter',
+              category: 'wifi',
+              state: 'detected-ready',
+              detected: true,
+              detectedVia: 'usb',
+              matchedDeviceLine: `${a.Name} (${a.InterfaceDescription || 'Wi-Fi'})`,
+              interfaceName: a.Name,
+              currentMode: winInfo.mode,
+              targetMode: winInfo.mode === 'monitor' ? 'monitor' : 'managed',
+              targetModeLabel: winInfo.mode === 'monitor' ? 'Monitor' : 'Regular',
+              modeApplied: false,
+              needsElevation: false,
+              driverStatus: 'installed',
+              needsDriverConfirmation: false,
+              driverInstallPlan: null,
+              hostPlatform: 'win32',
+              hostSupportsDirectUsb: true,
+              isElevated: false,
+              message: `Device found — ${a.Name} currently in ${winInfo.mode} mode.`,
+              steps: [{ id: 'detect', label: 'Hardware Detection', status: 'ok', detail: `Detected Windows adapter "${a.Name}" (${winInfo.mode}).` }],
+              setupScriptFilename: `platypi-setup-${dynId}.ps1`,
+              setupScriptContent: `# ${a.InterfaceDescription || a.Name}\nwlanhelper "${a.Name}" mode monitor\n`,
+              modeCommandPreview: `wlanhelper "${a.Name}" mode monitor`,
+              checkedAt: new Date().toISOString(),
+              isUnlistedExternal: true,
+            });
+          }
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          attached,
+          count: attached.length,
+          scannedAt: new Date().toISOString(),
+        });
+      }
+
+      // POST /api/hardware/auto-setup
+      const body = await readJsonBody(req, 64 * 1024);
+      const rawItemId = typeof body?.itemId === 'string' ? body.itemId.trim().slice(0, 80) : '';
+      if (!rawItemId || !/^[a-zA-Z0-9_-]{2,80}$/.test(rawItemId)) {
+        return sendJson(res, 400, { ok: false, error: 'Valid hardware itemId is required.' });
+      }
+      const hostState = await collectHostState();
+      const matchedProfile = KNOWN_HW_PROFILES.find((p) => p.itemId === rawItemId);
+      const spec = matchedProfile || {
+        itemId: rawItemId,
+        displayName: typeof body?.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : rawItemId,
+        chipset: typeof body?.chipset === 'string' && body.chipset.trim() ? body.chipset.trim().slice(0, 80) : 'Generic',
+        category: ['wifi', 'ble', 'sdr', 'mcu', 'gps'].includes(body?.category) ? body.category : 'wifi',
+        usbIds: [],
+        hints: [String(body?.chipset || '').trim(), String(body?.name || '').trim()].filter((s) => s.length >= 3),
+        defaultMode: body?.category === 'ble' ? 'hci-up' : 'monitor',
+      };
+      const result = await evaluateHwItem(
+        spec,
+        hostState,
+        typeof body?.requestedMode === 'string' ? body.requestedMode.trim() : spec.defaultMode,
+        body?.executeModeSwitch !== false
+      );
+      return sendJson(res, 200, result);
+    }
+
+    // =========================================================================
+    // HEXSTRIKE & GOTCHI LIVE TOOL EXECUTOR (Zero-dep, SSRF-safe, allowlisted)
+    // =========================================================================
+    if (method === 'POST' && pathname === '/api/gotchi/execute-tool') {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const clientIp = req.socket?.remoteAddress || 'unknown';
+      if (!globalThis.__platypiPortableToolRateMap) {
+        globalThis.__platypiPortableToolRateMap = new Map();
+      }
+      const toolRateMap = globalThis.__platypiPortableToolRateMap;
+      const nowMs = Date.now();
+      const recentHits = (toolRateMap.get(clientIp) || []).filter((ts) => nowMs - ts < 60_000);
+      if (recentHits.length >= 30) {
+        toolRateMap.set(clientIp, recentHits);
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Rate limit reached (30 live checks per minute). Wait a moment and retry.',
+        });
+      }
+      recentHits.push(nowMs);
+      toolRateMap.set(clientIp, recentHits);
+
+      const body = await readJsonBody(req, 64 * 1024);
+      const toolName =
+        typeof body?.toolName === 'string' && body.toolName.trim()
+          ? body.toolName.trim().slice(0, 120)
+          : 'Gotchi Live Check';
+      const mcpCommand =
+        typeof body?.mcpCommand === 'string' ? body.mcpCommand.trim().slice(0, 120) : '';
+      const category =
+        typeof body?.category === 'string' ? body.category.trim().slice(0, 48) : '';
+      const rawTarget =
+        typeof body?.target === 'string' ? body.target.trim().slice(0, 512) : '';
+      const requestedKind = typeof body?.kind === 'string' ? body.kind.trim() : '';
+
+      const allowedKinds = new Set([
+        'http-posture',
+        'dns-rdap',
+        'cidr-topology',
+        'host-wireless',
+        'host-packet',
+        'binary-check',
+      ]);
+      const classifyKind = () => {
+        const combined = `${toolName} ${mcpCommand} ${category}`.toLowerCase();
+        if (/http|header|csp|hsts|cors|curl|burp|zap|nikto|httpx|whatweb|nuclei|wpscan|security\.txt|web|bounty|owasp|api/.test(combined)) {
+          return 'http-posture';
+        }
+        if (/dns|rdap|whois|dmarc|spf|dkim|amass|subfinder|harvester|shodan|censys|osint|recon|crt\.sh|asn|subdomain/.test(combined)) {
+          return 'dns-rdap';
+        }
+        if (/subnet|cidr|vlan|topology|ipcalc|routing|netcalc/.test(combined)) {
+          return 'cidr-topology';
+        }
+        if (/wifi|wi-fi|wlan|ble|bluetooth|bluez|btmon|ubertooth|sdr|hackrf|rtl_433|kismet|aircrack|wireless|rf|sub-ghz|lora|biscuit|meshtastic/.test(combined)) {
+          return 'host-wireless';
+        }
+        if (/wireshark|tshark|tcpdump|pcap|suricata|zeek|packet/.test(combined)) {
+          return 'host-packet';
+        }
+        return 'binary-check';
+      };
+      const kind = allowedKinds.has(requestedKind) ? requestedKind : classifyKind();
+      const startedAt = Date.now();
+      const executedAt = new Date().toISOString();
+
+      const finishTool = (payload) => {
+        const result = {
+          ...payload,
+          kind,
+          toolName,
+          mcpCommand,
+          target: rawTarget,
+          latencyMs: Date.now() - startedAt,
+          executedAt,
+        };
+        return sendJson(res, 200, { ok: result.ok, result });
+      };
+
+      const findBinOnPath = async (bin) => {
+        if (!/^[a-zA-Z0-9._-]+$/.test(bin)) return null;
+        try {
+          const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
+          const { stdout } = await execFileAsync(cmd, [bin], {
+            timeout: 3000,
+            windowsHide: true,
+            shell: false,
+          });
+          const first = String(stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+          return first || null;
+        } catch {
+          return null;
+        }
+      };
+
+      const SAFE_BINS = {
+        nmap: 'nmap', tshark: 'tshark', tcpdump: 'tcpdump', wireshark: 'wireshark',
+        openssl: 'openssl', curl: 'curl', dig: 'dig', whois: 'whois', nikto: 'nikto',
+        ffuf: 'ffuf', httpx: 'httpx', subfinder: 'subfinder', amass: 'amass',
+        sqlmap: 'sqlmap', john: 'john', hashcat: 'hashcat', binwalk: 'binwalk',
+        ghidra: 'ghidra', radare2: 'radare2', r2: 'r2', yara: 'yara', volatility: 'vol',
+        aircrack: 'aircrack-ng', 'aircrack-ng': 'aircrack-ng', kismet: 'kismet',
+        rtl_433: 'rtl_433', suricata: 'suricata', zeek: 'zeek', python3: 'python3',
+        git: 'git', semgrep: 'semgrep', trivy: 'trivy', nuclei: 'nuclei',
+        gobuster: 'gobuster', dirsearch: 'dirsearch', wpscan: 'wpscan',
+        masscan: 'masscan', bettercap: 'bettercap', bluetoothctl: 'bluetoothctl', btmon: 'btmon',
+      };
+      const resolveProbeBin = () => {
+        const toks = `${mcpCommand} ${toolName}`.toLowerCase().split(/[^a-z0-9_-]+/).filter(Boolean);
+        for (const t of toks) {
+          if (Object.prototype.hasOwnProperty.call(SAFE_BINS, t)) return SAFE_BINS[t];
+        }
+        return null;
+      };
+
+      const isPrivateOrReservedIp = (ip) => {
+        if (net.isIPv4(ip)) {
+          const p = ip.split('.').map(Number);
+          if (p[0] === 0 || p[0] === 10 || p[0] === 127) return true;
+          if (p[0] === 169 && p[1] === 254) return true;
+          if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+          if (p[0] === 192 && p[1] === 168) return true;
+          if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true;
+          if (p[0] >= 224) return true;
+          return false;
+        }
+        if (net.isIPv6(ip)) {
+          const lower = ip.toLowerCase();
+          if (lower === '::1' || lower === '::' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+            return true;
+          }
+          if (lower.startsWith('::ffff:')) {
+            return isPrivateOrReservedIp(lower.slice(7));
+          }
+        }
+        return false;
+      };
+
+      // 1. CIDR Topology
+      if (kind === 'cidr-topology') {
+        const targetStr = (rawTarget || '192.168.1.0/24').trim();
+        const m = targetStr.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?:\/(\d{1,2}))?$/);
+        if (!m) {
+          return finishTool({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `Invalid CIDR target "${targetStr}". Enter an IPv4 CIDR like 192.168.1.0/24.`,
+            summary: 'Invalid IPv4 CIDR.',
+          });
+        }
+        const octets = m[1].split('.').map(Number);
+        const prefix = m[2] !== undefined ? Number(m[2]) : 24;
+        if (octets.some((n) => n < 0 || n > 255) || prefix < 0 || prefix > 32) {
+          return finishTool({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `Invalid IPv4 address or prefix "${targetStr}".`,
+            summary: 'Invalid IPv4 address or prefix.',
+          });
+        }
+        const ipU = (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0);
+        const maskU = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+        const netU = (ipU & maskU) >>> 0;
+        const bcastU = (netU | (~maskU >>> 0)) >>> 0;
+        const toIp = (u) => [(u >>> 24) & 255, (u >>> 16) & 255, (u >>> 8) & 255, u & 255].join('.');
+        const total = Math.pow(2, 32 - prefix);
+        const usable = prefix === 32 ? 1 : prefix === 31 ? 2 : Math.max(0, total - 2);
+        const firstU = prefix >= 31 ? netU : (netU + 1) >>> 0;
+        const lastU = prefix >= 31 ? bcastU : (bcastU - 1) >>> 0;
+        return finishTool({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: [
+            `[LIVE CIDR CALC] ${toIp(netU)}/${prefix}`,
+            `Netmask:           ${toIp(maskU)} (/${prefix})`,
+            `Network Address:   ${toIp(netU)}`,
+            `Broadcast Address: ${toIp(bcastU)}`,
+            `Usable Range:      ${toIp(firstU)} – ${toIp(lastU)}`,
+            `Total Addresses:   ${total.toLocaleString()}`,
+            `Usable Hosts:      ${usable.toLocaleString()}`,
+          ].join('\n'),
+          summary: `${toIp(netU)}/${prefix}: ${usable.toLocaleString()} usable hosts (${toIp(firstU)} – ${toIp(lastU)}).`,
+        });
+      }
+
+      // 2. DNS Recon
+      if (kind === 'dns-rdap') {
+        const cleanedHost = rawTarget.trim().replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].toLowerCase();
+        if (!cleanedHost || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]+)+$/.test(cleanedHost)) {
+          return finishTool({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `Enter a valid public domain name for live DNS lookup (received: "${rawTarget || '(empty)'}").`,
+            summary: 'Invalid domain name.',
+          });
+        }
+        if (cleanedHost.endsWith('.local') || cleanedHost.endsWith('.internal')) {
+          return finishTool({
+            ok: false,
+            mode: 'unavailable',
+            exitCode: null,
+            stdout: `Domain "${cleanedHost}" is local/internal and has no public DNS records.`,
+            summary: 'Local domains cannot be resolved via public DNS.',
+          });
+        }
+        const [aRecs, aaaaRecs, mxRecs, nsRecs, txtRecs, dmarcRecs] = await Promise.all([
+          dns.resolve4(cleanedHost).catch(() => []),
+          dns.resolve6(cleanedHost).catch(() => []),
+          dns.resolveMx(cleanedHost).catch(() => []),
+          dns.resolveNs(cleanedHost).catch(() => []),
+          dns.resolveTxt(cleanedHost).catch(() => []),
+          dns.resolveTxt(`_dmarc.${cleanedHost}`).catch(() => []),
+        ]);
+        const flatTxt = txtRecs.map((c) => c.join(''));
+        const spf = flatTxt.find((t) => t.toLowerCase().startsWith('v=spf1')) || null;
+        const dmarc = dmarcRecs.map((c) => c.join('')).find((t) => t.toLowerCase().startsWith('v=dmarc1')) || null;
+        const total = aRecs.length + aaaaRecs.length + mxRecs.length + nsRecs.length + flatTxt.length + (dmarc ? 1 : 0);
+        return finishTool({
+          ok: total > 0,
+          mode: total > 0 ? 'live' : 'unavailable',
+          exitCode: total > 0 ? 0 : 1,
+          stdout: [
+            `[LIVE DNS RECON] ${cleanedHost}`,
+            `A Records:    ${aRecs.length ? aRecs.join(', ') : '(none)'}`,
+            `AAAA Records: ${aaaaRecs.length ? aaaaRecs.join(', ') : '(none)'}`,
+            `NS Records:   ${nsRecs.length ? nsRecs.join(', ') : '(none)'}`,
+            `MX Records:   ${mxRecs.length ? mxRecs.sort((a, b) => a.priority - b.priority).map((m) => `${m.priority} ${m.exchange}`).join(', ') : '(none)'}`,
+            `SPF Policy:   ${spf || '(missing)'}`,
+            `DMARC Policy: ${dmarc || '(missing)'}`,
+          ].join('\n'),
+          summary: total > 0
+            ? `Live DNS resolved ${aRecs.length} A, ${mxRecs.length} MX, ${nsRecs.length} NS records for ${cleanedHost}.`
+            : `No public DNS records returned for ${cleanedHost}.`,
+        });
+      }
+
+      // 3. Passive HTTP Header Posture Check (SSRF-protected)
+      if (kind === 'http-posture') {
+        const candidateUrl = /^https?:\/\//i.test(rawTarget) ? rawTarget : (rawTarget ? `https://${rawTarget}` : '');
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(candidateUrl);
+        } catch {
+          parsedUrl = null;
+        }
+        const probeBin = resolveProbeBin();
+        if (!parsedUrl || (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') || parsedUrl.username || parsedUrl.password || net.isIP(parsedUrl.hostname)) {
+          const foundPath = probeBin ? await findBinOnPath(probeBin) : null;
+          return finishTool({
+            ok: false,
+            mode: 'unavailable',
+            exitCode: null,
+            stdout: [
+              `Target "${rawTarget || '(empty)'}" cannot be checked remotely (enter a public https:// domain name).`,
+              probeBin ? `Local binary check (${probeBin}): ${foundPath ? `Installed at ${foundPath}` : 'Not installed on this host'}` : '',
+            ].filter(Boolean).join('\n'),
+            summary: 'Enter a public https:// domain for passive HTTP posture checking.',
+            binaryStatus: probeBin ? { binary: probeBin, installed: Boolean(foundPath), path: foundPath } : undefined,
+          });
+        }
+        const resolvedAddrs = await dns.lookup(parsedUrl.hostname, { all: true }).catch(() => []);
+        const publicAddrs = resolvedAddrs.filter((a) => !isPrivateOrReservedIp(a.address));
+        if (!publicAddrs.length) {
+          return finishTool({
+            ok: false,
+            mode: 'unavailable',
+            exitCode: null,
+            stdout: `Target "${parsedUrl.hostname}" did not resolve to a public IP address (private/local hosts blocked for safety).`,
+            summary: 'Target blocked or unresolvable.',
+          });
+        }
+        const pinnedIp = publicAddrs[0].address;
+        const pinnedFamily = publicAddrs[0].family;
+        const transport = parsedUrl.protocol === 'https:' ? https : http;
+        const headerResult = await new Promise((resolve) => {
+          const reqOut = transport.request(
+            {
+              protocol: parsedUrl.protocol,
+              hostname: parsedUrl.hostname,
+              port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
+              path: `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`,
+              method: 'GET',
+              timeout: 6000,
+              headers: { 'User-Agent': 'PlatyPi-Portable-Passive-Check/1.1', Accept: 'text/html,*/*' },
+              lookup: (_host, _opts, cb) => cb(null, pinnedIp, pinnedFamily),
+            },
+            (resp) => {
+              resp.resume();
+              resolve({ ok: true, statusCode: resp.statusCode || 0, statusText: resp.statusMessage || '', headers: resp.headers });
+            }
+          );
+          reqOut.on('timeout', () => { reqOut.destroy(); resolve({ ok: false, error: 'Request timed out (6s).' }); });
+          reqOut.on('error', (err) => resolve({ ok: false, error: err.message || 'Connection failed.' }));
+          reqOut.end();
+        });
+        if (!headerResult.ok) {
+          return finishTool({
+            ok: false,
+            mode: 'error',
+            exitCode: 1,
+            stdout: `HTTP check failed for ${parsedUrl.toString()}: ${headerResult.error}`,
+            summary: headerResult.error,
+          });
+        }
+        const h = headerResult.headers || {};
+        const important = ['strict-transport-security', 'content-security-policy', 'x-frame-options', 'x-content-type-options', 'referrer-policy', 'permissions-policy'];
+        const missing = important.filter((k) => !h[k]);
+        const headerLines = Object.entries(h).slice(0, 18).map(([k, v]) => `  ${k}: ${Array.isArray(v) ? v.join('; ') : String(v)}`);
+        return finishTool({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: [
+            `[LIVE HTTP CHECK] GET ${parsedUrl.toString()}`,
+            `Status: HTTP ${headerResult.statusCode} ${headerResult.statusText}`,
+            `Pinned IP: ${pinnedIp}`,
+            `Missing Recommended Security Headers: ${missing.length ? missing.join(', ') : 'None'}`,
+            '',
+            'Live Response Headers:',
+            ...headerLines,
+          ].join('\n'),
+          summary: `HTTP ${headerResult.statusCode} on ${parsedUrl.hostname} — ${missing.length} security header(s) missing.`,
+        });
+      }
+
+      // 4. Host Wireless / Packet Interface & Binary Inventory
+      if (kind === 'host-wireless' || kind === 'host-packet') {
+        const interfaces = os.networkInterfaces();
+        const ifaceLines = [];
+        for (const [name, list] of Object.entries(interfaces)) {
+          if (!list) continue;
+          const ipv4s = list.filter((e) => e.family === 'IPv4').map((e) => `${e.address}/${e.netmask}`);
+          const mac = list.find((e) => e.mac && e.mac !== '00:00:00:00:00:00')?.mac || 'n/a';
+          ifaceLines.push(`  - ${name} (MAC: ${mac}) ${ipv4s.join(', ') || '(no IPv4)'}`);
+        }
+        const bins = kind === 'host-wireless'
+          ? ['iw', 'nmcli', 'aircrack-ng', 'kismet', 'bluetoothctl', 'btmon', 'rtl_433', 'ubertooth-rx']
+          : ['tshark', 'tcpdump', 'wireshark', 'suricata', 'zeek'];
+        const binResults = await Promise.all(bins.map(async (bin) => {
+          const foundPath = await findBinOnPath(bin);
+          return { bin, installed: Boolean(foundPath), path: foundPath };
+        }));
+        const installedCount = binResults.filter((b) => b.installed).length;
+        return finishTool({
+          ok: true,
+          mode: 'live',
+          exitCode: 0,
+          stdout: [
+            `[LIVE HOST ${kind === 'host-wireless' ? 'WIRELESS/RF' : 'PACKET'} INVENTORY] ${os.hostname()} (${os.platform()}/${os.arch()})`,
+            'Active Network Interfaces:',
+            ...(ifaceLines.length ? ifaceLines : ['  (no network interfaces reported)']),
+            '',
+            'Installed Host CLI Tools:',
+            ...binResults.map((b) => `  - ${b.bin}: ${b.installed ? `AVAILABLE (${b.path})` : 'not installed on this host'}`),
+          ].join('\n'),
+          summary: `Scanned ${ifaceLines.length} real host interface(s) on ${os.hostname()}; ${installedCount}/${bins.length} CLI tools installed.`,
+        });
+      }
+
+      // 5. Allowlisted Binary Presence Check
+      const probeBin = resolveProbeBin();
+      if (!probeBin) {
+        return finishTool({
+          ok: false,
+          mode: 'unavailable',
+          exitCode: null,
+          stdout: `Tool "${toolName}" (${mcpCommand || 'custom'}) has no safe built-in remote runner on this portable host. Run authorized CLI tools directly on the host terminal.`,
+          summary: `${toolName} has no built-in remote runner on ${os.hostname()}.`,
+        });
+      }
+      const binPath = await findBinOnPath(probeBin);
+      if (!binPath) {
+        return finishTool({
+          ok: false,
+          mode: 'unavailable',
+          exitCode: null,
+          stdout: [
+            `[LIVE BINARY CHECK] ${probeBin}`,
+            `Host: ${os.hostname()} (${os.platform()}/${os.arch()})`,
+            `Status: NOT INSTALLED on this host PATH.`,
+          ].join('\n'),
+          summary: `${probeBin} is not installed on ${os.hostname()}.`,
+          binaryStatus: { binary: probeBin, installed: false, path: null },
+        });
+      }
+      return finishTool({
+        ok: true,
+        mode: 'live',
+        exitCode: 0,
+        stdout: [
+          `[LIVE BINARY CHECK] ${probeBin}`,
+          `Host: ${os.hostname()} (${os.platform()}/${os.arch()})`,
+          `Status: INSTALLED`,
+          `Path: ${binPath}`,
+          `Target noted: ${rawTarget || '(none)'}`,
+        ].join('\n'),
+        summary: `Verified ${probeBin} is installed at ${binPath} on ${os.hostname()}.`,
+        binaryStatus: { binary: probeBin, installed: true, path: binPath },
+      });
+    }
+
+    // =========================================================================
+    // PASSIVE PACKET VIEWER (.pcap LIVE CAPTURE, CHANNEL TUNING & INTERFACE PROBE)
+    // =========================================================================
+    if (
+      (method === 'GET' && pathname === '/api/packets/interfaces') ||
+      (method === 'POST' && pathname === '/api/packets/capture') ||
+      (method === 'POST' && pathname === '/api/packets/channel')
+    ) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const findLinuxBinPackets = (binName) => {
+        if (process.platform !== 'linux') return binName;
+        if (binName === 'iw' && process.env.PLATYPI_IW_PATH) {
+          const envIw = String(process.env.PLATYPI_IW_PATH).trim();
+          if (path.basename(envIw) === 'iw' && fs.existsSync(envIw)) return envIw;
+        }
+        const candidates = [
+          `/usr/sbin/${binName}`,
+          `/sbin/${binName}`,
+          `/usr/bin/${binName}`,
+          `/bin/${binName}`,
+          `/data/data/com.termux/files/usr/bin/${binName}`,
+        ];
+        for (const p of candidates) {
+          if (fs.existsSync(p)) return p;
+        }
+        return null;
+      };
+
+      const checkPacketElevated = async () => {
+        if (typeof process.getuid === 'function') return process.getuid() === 0;
+        if (process.platform !== 'win32') return false;
+        if (process.env.PLATYPI_IS_ADMIN === '1') return true;
+        try {
+          await execFileAsync('net', ['session'], { timeout: 1500, shell: false, windowsHide: true });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const findWlanHelperPackets = async () => {
+        if (process.platform !== 'win32') return null;
+        const envHelper = process.env.PLATYPI_WLANHELPER_PATH;
+        if (envHelper && path.basename(envHelper).toLowerCase() === 'wlanhelper.exe' && fs.existsSync(envHelper)) {
+          return envHelper;
+        }
+        const windir = process.env.WINDIR || 'C:\\Windows';
+        const candidates = [
+          path.join(windir, 'System32', 'Npcap', 'wlanhelper.exe'),
+          path.join(windir, 'Sysnative', 'Npcap', 'wlanhelper.exe'),
+          path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Npcap', 'wlanhelper.exe'),
+          path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Npcap', 'wlanhelper.exe'),
+        ];
+        for (const c of candidates) {
+          if (fs.existsSync(c)) return c;
+        }
+        try {
+          const { stdout } = await execFileAsync('where', ['wlanhelper.exe'], { timeout: 1500, shell: false, windowsHide: true });
+          return String(stdout || '').trim().split(/\r?\n/)[0]?.trim() || null;
+        } catch {
+          return null;
+        }
+      };
+
+      const resolveFreqMhzPortable = (channel, band) => {
+        if (!Number.isInteger(channel) || channel < 1 || channel > 233) return null;
+        if (band === '2.4') {
+          if (channel > 14) return null;
+          return channel === 14 ? 2484 : 2407 + channel * 5;
+        }
+        if (band === '5') {
+          if (channel < 36 || channel > 177) return null;
+          return 5000 + channel * 5;
+        }
+        if (band === '6') {
+          if ((channel - 1) % 4 !== 0) return null;
+          return 5950 + channel * 5;
+        }
+        return null;
+      };
+
+      const tunePortableWifiChannel = async (rawBody) => {
+        const interfaceId = String(rawBody?.interfaceId || '').trim();
+        if (!interfaceId || interfaceId.startsWith('-') || !/^[a-zA-Z0-9._:{}\\\/-]{1,80}$/.test(interfaceId)) {
+          return { ok: false, statusCode: 400, interfaceId, channel: 0, band: '2.4', frequencyMhz: 0, command: null, needsElevation: false, message: 'Select a valid wireless interface before tuning channel.' };
+        }
+        const channel = Number(rawBody?.channel);
+        const band = ['2.4', '5', '6'].includes(String(rawBody?.band)) ? String(rawBody.band) : channel >= 32 ? '5' : '2.4';
+        const frequencyMhz = resolveFreqMhzPortable(channel, band);
+        if (!frequencyMhz) {
+          return { ok: false, statusCode: 400, interfaceId, channel: Number.isFinite(channel) ? channel : 0, band, frequencyMhz: 0, command: null, needsElevation: false, message: `Channel ${channel} is not valid for the ${band} GHz band.` };
+        }
+
+        const isElevated = await checkPacketElevated();
+        if (process.platform === 'linux') {
+          const iwBin = findLinuxBinPackets('iw');
+          if (!iwBin) {
+            return { ok: false, statusCode: 503, interfaceId, channel, band, frequencyMhz, command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`, needsElevation: false, message: 'Linux wireless utility "iw" was not found on this host.' };
+          }
+          if (!isElevated) {
+            return { ok: false, statusCode: 403, interfaceId, channel, band, frequencyMhz, command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`, needsElevation: true, message: `Root privileges are required to tune ${interfaceId} to Ch ${channel} (${frequencyMhz} MHz). Run: sudo iw dev ${interfaceId} set freq ${frequencyMhz}` };
+          }
+          try {
+            await execFileAsync(iwBin, ['dev', interfaceId, 'set', 'freq', String(frequencyMhz)], { timeout: 3500, shell: false });
+            return { ok: true, statusCode: 200, interfaceId, channel, band, frequencyMhz, command: `iw dev ${interfaceId} set freq ${frequencyMhz}`, needsElevation: false, message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).` };
+          } catch (freqErr) {
+            if (band !== '6') {
+              try {
+                await execFileAsync(iwBin, ['dev', interfaceId, 'set', 'channel', String(channel)], { timeout: 3500, shell: false });
+                return { ok: true, statusCode: 200, interfaceId, channel, band, frequencyMhz, command: `iw dev ${interfaceId} set channel ${channel}`, needsElevation: false, message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).` };
+              } catch (chErr) {
+                const detail = String(chErr?.stderr || freqErr?.stderr || '').trim().slice(0, 180);
+                return { ok: false, statusCode: 409, interfaceId, channel, band, frequencyMhz, command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`, needsElevation: false, message: detail || `Driver on ${interfaceId} refused Ch ${channel} (${frequencyMhz} MHz).` };
+              }
+            }
+            const detail6 = String(freqErr?.stderr || '').trim().slice(0, 180);
+            return { ok: false, statusCode: 409, interfaceId, channel, band, frequencyMhz, command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`, needsElevation: false, message: detail6 || `Adapter ${interfaceId} refused 6 GHz Ch ${channel} (${frequencyMhz} MHz).` };
+          }
+        }
+
+        if (process.platform === 'win32') {
+          const helper = await findWlanHelperPackets();
+          if (!helper) {
+            return { ok: false, statusCode: 503, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${interfaceId}" channel ${channel}`, needsElevation: !isElevated, message: 'Npcap wlanhelper.exe was not found. Install Npcap with raw 802.11 support to tune channels on Windows.' };
+          }
+          if (!isElevated) {
+            return { ok: false, statusCode: 403, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${interfaceId}" channel ${channel}`, needsElevation: true, message: 'Administrator privileges are required to tune Wi-Fi channels on Windows. Relaunch via RUN-PLATYPI-LIVE.bat as Administrator.' };
+          }
+          const guidMatch = /(\{[0-9a-fA-F-]{36}\})/.exec(interfaceId);
+          const cleanedName = guidMatch ? guidMatch[1] : interfaceId;
+          try {
+            await execFileAsync(helper, [cleanedName, 'channel', String(channel)], { timeout: 3500, shell: false, windowsHide: true });
+            return { ok: true, statusCode: 200, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${cleanedName}" channel ${channel}`, needsElevation: false, message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).` };
+          } catch (winErr) {
+            const detailWin = String(winErr?.stderr || winErr?.stdout || '').trim().slice(0, 180);
+            return { ok: false, statusCode: 409, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${cleanedName}" channel ${channel}`, needsElevation: false, message: detailWin || `Windows driver on ${interfaceId} rejected channel ${channel}.` };
+          }
+        }
+
+        return { ok: false, statusCode: 501, interfaceId, channel, band, frequencyMhz, command: null, needsElevation: false, message: `Channel tuning is only supported on Linux or Windows hosts (${process.platform}).` };
+      };
+
+      if (method === 'POST' && pathname === '/api/packets/channel') {
+        const body = await readJsonBody(req, 16 * 1024);
+        const tuneRes = await tunePortableWifiChannel(body);
+        return sendJson(res, tuneRes.statusCode, {
+          ok: tuneRes.ok,
+          interfaceId: tuneRes.interfaceId,
+          channel: tuneRes.channel,
+          band: tuneRes.band,
+          frequencyMhz: tuneRes.frequencyMhz,
+          command: tuneRes.command,
+          needsElevation: tuneRes.needsElevation,
+          error: tuneRes.ok ? undefined : tuneRes.message,
+          message: tuneRes.message,
+        });
+      }
+
+      const findCaptureBin = async (binName) => {
+        if (process.platform === 'win32') {
+          const pf = process.env.ProgramFiles || 'C:\\Program Files';
+          const candidate = path.join(pf, 'Wireshark', `${binName}.exe`);
+          if (fs.existsSync(candidate)) return candidate;
+          try {
+            const { stdout } = await execFileAsync('where', [`${binName}.exe`], { timeout: 2000, shell: false, windowsHide: true });
+            const first = String(stdout || '').trim().split(/\r?\n/)[0]?.trim();
+            return first || null;
+          } catch {
+            return null;
+          }
+        }
+        try {
+          const { stdout } = await execFileAsync('which', [binName], { timeout: 2000, shell: false });
+          return String(stdout || '').trim().split(/\r?\n/)[0]?.trim() || null;
+        } catch {
+          return null;
+        }
+      };
+
+      const [tsharkPath, dumpcapPath] = await Promise.all([
+        findCaptureBin('tshark'),
+        findCaptureBin('dumpcap'),
+      ]);
+      const npcapInstalled =
+        process.platform === 'win32'
+          ? process.env.PLATYPI_NPCAP_INSTALLED === '1' ||
+            [
+              path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'Npcap', 'wpcap.dll'),
+              path.join(process.env.WINDIR || 'C:\\Windows', 'Sysnative', 'Npcap', 'wpcap.dll'),
+              path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Npcap', 'wpcap.dll'),
+            ].some((p) => fs.existsSync(p))
+          : true;
+
+      if (method === 'GET' && pathname === '/api/packets/interfaces') {
+        const interfaces = [];
+        if (tsharkPath) {
+          try {
+            const { stdout } = await execFileAsync(tsharkPath, ['-D'], {
+              timeout: 6000,
+              maxBuffer: 256 * 1024,
+              shell: false,
+              windowsHide: true,
+            });
+            for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+              const line = rawLine.trim();
+              const m = /^(\d+)\.\s+([^\s(]+)(?:\s+\((.+)\))?$/.exec(line);
+              if (!m) continue;
+              const device = m[2].trim();
+              const friendlyName = (m[3] || device).trim();
+              const combined = `${device} ${friendlyName}`.toLowerCase();
+              interfaces.push({
+                index: m[1],
+                device,
+                friendlyName,
+                isLoopback: /\b(?:lo|loopback|npf_loopback)\b/i.test(combined),
+                isWireless: /\b(?:wi-?fi|wlan|wlp|wlx|wireless|802\.11|monitor|airpcap)\b/i.test(combined),
+              });
+            }
+          } catch {
+            // Fall through to OS interfaces
+          }
+        }
+        if (interfaces.length === 0) {
+          const osIfaces = os.networkInterfaces();
+          let idx = 1;
+          for (const name of Object.keys(osIfaces)) {
+            const lower = name.toLowerCase();
+            interfaces.push({
+              index: String(idx++),
+              device: name,
+              friendlyName: name,
+              isLoopback: lower === 'lo' || lower.includes('loopback'),
+              isWireless: /(wi-?fi|wlan|wlp|wlx|wireless|802\.11|mon)/i.test(lower),
+            });
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          tsharkInstalled: Boolean(tsharkPath),
+          dumpcapInstalled: Boolean(dumpcapPath),
+          npcapInstalled,
+          platform: process.platform,
+          interfaces,
+          note: tsharkPath || dumpcapPath
+            ? 'Ready for passive .pcap capture.'
+            : 'tshark/dumpcap is not installed on this host. You can still open and inspect local .pcap files offline.',
+        });
+      }
+
+      // POST /api/packets/capture
+      const clientIp = req.socket?.remoteAddress || 'unknown';
+      if (!globalThis.__platypiPortablePcapRateMap) globalThis.__platypiPortablePcapRateMap = new Map();
+      const rateMap = globalThis.__platypiPortablePcapRateMap;
+      const nowMs = Date.now();
+      const hits = (rateMap.get(clientIp) || []).filter((ts) => nowMs - ts < 60_000);
+      if (hits.length >= 20) {
+        rateMap.set(clientIp, hits);
+        return sendJson(res, 429, { ok: false, error: 'Rate limit reached (20 captures/minute).' });
+      }
+      hits.push(nowMs);
+      rateMap.set(clientIp, hits);
+
+      const body = await readJsonBody(req, 32 * 1024);
+      const rawIface = String(body?.interfaceId || '').trim();
+      const rawDuration = Number(body?.durationSec ?? 5);
+      const durationSec = Number.isFinite(rawDuration) ? Math.max(1, Math.min(20, Math.round(rawDuration))) : 5;
+      const rawLimit = Number(body?.packetLimit ?? 120);
+      const packetLimit = Number.isFinite(rawLimit) ? Math.max(5, Math.min(300, Math.round(rawLimit))) : 120;
+      const rawFilter = String(body?.displayFilter || '').trim();
+      if (!rawIface || rawIface.startsWith('-') || !/^[a-zA-Z0-9._:{}\\\/-]{1,80}$/.test(rawIface)) {
+        return sendJson(res, 400, { ok: false, error: 'Select a valid capture interface.' });
+      }
+      if (rawFilter && (rawFilter.length > 160 || rawFilter.startsWith('-') || /[\r\n\t\0;`$<>\\]/.test(rawFilter) || !/^[a-zA-Z0-9._:=!<>&|() "'\/-]+$/.test(rawFilter))) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid display filter syntax.' });
+      }
+
+      let channelTuneMeta = {};
+      if (body?.channel !== undefined && body?.channel !== null && body?.channel !== '') {
+        const tuneRes = await tunePortableWifiChannel({
+          interfaceId: rawIface,
+          channel: body.channel,
+          band: body.band,
+        });
+        channelTuneMeta = tuneRes.ok
+          ? { channel: tuneRes.channel, band: tuneRes.band, frequencyMhz: tuneRes.frequencyMhz, tuneNote: tuneRes.message }
+          : { tuneNote: tuneRes.message };
+      }
+
+      const captureBin = tsharkPath || dumpcapPath;
+      if (!captureBin) {
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'Live capture requires tshark/dumpcap (with Npcap on Windows or wireshark group on Linux). Use "Open .pcap" offline.',
+        });
+      }
+      if (process.platform === 'win32' && !npcapInstalled) {
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'Npcap kernel driver was not detected in System32\\Npcap. Install Npcap first.',
+        });
+      }
+
+      const isTshark = captureBin === tsharkPath;
+      const tmpPath = path.join(os.tmpdir(), `platypi-cap-${crypto.randomBytes(10).toString('hex')}.pcap`);
+      const args = isTshark
+        ? ['-i', rawIface, '-a', `duration:${durationSec}`, '-c', String(packetLimit), '-n', '-F', 'pcap', '-w', tmpPath]
+        : ['-i', rawIface, '-a', `duration:${durationSec}`, '-c', String(packetLimit), '-P', '-w', tmpPath];
+      if (body?.monitorMode === true) args.splice(2, 0, '-I');
+      if (isTshark && rawFilter) args.push('-Y', rawFilter);
+
+      try {
+        await execFileAsync(captureBin, args, {
+          timeout: (durationSec + 8) * 1000,
+          maxBuffer: 2 * 1024 * 1024,
+          shell: false,
+          windowsHide: true,
+        });
+        if (!fs.existsSync(tmpPath)) {
+          return sendJson(res, 200, {
+            ok: true,
+            interfaceId: rawIface,
+            durationSec,
+            capturedAtIso: new Date().toISOString(),
+            byteLength: 0,
+            pcapBase64: '',
+            filename: `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`,
+            mode: 'live',
+            ...channelTuneMeta,
+            note: `Capture completed (${durationSec}s) with no packets written on ${rawIface}.`,
+          });
+        }
+        const stat = fs.statSync(tmpPath);
+        if (stat.size > 8 * 1024 * 1024) {
+          return sendJson(res, 413, { ok: false, error: 'Captured .pcap exceeded the 8 MB limit.' });
+        }
+        const rawBuf = fs.readFileSync(tmpPath);
+        return sendJson(res, 200, {
+          ok: true,
+          interfaceId: rawIface,
+          durationSec,
+          capturedAtIso: new Date().toISOString(),
+          byteLength: rawBuf.length,
+          pcapBase64: rawBuf.toString('base64'),
+          filename: `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`,
+          mode: 'live',
+          ...channelTuneMeta,
+          note: `Captured ${rawBuf.length.toLocaleString()} bytes on ${rawIface} via passive ${isTshark ? 'tshark' : 'dumpcap'}.`,
+        });
+      } catch (err) {
+        const detail = String(err?.stderr || '').trim().slice(0, 180);
+        return sendJson(res, 503, {
+          ok: false,
+          error: detail || `Passive capture could not open "${rawIface}". Check permissions and Npcap/wireshark setup.`,
+        });
+      } finally {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup failure
+        }
+      }
+    }
+
+    // =========================================================================
+    // REAL-TIME WI-FI DEAUTH DETECTOR — ALERT LOG & PCAP SNIPPET PERSISTENCE
+    // =========================================================================
+    if (pathname === '/api/deauth/alerts' || pathname.startsWith('/api/deauth/alerts/')) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const SAFE_DEAUTH_ALERT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+      const DEAUTH_MAX_ALERTS = 200;
+      const DEAUTH_MAX_SNIPPET_BYTES = 512 * 1024;
+      const baseDataDir = process.env.PLATYPI_DATA_DIR?.trim() || path.join(process.cwd(), 'platypi-data');
+      const alertDir = path.join(baseDataDir, 'deauth-alerts');
+      const ensureAlertDir = () => {
+        fs.mkdirSync(alertDir, { recursive: true });
+        return alertDir;
+      };
+      const isValidPcapMagic = (buf) => {
+        if (!buf || buf.length < 24) return false;
+        const magic = buf.readUInt32BE(0);
+        return magic === 0xa1b2c3d4 || magic === 0xd4c3b2a1 || magic === 0xa1b23c4d || magic === 0x4d3cb2a1;
+      };
+      const readAlertIndex = () => {
+        try {
+          const idxPath = path.join(alertDir, 'alerts.json');
+          if (!fs.existsSync(idxPath)) return [];
+          const parsed = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      };
+      const writeAlertIndex = (list) => {
+        ensureAlertDir();
+        fs.writeFileSync(path.join(alertDir, 'alerts.json'), JSON.stringify(list, null, 2), 'utf8');
+      };
+
+      if (method === 'GET' && pathname === '/api/deauth/alerts') {
+        const alerts = readAlertIndex().map((entry) => {
+          const id = String(entry.id || '');
+          const hasSnippet = SAFE_DEAUTH_ALERT_ID_RE.test(id) && fs.existsSync(path.join(alertDir, `${id}.pcap`));
+          return {
+            ...entry,
+            savedToHost: true,
+            serverDownloadUrl: hasSnippet ? `/api/deauth/alerts/${encodeURIComponent(id)}/pcap` : undefined,
+          };
+        });
+        return sendJson(res, 200, { ok: true, storageDir: alertDir, alerts });
+      }
+
+      if (method === 'POST' && pathname === '/api/deauth/alerts') {
+        const body = await readJsonBody(req, 900 * 1024);
+        const rawId = String(body?.id || '').trim();
+        const id = SAFE_DEAUTH_ALERT_ID_RE.test(rawId)
+          ? rawId
+          : `deauth-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const rawSeverity = String(body?.severity || 'elevated');
+        const severity = ['elevated', 'critical', 'manual'].includes(rawSeverity) ? rawSeverity : 'elevated';
+        const rawSource = String(body?.sourceMode || 'live');
+        const sourceMode = ['live', 'pcap-import', 'manual'].includes(rawSource) ? rawSource : 'live';
+        ensureAlertDir();
+
+        let savedBytes = 0;
+        let hasSnippet = false;
+        const rawB64 = typeof body?.pcapSnippetBase64 === 'string' ? body.pcapSnippetBase64.trim() : '';
+        if (rawB64) {
+          if (rawB64.length > Math.ceil((DEAUTH_MAX_SNIPPET_BYTES * 4) / 3) + 64) {
+            return sendJson(res, 413, { ok: false, error: 'PCAP snippet exceeds 512 KB limit.' });
+          }
+          const buf = Buffer.from(rawB64, 'base64');
+          if (!isValidPcapMagic(buf)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid libpcap snippet header.' });
+          }
+          fs.writeFileSync(path.join(alertDir, `${id}.pcap`), buf);
+          savedBytes = buf.length;
+          hasSnippet = true;
+        }
+
+        const safeFilename = String(body?.pcapSnippetFilename || `${id}.pcap`)
+          .replace(/[^a-zA-Z0-9._-]/g, '_')
+          .slice(0, 72);
+        const entry = {
+          id,
+          timestampIso: typeof body?.timestampIso === 'string' ? body.timestampIso.slice(0, 40) : new Date().toISOString(),
+          severity,
+          sourceMode,
+          interfaceName: String(body?.interfaceName || 'unknown').slice(0, 64),
+          ratePerSec: Number.isFinite(Number(body?.ratePerSec)) ? Number(body.ratePerSec) : 0,
+          thresholdPerSec: Number.isFinite(Number(body?.thresholdPerSec)) ? Number(body.thresholdPerSec) : 4,
+          windowDurationSec: Number.isFinite(Number(body?.windowDurationSec)) ? Number(body.windowDurationSec) : 10,
+          windowCount: Number.isFinite(Number(body?.windowCount)) ? Math.round(Number(body.windowCount)) : 0,
+          deauthCount: Number.isFinite(Number(body?.deauthCount)) ? Math.round(Number(body.deauthCount)) : 0,
+          disassocCount: Number.isFinite(Number(body?.disassocCount)) ? Math.round(Number(body.disassocCount)) : 0,
+          broadcastCount: Number.isFinite(Number(body?.broadcastCount)) ? Math.round(Number(body.broadcastCount)) : 0,
+          targetedCount: Number.isFinite(Number(body?.targetedCount)) ? Math.round(Number(body.targetedCount)) : 0,
+          affectedBssid: typeof body?.affectedBssid === 'string' && body.affectedBssid.trim() ? body.affectedBssid.trim().slice(0, 32) : null,
+          affectedSsid: typeof body?.affectedSsid === 'string' && body.affectedSsid.trim() ? body.affectedSsid.trim().slice(0, 64) : null,
+          affectedChannel: Number.isFinite(Number(body?.affectedChannel)) ? Number(body.affectedChannel) : null,
+          dominantReasonCode: Number.isFinite(Number(body?.dominantReasonCode)) ? Number(body.dominantReasonCode) : null,
+          dominantReasonLabel: typeof body?.dominantReasonLabel === 'string' ? body.dominantReasonLabel.slice(0, 120) : null,
+          avgRssiDbm: Number.isFinite(Number(body?.avgRssiDbm)) ? Number(body.avgRssiDbm) : null,
+          summary: String(body?.summary || 'Wi-Fi deauth alert logged').slice(0, 280),
+          pcapSnippetFilename: safeFilename.endsWith('.pcap') ? safeFilename : `${safeFilename}.pcap`,
+          pcapSnippetBytes: hasSnippet ? savedBytes : Math.max(0, Number(body?.pcapSnippetBytes) || 0),
+          pcapSnippetPacketCount: Math.max(0, Math.round(Number(body?.pcapSnippetPacketCount) || 0)),
+          savedToHost: true,
+          serverDownloadUrl: hasSnippet ? `/api/deauth/alerts/${encodeURIComponent(id)}/pcap` : undefined,
+        };
+
+        const existing = readAlertIndex().filter((a) => String(a.id || '') !== id);
+        const next = [entry, ...existing];
+        if (next.length > DEAUTH_MAX_ALERTS) {
+          for (const old of next.splice(DEAUTH_MAX_ALERTS)) {
+            const oldId = String(old.id || '');
+            if (SAFE_DEAUTH_ALERT_ID_RE.test(oldId)) {
+              try {
+                const p = path.join(alertDir, `${oldId}.pcap`);
+                if (fs.existsSync(p)) fs.unlinkSync(p);
+              } catch { /* ignore */ }
+            }
+          }
+        }
+        writeAlertIndex(next);
+        return sendJson(res, 201, { ok: true, alert: entry });
+      }
+
+      if (method === 'DELETE' && pathname === '/api/deauth/alerts') {
+        try {
+          if (fs.existsSync(alertDir)) {
+            for (const f of fs.readdirSync(alertDir)) {
+              if (f.endsWith('.pcap') || f === 'alerts.json') {
+                fs.unlinkSync(path.join(alertDir, f));
+              }
+            }
+          }
+        } catch { /* ignore */ }
+        return sendJson(res, 200, { ok: true, remaining: 0 });
+      }
+
+      const pcapMatch = /^\/api\/deauth\/alerts\/([^/]+)\/pcap$/.exec(pathname);
+      if (method === 'GET' && pcapMatch) {
+        const id = decodeURIComponent(pcapMatch[1]).trim();
+        if (!SAFE_DEAUTH_ALERT_ID_RE.test(id)) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid alert id.' });
+        }
+        const filePath = path.join(alertDir, `${id}.pcap`);
+        if (!fs.existsSync(filePath)) {
+          return sendJson(res, 404, { ok: false, error: 'PCAP snippet not found.' });
+        }
+        const match = readAlertIndex().find((a) => String(a.id || '') === id);
+        const dlName = String(match?.pcapSnippetFilename || `${id}.pcap`).replace(/[^a-zA-Z0-9._-]/g, '_');
+        const buf = fs.readFileSync(filePath);
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.tcpdump.pcap',
+          'Content-Disposition': `attachment; filename="${dlName}"`,
+          'Content-Length': String(buf.length),
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(buf);
+      }
+
+      const idMatch = /^\/api\/deauth\/alerts\/([^/]+)$/.exec(pathname);
+      if (method === 'DELETE' && idMatch) {
+        const id = decodeURIComponent(idMatch[1]).trim();
+        if (!SAFE_DEAUTH_ALERT_ID_RE.test(id)) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid alert id.' });
+        }
+        try {
+          const p = path.join(alertDir, `${id}.pcap`);
+          if (fs.existsSync(p)) fs.unlinkSync(p);
+        } catch { /* ignore */ }
+        const next = readAlertIndex().filter((a) => String(a.id || '') !== id);
+        writeAlertIndex(next);
+        return sendJson(res, 200, { ok: true, remaining: next.length });
+      }
     }
 
     if (pathname.startsWith('/api/')) {

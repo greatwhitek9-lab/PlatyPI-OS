@@ -18,7 +18,15 @@ import {
   type HexStrikeToolDefinition,
 } from '../utils/hexstrikeArsenalEngine';
 import { evaluateDisciplineRank } from '../utils/cyberBondEngine';
-import type { GotchiLiveToolExecutionResult } from '../utils/gotchiLiveExecutor';
+import {
+  resolveHexStrikeEndpointUrl,
+  resolveHexStrikeHealthUrl,
+  type GotchiLiveToolExecutionResult,
+} from '../utils/gotchiLiveExecutor';
+import {
+  buildHybridApiUrl,
+  loadStoredOnlineServerOrigin,
+} from '../utils/hybridConnectivityEngine';
 
 interface HexStrikeAiHubPanelProps {
   profile: CompanionProfile;
@@ -96,24 +104,58 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
     return list;
   }, [activeCategory, searchQuery]);
 
+  const getActiveHybridBaseUrl = (): string | null => {
+    if (typeof window === 'undefined') return null;
+    const winBase = (window as unknown as { __PLATYPI_ONLINE_BASE_URL__?: string })
+      .__PLATYPI_ONLINE_BASE_URL__;
+    const candidate = (winBase || loadStoredOnlineServerOrigin() || '').trim();
+    return candidate || null;
+  };
+
+  const resolvedEndpoint = useMemo(
+    () => resolveHexStrikeEndpointUrl(mcpEndpoint, getActiveHybridBaseUrl()),
+    [mcpEndpoint]
+  );
+
   const handleTestConnection = async () => {
     setConnectionStatus('standby');
-    setConnectionNote('Checking live backend...');
+    const baseUrl = getActiveHybridBaseUrl();
+    const health = resolveHexStrikeHealthUrl(mcpEndpoint, baseUrl);
+    if (!health.valid) {
+      setConnectionStatus('error');
+      setConnectionNote('Invalid endpoint URL — use http(s)://host:port or /api/gotchi/execute-tool.');
+      return;
+    }
+    setConnectionNote(`Checking ${health.url}...`);
     playSoundCue('skill-phase-ready');
     try {
       const started = performance.now();
-      const res = await fetch('/api/health', { cache: 'no-store' });
+      const res = await fetch(health.url, {
+        cache: 'no-store',
+        credentials: health.isCrossOrigin ? 'omit' : 'same-origin',
+      });
       const latency = Math.round(performance.now() - started);
       if (res.ok) {
-        setConnectionStatus('connected');
-        setConnectionNote(`Live PlatyPi runner reachable (${latency}ms)`);
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; offline?: boolean } | null;
+        if (data?.offline) {
+          setConnectionStatus('error');
+          const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+          setConnectionNote(
+            online
+              ? 'Wi-Fi/cell active, but no PlatyPi host server responded. Enter your PC/Pi 5 URL above.'
+              : 'Device offline — connect to Wi-Fi/cell or link a Pi 5 / PC host.'
+          );
+        } else {
+          setConnectionStatus('connected');
+          setConnectionNote(`Live PlatyPi runner reachable at ${health.url} (${latency}ms)`);
+        }
       } else {
         setConnectionStatus('error');
-        setConnectionNote(`Backend returned HTTP ${res.status}`);
+        setConnectionNote(`Backend returned HTTP ${res.status} (${health.url})`);
       }
     } catch {
       setConnectionStatus('error');
-      setConnectionNote('Live backend unreachable');
+      setConnectionNote(`Live backend unreachable at ${health.url}`);
     }
   };
 
@@ -127,13 +169,35 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
     const runId = `hex-${Date.now()}`;
     const timestamp = new Date().toLocaleTimeString();
     const cleanedTarget = targetInput.trim();
+    const activeBaseUrl = getActiveHybridBaseUrl();
+    const endpoint = resolveHexStrikeEndpointUrl(mcpEndpoint, activeBaseUrl);
+
+    if (!endpoint.valid) {
+      setConnectionStatus('error');
+      setConnectionNote(endpoint.error || 'Invalid HexStrike endpoint URL.');
+      setLogs((prev) => [
+        {
+          id: runId,
+          toolName: activeTool.name,
+          target: cleanedTarget,
+          timestamp,
+          status: 'failed',
+          stdout: endpoint.error || 'Invalid HexStrike endpoint URL.',
+          aiSynthesis: `${profile.name}: Fix the endpoint URL and retry.`,
+        },
+        ...prev,
+      ]);
+      setExecuting(false);
+      return;
+    }
+
     const newLog: ToolExecutionLog = {
       id: runId,
       toolName: activeTool.name,
       target: cleanedTarget,
       timestamp,
       status: 'running',
-      stdout: `Running live check for ${activeTool.name} (${activeTool.mcpCommand}) against ${cleanedTarget}...\nCompanion Lead: ${profile.name}\n`,
+      stdout: `Running live check for ${activeTool.name} (${activeTool.mcpCommand}) against ${cleanedTarget}...\nEndpoint: ${endpoint.url}\nCompanion Lead: ${profile.name}\n`,
       aiSynthesis: `${profile.name} is waiting for live runner output...`,
     };
 
@@ -144,9 +208,10 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
       if (apiKey.trim()) {
         headers.Authorization = `Bearer ${apiKey.trim()}`;
       }
-      const res = await fetch('/api/gotchi/execute-tool', {
+      const res = await fetch(endpoint.url, {
         method: 'POST',
         headers,
+        credentials: endpoint.isCrossOrigin ? 'omit' : 'same-origin',
         body: JSON.stringify({
           toolName: activeTool.name,
           mcpCommand: activeTool.mcpCommand,
@@ -156,19 +221,26 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
       });
       const payload = (await res.json().catch(() => null)) as {
         ok?: boolean;
+        offline?: boolean;
         error?: string;
         result?: GotchiLiveToolExecutionResult;
       } | null;
 
       if (!payload?.result) {
         setConnectionStatus('error');
+        const phoneOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        const fallbackErr = payload?.error
+          || (payload?.offline && phoneOnline
+            ? `Connected to Wi-Fi/cell, but no PlatyPi host server answered at ${endpoint.url}. Enter your PC/Pi 5 URL (e.g. http://192.168.1.x:3000) above or pair in Link Manager.`
+            : `Live runner request failed (HTTP ${res.status}) at ${endpoint.url}.`);
+        setConnectionNote(fallbackErr.slice(0, 140));
         setLogs((prev) =>
           prev.map((l) =>
             l.id === runId
               ? {
                   ...l,
                   status: 'failed',
-                  stdout: payload?.error || `Live runner request failed (HTTP ${res.status}).`,
+                  stdout: fallbackErr,
                   aiSynthesis: `${profile.name}: No simulated output generated because the live runner returned an error.`,
                 }
               : l
@@ -178,7 +250,7 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
       }
 
       const result = payload.result;
-      setConnectionStatus('connected');
+      setConnectionStatus(result.mode === 'live' ? 'connected' : 'error');
       setConnectionNote(`Last run: ${result.mode} (${result.latencyMs}ms)`);
 
       let synthesis = `${profile.name}: ${result.summary}`;
@@ -187,9 +259,12 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
           const aiCtrl = new AbortController();
           const timer = window.setTimeout(() => aiCtrl.abort(), 3500);
           try {
-            const aiRes = await fetch('/api/assistant', {
+            const assistantOrigin = endpoint.origin || activeBaseUrl;
+            const assistantUrl = buildHybridApiUrl('/api/assistant', assistantOrigin);
+            const aiRes = await fetch(assistantUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              credentials: endpoint.isCrossOrigin ? 'omit' : 'same-origin',
               signal: aiCtrl.signal,
               body: JSON.stringify({
                 companion: activeCompanion,
@@ -237,13 +312,14 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
     } catch (err) {
       setConnectionStatus('error');
       const message = err instanceof Error ? err.message : 'Unable to reach live backend.';
+      setConnectionNote(`Unreachable: ${endpoint.url}`);
       setLogs((prev) =>
         prev.map((l) =>
           l.id === runId
             ? {
                 ...l,
                 status: 'failed',
-                stdout: `Live execution request failed: ${message}`,
+                stdout: `Live execution request failed (${endpoint.url}): ${message}`,
                 aiSynthesis: `${profile.name}: Zero simulated data logged.`,
               }
             : l
@@ -309,8 +385,12 @@ export const HexStrikeAiHubPanel: React.FC<HexStrikeAiHubPanelProps> = ({
             type="text"
             value={mcpEndpoint}
             onChange={(e) => setMcpEndpoint(e.target.value)}
+            placeholder="/api/gotchi/execute-tool or http://192.168.1.x:3000"
             className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#11161D] border border-[#2C3A4B] text-[#F8FAFC] focus:outline-none focus:border-[#14B8A6]"
           />
+          <p className="text-[11px] font-mono text-[#64748B] truncate">
+            {resolvedEndpoint.valid ? `Resolved: ${resolvedEndpoint.url}` : resolvedEndpoint.error}
+          </p>
         </div>
         <div className="md:col-span-5 space-y-1.5">
           <label htmlFor="hexstrike-token" className="text-xs font-semibold text-[#F8FAFC]">

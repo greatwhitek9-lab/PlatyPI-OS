@@ -299,3 +299,115 @@ export function resolveSafeProbeBinary(mcpCommand: string, toolName: string): st
   }
   return null;
 }
+
+const DEFAULT_HEXSTRIKE_PATH = '/api/gotchi/execute-tool';
+
+function normalizeHttpOriginOnly(raw: string | null | undefined): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    return parsed.origin.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolves the effective HexStrike execution endpoint URL, honoring:
+ * 1) Full http(s):// URL entered in the HexStrike endpoint field (auto-appends
+ *    `/api/gotchi/execute-tool` when only a bare origin like `http://192.168.1.42:3000` is given).
+ * 2) Relative path combined with the active hybrid online/linked-Pi5 base URL.
+ * Rejects non-http(s) schemes and embedded credentials.
+ */
+export function resolveHexStrikeEndpointUrl(
+  rawEndpoint: string,
+  apiBaseUrl?: string | null
+): { url: string; origin: string; isCrossOrigin: boolean; valid: boolean; error?: string } {
+  const trimmed = String(rawEndpoint ?? '').trim() || DEFAULT_HEXSTRIKE_PATH;
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return {
+        url: '',
+        origin: '',
+        isCrossOrigin: false,
+        valid: false,
+        error: 'Endpoint URL must start with http:// or https:// (or be a relative /api/ path).',
+      };
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) {
+        return {
+          url: '',
+          origin: '',
+          isCrossOrigin: false,
+          valid: false,
+          error: 'Do not embed credentials inside the endpoint URL.',
+        };
+      }
+      const pathname = !parsed.pathname || parsed.pathname === '/' ? DEFAULT_HEXSTRIKE_PATH : parsed.pathname;
+      const finalUrl = `${parsed.origin}${pathname}${parsed.search}`;
+      const isCross =
+        typeof window !== 'undefined' &&
+        Boolean(window.location?.origin) &&
+        parsed.origin !== window.location.origin;
+      return { url: finalUrl, origin: parsed.origin, isCrossOrigin: isCross, valid: true };
+    } catch {
+      return {
+        url: '',
+        origin: '',
+        isCrossOrigin: false,
+        valid: false,
+        error: 'Invalid HexStrike endpoint URL.',
+      };
+    }
+  }
+
+  const safePath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const normalizedBase = normalizeHttpOriginOnly(apiBaseUrl);
+  if (normalizedBase) {
+    const isCross =
+      typeof window !== 'undefined' &&
+      Boolean(window.location?.origin) &&
+      normalizedBase !== window.location.origin;
+    return {
+      url: `${normalizedBase}${safePath}`,
+      origin: normalizedBase,
+      isCrossOrigin: isCross,
+      valid: true,
+    };
+  }
+
+  return {
+    url: safePath,
+    origin: '',
+    isCrossOrigin: false,
+    valid: true,
+  };
+}
+
+/**
+ * Derives the `/api/health` URL matching the configured HexStrike endpoint or hybrid base URL.
+ */
+export function resolveHexStrikeHealthUrl(
+  rawEndpoint: string,
+  apiBaseUrl?: string | null
+): { url: string; isCrossOrigin: boolean; valid: boolean } {
+  const resolved = resolveHexStrikeEndpointUrl(rawEndpoint, apiBaseUrl);
+  if (!resolved.valid) {
+    return { url: '/api/health', isCrossOrigin: false, valid: false };
+  }
+  if (resolved.origin) {
+    return {
+      url: `${resolved.origin}/api/health`,
+      isCrossOrigin: resolved.isCrossOrigin,
+      valid: true,
+    };
+  }
+  return { url: '/api/health', isCrossOrigin: false, valid: true };
+}
+

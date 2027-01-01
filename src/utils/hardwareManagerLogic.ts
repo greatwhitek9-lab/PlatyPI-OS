@@ -14,6 +14,8 @@ import {
   getDriverById,
 } from './driverManagerEngine.ts';
 import {
+  buildHardwareModeSetupScript,
+  getModeOption,
   HARDWARE_SETUP_PROFILES,
   isModeAvailableForProfile,
   resolveSetupProfileForItem,
@@ -281,6 +283,90 @@ export function mergeDetectedAdaptersIntoInventory(
   return { updatedInventory, newlyAddedItems };
 }
 
+/**
+ * Builds an honest WebUSB pairing fallback result only when the host OS bridge is
+ * unreachable or does not see the paired USB device on its own bus (e.g., remote/cloud
+ * browser preview, missing Windows driver, or USB passthrough needed).
+ */
+export function buildWebUsbFallbackSetupResult(params: {
+  item: HardwareItemDefinition;
+  deviceLabel: string;
+  vidPid?: string | null;
+  hostProbeOutcome: 'unreachable' | 'not-on-host-bus';
+  hostPlatform?: string | null;
+  existing?: HardwareAutoSetupResult | null;
+}): HardwareAutoSetupResult {
+  const { item, deviceLabel, vidPid, hostProbeOutcome, hostPlatform, existing } = params;
+  const profile = resolveSetupProfileForItem(item);
+  const targetMode = existing?.targetMode ?? profile.defaultMode;
+  const modeOption = getModeOption(profile, targetMode);
+  const script = buildHardwareModeSetupScript({
+    profile,
+    mode: modeOption,
+    interfaceName: null,
+    driverPlan: existing?.driverInstallPlan ?? null,
+  });
+
+  const cleanVidPid = vidPid?.trim() || '';
+  const idSuffix = cleanVidPid ? ` [${cleanVidPid}]` : '';
+  const matchedLine = deviceLabel.startsWith('WebUSB:')
+    ? deviceLabel
+    : `WebUSB: ${deviceLabel}${idSuffix}`;
+
+  const message =
+    hostProbeOutcome === 'not-on-host-bus'
+      ? `Paired via WebUSB: ${item.name}${idSuffix}. Connected host (${hostPlatform || 'OS'}) did not detect it on its USB bus — run the PlatyPi portable server on the computer with this adapter plugged in (or link your Pi 5), or install its OS driver, then click Re-Scan.`
+      : `Paired via WebUSB: ${item.name}${idSuffix}. Host bridge unreachable — start the PlatyPi portable server (or link your Pi 5) to read and switch modes directly.`;
+
+  const verifyDetail =
+    hostProbeOutcome === 'not-on-host-bus'
+      ? `Host server (${hostPlatform || 'OS'}) scanned its local USB bus and did not find ${cleanVidPid || item.chipset}.`
+      : 'Could not reach /api/hardware/auto-setup on the host bridge.';
+
+  return {
+    ok: true,
+    itemId: item.id,
+    displayName: item.name,
+    chipset: item.chipset,
+    category: item.category,
+    state: 'needs-privilege',
+    detected: true,
+    detectedVia: 'webusb',
+    matchedDeviceLine: matchedLine,
+    interfaceName: null,
+    currentMode: null,
+    targetMode: modeOption.id,
+    targetModeLabel: modeOption.shortLabel,
+    modeApplied: false,
+    needsElevation: true,
+    driverStatus: existing?.driverStatus ?? 'unknown',
+    needsDriverConfirmation: false,
+    driverInstallPlan: existing?.driverInstallPlan ?? null,
+    hostPlatform: hostPlatform || 'browser',
+    hostSupportsDirectUsb: true,
+    isElevated: false,
+    message,
+    steps: [
+      {
+        id: 'detect',
+        label: 'WebUSB Detection',
+        status: 'ok',
+        detail: `Paired USB device${idSuffix} matched ${item.chipset} in the browser.`,
+      },
+      {
+        id: 'verify',
+        label: 'Host OS Bus Check',
+        status: 'warn',
+        detail: verifyDetail,
+      },
+    ],
+    setupScriptFilename: script.filename,
+    setupScriptContent: script.content,
+    modeCommandPreview: script.commandPreview,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 export interface HardwareManagerModeOptionEntry {
   id: HardwareTaskModeId;
   label: string;
@@ -369,13 +455,15 @@ export function buildHardwareManagerItems(
       }
     }
 
-    const targetMode = result?.targetMode ?? profile.defaultMode;
+    const normalizedCurrentMode = currentMode ? currentMode.trim().toLowerCase() : '';
 
     const modeOptions: HardwareManagerModeOptionEntry[] = profile.availableModes.map((opt) => {
       const status = isModeAvailableForProfile(profile, opt.id, hostPlatform);
-      const isActive = currentMode
-        ? currentMode.toLowerCase().includes(opt.id)
-        : targetMode === opt.id;
+      const isActive = Boolean(
+        normalizedCurrentMode &&
+          (normalizedCurrentMode === opt.id ||
+            (opt.id === 'managed' && normalizedCurrentMode === 'regular'))
+      );
 
       return {
         id: opt.id,

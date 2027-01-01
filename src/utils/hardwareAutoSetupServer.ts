@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   SAFE_MODULE_NAME_REGEX,
   SAFE_PKG_NAME_REGEX,
@@ -19,8 +20,10 @@ import {
   HARDWARE_SETUP_PROFILES,
   isModeAvailableForProfile,
   matchProfileInBusLines,
+  matchWindowsNetAdapterForProfile,
   parseHciconfigOutput,
   parseIwDevOutput,
+  parseWlanHelperModeOutput,
   resolveSetupProfileForItem,
   SAFE_HCI_REGEX,
   SAFE_IFACE_REGEX,
@@ -28,6 +31,7 @@ import {
   type HardwareSetupStep,
 } from './hardwareAutoSetupEngine.ts';
 import type { HardwareCategoryId } from './hardwareInventoryEngine.ts';
+import { validateChannelTuneInput, type WifiBandId } from './wifiChannelHopper.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -119,6 +123,151 @@ interface WindowsNetAdapterInfo {
   Name?: string;
   InterfaceDescription?: string;
   Status?: string;
+  PromiscuousMode?: boolean;
+  PnPDeviceID?: string;
+  InterfaceGuid?: string;
+}
+
+const SAFE_WIN_IFACE_REGEX = /^[a-zA-Z0-9 _()-]{1,64}$/;
+const SAFE_WIN_GUID_REGEX = /^\{[0-9a-fA-F-]{36}\}$/;
+
+let cachedWinAdminStatus: boolean | null = null;
+async function checkHostElevated(): Promise<boolean> {
+  if (typeof process.getuid === 'function') return process.getuid() === 0;
+  if (process.platform !== 'win32') return false;
+  if (process.env.PLATYPI_IS_ADMIN === '1') return true;
+  if (cachedWinAdminStatus !== null) return cachedWinAdminStatus;
+  const res = await runSafeCommand('net', ['session'], 1500);
+  cachedWinAdminStatus = res.ok;
+  return cachedWinAdminStatus;
+}
+
+async function findLinuxBin(name: string): Promise<string | null> {
+  if (process.platform !== 'linux') return null;
+  if (name === 'iw' && process.env.PLATYPI_IW_PATH) {
+    const envIw = process.env.PLATYPI_IW_PATH.trim();
+    if (path.basename(envIw) === 'iw' && fs.existsSync(envIw)) return envIw;
+  }
+  const candidates = [
+    `/usr/sbin/${name}`,
+    `/sbin/${name}`,
+    `/usr/bin/${name}`,
+    `/bin/${name}`,
+    `/data/data/com.termux/files/usr/bin/${name}`,
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const whichRes = await runSafeCommand('which', [name], 1500);
+  if (whichRes.ok && whichRes.stdout.trim()) {
+    return whichRes.stdout.trim().split(/\r?\n/)[0].trim();
+  }
+  return null;
+}
+
+function readLinuxSysfsWifiInterfaces(): Array<{ name: string; phy: string; type: string }> {
+  if (process.platform !== 'linux') return [];
+  const results: Array<{ name: string; phy: string; type: string }> = [];
+  try {
+    const entries = fs.readdirSync('/sys/class/net');
+    for (const name of entries) {
+      if (!SAFE_IFACE_REGEX.test(name)) continue;
+      const isWifi =
+        fs.existsSync(`/sys/class/net/${name}/wireless`) ||
+        fs.existsSync(`/sys/class/net/${name}/phy80211`);
+      if (!isWifi) continue;
+      let phy = 'phy0';
+      try {
+        const phyName = fs.readFileSync(`/sys/class/net/${name}/phy80211/name`, 'utf8').trim();
+        if (phyName) phy = phyName;
+      } catch {
+        // Ignore missing phy name
+      }
+      let modeType = 'managed';
+      try {
+        const arpType = Number.parseInt(
+          fs.readFileSync(`/sys/class/net/${name}/type`, 'utf8').trim(),
+          10
+        );
+        if (arpType === 803 || arpType === 802 || arpType === 801) {
+          modeType = 'monitor';
+        } else if (isLinuxIfacePromiscuous(name)) {
+          modeType = 'promiscuous';
+        }
+      } catch {
+        // Keep managed default only for verified wireless sysfs entry
+      }
+      results.push({ name, phy, type: modeType });
+    }
+  } catch {
+    // /sys/class/net unreadable
+  }
+  return results;
+}
+
+async function findWindowsWlanHelper(): Promise<string | null> {
+  if (process.platform !== 'win32') return null;
+  const envHelper = process.env.PLATYPI_WLANHELPER_PATH;
+  if (
+    envHelper &&
+    path.basename(envHelper).toLowerCase() === 'wlanhelper.exe' &&
+    fs.existsSync(envHelper)
+  ) {
+    return envHelper;
+  }
+  const windir = process.env.WINDIR ?? 'C:\\Windows';
+  const candidates = [
+    path.join(windir, 'System32', 'Npcap', 'wlanhelper.exe'),
+    path.join(windir, 'Sysnative', 'Npcap', 'wlanhelper.exe'),
+    path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Npcap', 'wlanhelper.exe'),
+    path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Npcap', 'wlanhelper.exe'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const whereRes = await runSafeCommand('where', ['wlanhelper.exe'], 1500);
+  if (whereRes.ok && whereRes.stdout.trim()) {
+    return whereRes.stdout.trim().split(/\r?\n/)[0].trim();
+  }
+  return null;
+}
+
+async function runWindowsWlanHelper(
+  helperPath: string,
+  adapterName: string,
+  adapterGuid: string | null | undefined,
+  args: string[],
+  timeoutMs = 3500
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const targets: string[] = [];
+  if (adapterGuid && SAFE_WIN_GUID_REGEX.test(adapterGuid)) targets.push(adapterGuid);
+  if (SAFE_WIN_IFACE_REGEX.test(adapterName) && !targets.includes(adapterName)) targets.push(adapterName);
+  let lastRes = { ok: false, stdout: '', stderr: '' };
+  for (const target of targets) {
+    const res = await runSafeCommand(helperPath, [target, ...args], timeoutMs);
+    lastRes = res;
+    if (res.ok && (args[0] !== 'mode' || args.length > 1 || parseWlanHelperModeOutput(res.stdout))) {
+      return res;
+    }
+  }
+  return lastRes;
+}
+
+async function readVerifiedLinuxWifiMode(ifaceName: string): Promise<string | null> {
+  if (process.platform !== 'linux' || !SAFE_IFACE_REGEX.test(ifaceName)) return null;
+  const iwBin = await findLinuxBin('iw');
+  if (iwBin) {
+    const iwRes = await runSafeCommand(iwBin, ['dev'], 2500);
+    if (iwRes.ok) {
+      const found = parseIwDevOutput(iwRes.stdout).find((w) => w.name === ifaceName);
+      if (found) {
+        if (found.type === 'managed' && isLinuxIfacePromiscuous(found.name)) return 'promiscuous';
+        return found.type;
+      }
+    }
+  }
+  const sysfsFound = readLinuxSysfsWifiInterfaces().find((w) => w.name === ifaceName);
+  return sysfsFound ? sysfsFound.type : null;
 }
 
 async function queryWindowsUsbAndNetAdapters(): Promise<{
@@ -135,9 +284,9 @@ async function queryWindowsUsbAndNetAdapters(): Promise<{
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 48 | ForEach-Object { "$($_.Class) | $($_.FriendlyName) | $($_.InstanceId)" }',
+        'Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match "^USB\\\\" } | Select-Object -First 64 | ForEach-Object { "$($_.Class) | $($_.FriendlyName) | $($_.InstanceId)" }',
       ],
-      4000
+      4500
     ),
     runSafeCommand(
       'powershell.exe',
@@ -145,25 +294,39 @@ async function queryWindowsUsbAndNetAdapters(): Promise<{
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-NetAdapter -Physical | Select-Object Name, InterfaceDescription, Status | ConvertTo-Json -Compress',
+        'Get-NetAdapter -Physical | Select-Object Name, InterfaceDescription, Status, PromiscuousMode, PnPDeviceID, InterfaceGuid | ConvertTo-Json -Compress',
       ],
-      4000
+      4500
     ),
   ]);
+
+  let resolvedNetStdout = netRes.ok ? netRes.stdout.trim() : '';
+  if (!resolvedNetStdout) {
+    const fallbackNet = await runSafeCommand(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-NetAdapter | Select-Object Name, InterfaceDescription, Status, PnPDeviceID, InterfaceGuid | ConvertTo-Json -Compress',
+      ],
+      4500
+    );
+    if (fallbackNet.ok) resolvedNetStdout = fallbackNet.stdout.trim();
+  }
 
   if (pnpRes.ok) {
     for (const raw of pnpRes.stdout.split(/\r?\n/)) {
       const line = raw.trim();
       if (!line) continue;
-      // Convert USB\VID_0BDA&PID_8812 to also contain 0bda:8812 so matchProfileInBusLines hits both
       const vidPid = /vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/i.exec(line);
       usbLines.push(vidPid ? `${line} (${vidPid[1].toLowerCase()}:${vidPid[2].toLowerCase()})` : line);
     }
   }
 
-  if (netRes.ok && netRes.stdout.trim()) {
+  if (resolvedNetStdout) {
     try {
-      const parsed = JSON.parse(netRes.stdout.trim());
+      const parsed = JSON.parse(resolvedNetStdout);
       netAdapters = Array.isArray(parsed) ? parsed : [parsed];
     } catch {
       // Ignore malformed JSON
@@ -171,6 +334,40 @@ async function queryWindowsUsbAndNetAdapters(): Promise<{
   }
 
   return { usbLines, netAdapters };
+}
+
+async function readVerifiedWindowsWifiMode(
+  adapterName: string,
+  fallbackStatus?: string
+): Promise<{ mode: string; helperPath: string | null; adapterGuid: string | null }> {
+  const helperPath = await findWindowsWlanHelper();
+  const { netAdapters } = await queryWindowsUsbAndNetAdapters();
+  const matched = netAdapters.find((a) => a.Name === adapterName);
+  const adapterGuid = matched?.InterfaceGuid ?? null;
+  if (helperPath && (SAFE_WIN_IFACE_REGEX.test(adapterName) || (adapterGuid && SAFE_WIN_GUID_REGEX.test(adapterGuid)))) {
+    const modeRes = await runWindowsWlanHelper(helperPath, adapterName, adapterGuid, ['mode'], 3000);
+    if (modeRes.ok) {
+      const parsedMode = parseWlanHelperModeOutput(modeRes.stdout);
+      if (parsedMode === 'monitor') return { mode: 'monitor', helperPath, adapterGuid };
+      if (parsedMode === 'promiscuous') return { mode: 'promiscuous', helperPath, adapterGuid };
+      if (parsedMode === 'managed') {
+        return {
+          mode: matched?.PromiscuousMode === true ? 'promiscuous' : 'managed',
+          helperPath,
+          adapterGuid,
+        };
+      }
+    }
+  }
+  const status = matched?.Status ?? fallbackStatus;
+  if (matched?.PromiscuousMode === true) {
+    return { mode: 'promiscuous', helperPath, adapterGuid };
+  }
+  return {
+    mode: String(status ?? '').toLowerCase() === 'up' ? 'managed' : 'down',
+    helperPath,
+    adapterGuid,
+  };
 }
 
 function findMatchingSysfsSerial(profileUsbIds: string[], serialNodes: string[]): string | null {
@@ -223,11 +420,11 @@ export async function detectAndConfigureHardwareItem(
     chipset: params.chipset ?? 'Generic',
     category: params.category ?? 'wifi',
   });
-  const mode = getModeOption(profile, params.requestedMode);
+  const requestedModeInitial = getModeOption(profile, params.requestedMode);
   const targetOs: TargetOsId = params.targetOs ?? 'kali-debian';
   const platform = process.platform;
   const isLinux = platform === 'linux';
-  const isElevated = typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+  const isElevated = await checkHostElevated();
   const executeModeSwitch = params.executeModeSwitch !== false;
   const confirmedDriverInstall = params.confirmedDriverInstall === true;
 
@@ -285,15 +482,22 @@ export async function detectAndConfigureHardwareItem(
       }
     }
 
-    if (hasIw && profile.category === 'wifi') {
-      const iwRes = await runSafeCommand('iw', ['dev'], 2500);
-      if (iwRes.ok) {
-        wifiInterfaces = parseIwDevOutput(iwRes.stdout);
+    if (profile.category === 'wifi') {
+      const iwBin = hasIw ? 'iw' : await findLinuxBin('iw');
+      if (iwBin) {
+        const iwRes = await runSafeCommand(iwBin, ['dev'], 2500);
+        if (iwRes.ok) {
+          wifiInterfaces = parseIwDevOutput(iwRes.stdout);
+        }
+      }
+      if (wifiInterfaces.length === 0) {
+        wifiInterfaces = readLinuxSysfsWifiInterfaces();
       }
     }
 
     if (hasHciconfig && profile.category === 'ble') {
-      const hciRes = await runSafeCommand('hciconfig', [], 2500);
+      const hciBin = (await findLinuxBin('hciconfig')) || 'hciconfig';
+      const hciRes = await runSafeCommand(hciBin, [], 2500);
       if (hciRes.ok) {
         hciInterfaces = parseHciconfigOutput(hciRes.stdout);
       }
@@ -345,16 +549,22 @@ export async function detectAndConfigureHardwareItem(
       }
     }
   } else if (platform === 'win32' && profile.category === 'wifi' && winNetAdapters.length > 0) {
-    const hints = profile.usbMatchHints.map((h) => h.toLowerCase());
-    const matchedNet = winNetAdapters.find((n) => {
-      const desc = `${n.Name ?? ''} ${n.InterfaceDescription ?? ''}`.toLowerCase();
-      return hints.some((h) => h.length >= 3 && desc.includes(h));
-    });
+    const matchedNet = matchWindowsNetAdapterForProfile(
+      winNetAdapters,
+      profile.usbIds,
+      profile.usbMatchHints,
+      detected
+    );
     if (matchedNet) {
       detected = true;
       detectedVia = detectedVia === 'none' ? 'usb' : detectedVia;
       interfaceName = matchedNet.Name ?? null;
-      currentMode = matchedNet.Status === 'Up' ? 'managed' : 'down';
+      if (interfaceName) {
+        const winModeInfo = await readVerifiedWindowsWifiMode(interfaceName, matchedNet.Status);
+        currentMode = winModeInfo.mode;
+      } else {
+        currentMode = matchedNet.Status === 'Up' ? 'managed' : 'down';
+      }
       matchedDeviceLine =
         matchedDeviceLine ??
         `${matchedNet.Name ?? 'Wi-Fi'} (${matchedNet.InterfaceDescription ?? profile.chipset})`;
@@ -393,6 +603,19 @@ export async function detectAndConfigureHardwareItem(
       // Not running directly on Raspberry Pi hardware
     }
   }
+
+  // On passive detection scans (executeModeSwitch=false), align targetMode with the adapter's
+  // actual verified OS mode so Monitor isn't falsely shown as pending when already in Regular/Promiscuous.
+  const mode =
+    !executeModeSwitch && !params.requestedMode && currentMode
+      ? getModeOption(profile, currentMode === 'regular' ? 'managed' : currentMode)
+      : !executeModeSwitch &&
+        detected &&
+        currentMode &&
+        (currentMode === 'managed' || currentMode === 'monitor' || currentMode === 'promiscuous') &&
+        requestedModeInitial.id === profile.defaultMode
+      ? getModeOption(profile, currentMode)
+      : requestedModeInitial;
 
   steps.push({
     id: 'detect',
@@ -537,7 +760,11 @@ export async function detectAndConfigureHardwareItem(
       }
 
       if (profile.category === 'wifi' && interfaceName && SAFE_IFACE_REGEX.test(interfaceName)) {
+        const hasNmcli = await hasBinary('nmcli');
         if (mode.id === 'promiscuous') {
+          const ipBin = (await findLinuxBin('ip')) || 'ip';
+          const iwBin = (await findLinuxBin('iw')) || 'iw';
+          const nmcliBin = (await findLinuxBin('nmcli')) || 'nmcli';
           if (currentMode === 'promiscuous') {
             modeApplied = true;
             steps.push({
@@ -547,29 +774,36 @@ export async function detectAndConfigureHardwareItem(
               detail: `${interfaceName} is already in promiscuous mode.`,
             });
           } else {
-            await runSafeCommand('ip', ['link', 'set', interfaceName, 'down'], 3000);
-            const managedRes = await runSafeCommand('iw', ['dev', interfaceName, 'set', 'type', 'managed'], 3500);
-            await runSafeCommand('ip', ['link', 'set', interfaceName, 'up'], 3000);
-            const promiscRes = await runSafeCommand('ip', ['link', 'set', interfaceName, 'promisc', 'on'], 3000);
-            if (managedRes.ok && promiscRes.ok) {
-              currentMode = 'promiscuous';
+            await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'down'], 3000);
+            const managedRes = await runSafeCommand(iwBin, ['dev', interfaceName, 'set', 'type', 'managed'], 3500);
+            await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'up'], 3000);
+            const promiscRes = await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'promisc', 'on'], 3000);
+            if (hasNmcli) {
+              await runSafeCommand(nmcliBin, ['device', 'set', interfaceName, 'managed', 'yes'], 2500);
+            }
+            const verifiedMode = await readVerifiedLinuxWifiMode(interfaceName);
+            if (verifiedMode) currentMode = verifiedMode;
+            if (verifiedMode === 'promiscuous') {
               modeApplied = true;
               steps.push({
                 id: 'mode',
                 label: 'Mode Setup',
                 status: 'ok',
-                detail: `Switched ${interfaceName} into promiscuous mode (IFF_PROMISC enabled).`,
+                detail: `Verified ${interfaceName} is active in promiscuous mode (IFF_PROMISC enabled).`,
               });
             } else {
               steps.push({
                 id: 'mode',
                 label: 'Mode Setup',
                 status: 'error',
-                detail: `Could not enable promiscuous mode on ${interfaceName} (${promiscRes.stderr.trim().slice(0, 120) || managedRes.stderr.trim().slice(0, 120) || 'adapter busy'}).`,
+                detail: `Could not verify promiscuous mode on ${interfaceName} (${promiscRes.stderr.trim().slice(0, 120) || managedRes.stderr.trim().slice(0, 120) || `adapter remains in ${currentMode ?? 'unknown'} mode`}).`,
               });
             }
           }
         } else {
+          const ipBin = (await findLinuxBin('ip')) || 'ip';
+          const iwBin = (await findLinuxBin('iw')) || 'iw';
+          const nmcliBin = (await findLinuxBin('nmcli')) || 'nmcli';
           const desiredIwMode = mode.id === 'managed' ? 'managed' : 'monitor';
           if (currentMode === desiredIwMode) {
             modeApplied = true;
@@ -580,32 +814,41 @@ export async function detectAndConfigureHardwareItem(
               detail: `${interfaceName} is already in ${desiredIwMode === 'managed' ? 'regular (managed)' : desiredIwMode} mode.`,
             });
           } else {
-            await runSafeCommand('ip', ['link', 'set', interfaceName, 'down'], 3000);
-            const setRes = await runSafeCommand('iw', ['dev', interfaceName, 'set', 'type', desiredIwMode], 3500);
-            await runSafeCommand('ip', ['link', 'set', interfaceName, 'promisc', 'off'], 2500);
-            await runSafeCommand('ip', ['link', 'set', interfaceName, 'up'], 3000);
-            if (setRes.ok) {
-              currentMode = desiredIwMode;
+            if (hasNmcli && desiredIwMode === 'monitor') {
+              await runSafeCommand(nmcliBin, ['device', 'set', interfaceName, 'managed', 'no'], 2500);
+            }
+            await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'down'], 3000);
+            const setRes = await runSafeCommand(iwBin, ['dev', interfaceName, 'set', 'type', desiredIwMode], 3500);
+            await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'promisc', 'off'], 2500);
+            await runSafeCommand(ipBin, ['link', 'set', interfaceName, 'up'], 3000);
+            if (hasNmcli && desiredIwMode === 'managed') {
+              await runSafeCommand(nmcliBin, ['device', 'set', interfaceName, 'managed', 'yes'], 2500);
+            }
+            const verifiedMode = await readVerifiedLinuxWifiMode(interfaceName);
+            if (verifiedMode) currentMode = verifiedMode;
+            if (verifiedMode === desiredIwMode) {
               modeApplied = true;
               steps.push({
                 id: 'mode',
                 label: 'Mode Setup',
                 status: 'ok',
-                detail: `Switched ${interfaceName} into ${desiredIwMode === 'managed' ? 'regular (managed)' : desiredIwMode} mode.`,
+                detail: `Verified ${interfaceName} is active in ${desiredIwMode === 'managed' ? 'regular (managed)' : desiredIwMode} mode.`,
               });
             } else {
               steps.push({
                 id: 'mode',
                 label: 'Mode Setup',
                 status: 'error',
-                detail: `Could not switch ${interfaceName} to ${desiredIwMode} mode (${setRes.stderr.trim().slice(0, 120) || 'adapter busy'}).`,
+                detail: `Could not verify ${desiredIwMode} mode on ${interfaceName} (${setRes.stderr.trim().slice(0, 120) || `adapter remains in ${currentMode ?? 'unknown'} mode`}).`,
               });
             }
           }
         }
       } else if (profile.category === 'ble' && interfaceName && SAFE_HCI_REGEX.test(interfaceName)) {
-        await runSafeCommand('rfkill', ['unblock', 'bluetooth'], 2500);
-        const upRes = await runSafeCommand('hciconfig', [interfaceName, 'up'], 2500);
+        const rfkillBin = (await findLinuxBin('rfkill')) || 'rfkill';
+        const hciBin = (await findLinuxBin('hciconfig')) || 'hciconfig';
+        await runSafeCommand(rfkillBin, ['unblock', 'bluetooth'], 2500);
+        const upRes = await runSafeCommand(hciBin, [interfaceName, 'up'], 2500);
         if (upRes.ok) {
           currentMode = mode.id;
           modeApplied = true;
@@ -640,6 +883,117 @@ export async function detectAndConfigureHardwareItem(
         label: 'Mode Setup',
         status: 'warn',
         detail: `Administrator (root) privileges are required to switch ${interfaceName ?? profile.chipset} into ${mode.shortLabel}.`,
+      });
+    } else if (platform === 'win32' && profile.category === 'wifi' && interfaceName && SAFE_WIN_IFACE_REGEX.test(interfaceName)) {
+      const before = await readVerifiedWindowsWifiMode(interfaceName);
+      if (mode.id === 'managed') {
+        let swOut = '';
+        if (before.helperPath) {
+          const swRes = await runWindowsWlanHelper(before.helperPath, interfaceName, before.adapterGuid, ['mode', 'managed'], 4000);
+          swOut = `${swRes.stderr} ${swRes.stdout}`.trim().slice(0, 140);
+        }
+        if (before.mode === 'down') {
+          await runSafeCommand(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `Enable-NetAdapter -Name '${interfaceName.replace(/'/g, "''")}' -Confirm:$false`,
+            ],
+            4000
+          );
+        }
+        const after = await readVerifiedWindowsWifiMode(interfaceName);
+        currentMode = after.mode;
+        modeApplied = after.mode === 'managed';
+        if (!modeApplied) {
+          needsElevation = !isElevated;
+          steps.push({
+            id: 'mode',
+            label: 'Mode Setup',
+            status: 'error',
+            detail: `Could not switch "${interfaceName}" to Regular (Managed) mode — adapter remains in ${after.mode} mode${swOut ? ` (${swOut})` : isElevated ? ' (Windows driver refused mode switch).' : '. Relaunch RUN-PLATYPI-LIVE.bat and accept the Administrator prompt.'}`,
+          });
+        } else {
+          steps.push({
+            id: 'mode',
+            label: 'Mode Setup',
+            status: 'ok',
+            detail: `Verified "${interfaceName}" is active in regular (managed) mode.`,
+          });
+        }
+      } else if (mode.id === 'monitor') {
+        if (!before.helperPath) {
+          needsElevation = !isElevated;
+          steps.push({
+            id: 'mode',
+            label: 'Mode Setup',
+            status: 'error',
+            detail: 'Npcap wlanhelper.exe not found. Install Npcap with raw 802.11 / monitor support (as Administrator) or pass the USB adapter into WSL2/Linux for monitor mode.',
+          });
+        } else {
+          const swRes = await runWindowsWlanHelper(before.helperPath, interfaceName, before.adapterGuid, ['mode', 'monitor'], 4000);
+          const after = await readVerifiedWindowsWifiMode(interfaceName);
+          currentMode = after.mode;
+          modeApplied = after.mode === 'monitor';
+          if (modeApplied) {
+            steps.push({
+              id: 'mode',
+              label: 'Mode Setup',
+              status: 'ok',
+              detail: `Verified "${interfaceName}" is active in monitor mode via Npcap.`,
+            });
+          } else {
+            const privBlocked = /access|denied|admin|priv/i.test(`${swRes.stderr} ${swRes.stdout}`);
+            needsElevation = !isElevated || privBlocked;
+            steps.push({
+              id: 'mode',
+              label: 'Mode Setup',
+              status: 'error',
+              detail: isElevated
+                ? `Windows driver for "${interfaceName}" stayed in ${after.mode} mode (${`${swRes.stderr} ${swRes.stdout}`.trim().slice(0, 140) || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WSL2 usbipd-win'}).`
+                : `Administrator rights required to switch "${interfaceName}" into monitor mode (${`${swRes.stderr} ${swRes.stdout}`.trim().slice(0, 140) || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`,
+            });
+          }
+        }
+      } else if (mode.id === 'promiscuous') {
+        // Exit monitor mode first so clicking Promiscuous never leaves Monitor stuck on Windows
+        if (before.helperPath && before.mode === 'monitor') {
+          await runWindowsWlanHelper(before.helperPath, interfaceName, before.adapterGuid, ['mode', 'managed'], 4000);
+        }
+        const after = await readVerifiedWindowsWifiMode(interfaceName);
+        currentMode = after.mode;
+        modeApplied = after.mode === 'promiscuous';
+        if (modeApplied) {
+          steps.push({
+            id: 'mode',
+            label: 'Mode Setup',
+            status: 'ok',
+            detail: `Verified "${interfaceName}" has PromiscuousMode active.`,
+          });
+        } else {
+          needsElevation = !isElevated;
+          steps.push({
+            id: 'mode',
+            label: 'Mode Setup',
+            status: 'warn',
+            detail:
+              before.mode === 'monitor' && after.mode === 'managed'
+                ? `Exited monitor mode on "${interfaceName}" into Regular (managed). Windows NDIS enables promiscuous capture per-session inside Packet Viewer / Wireshark (Npcap).`
+                : `Windows does not persist standalone IFF_PROMISC on "${interfaceName}" outside an active capture. Open Packet Viewer or Wireshark to capture in promiscuous mode via Npcap.`,
+          });
+        }
+      }
+    } else if (profile.category === 'wifi' && !interfaceName) {
+      steps.push({
+        id: 'mode',
+        label: 'Mode Setup',
+        status: 'error',
+        detail:
+          platform === 'win32'
+            ? `Detected ${profile.chipset} on USB, but no Windows Wi-Fi interface matched it. Verify the driver in Device Manager, run PlatyPi as Administrator, and click Re-Scan.`
+            : `Detected ${profile.chipset} on USB, but no wireless interface (wlan*) was bound yet. Verify kernel driver (${profile.kernelModules.join(', ') || 'mt7921u'}) is loaded and click Re-Scan.`,
       });
     } else {
       needsElevation = true;
@@ -698,8 +1052,11 @@ export async function detectAndConfigureHardwareItem(
     state = 'needs-privilege';
     message = `Device found — ${profile.chipset} detected by the OS, but root/sudo is needed to switch into ${mode.shortLabel}.`;
   } else {
-    state = 'detected-ready';
-    message = `Device found — ${profile.chipset} physically detected by the OS.`;
+    const modeStep = steps.find((s) => s.id === 'mode' && (s.status === 'error' || s.status === 'warn'));
+    state = modeStep?.status === 'error' ? 'error' : 'detected-ready';
+    message =
+      modeStep?.detail ??
+      `Device found — ${profile.chipset} physically detected by the OS${currentMode ? ` (${currentMode})` : ''}.`;
   }
 
   steps.push({
@@ -837,13 +1194,15 @@ export async function scanAllHostAttachedHardware(params?: {
       }
     }
     if (hasIw) {
-      const iwRes = await runSafeCommand('iw', ['dev'], 2500);
+      const iwBin = (await findLinuxBin('iw')) || 'iw';
+      const iwRes = await runSafeCommand(iwBin, ['dev'], 2500);
       if (iwRes.ok) {
         wifiInterfaces = parseIwDevOutput(iwRes.stdout);
       }
     }
     if (hasHciconfig) {
-      const hciRes = await runSafeCommand('hciconfig', [], 2500);
+      const hciBin = (await findLinuxBin('hciconfig')) || 'hciconfig';
+      const hciRes = await runSafeCommand(hciBin, [], 2500);
       if (hciRes.ok) {
         hciInterfaces = parseHciconfigOutput(hciRes.stdout);
       }
@@ -1067,3 +1426,220 @@ export async function scanAllHostAttachedHardware(params?: {
 
   return detectedResults;
 }
+
+export interface WifiChannelTuneResult {
+  ok: boolean;
+  statusCode: number;
+  interfaceId: string;
+  channel: number;
+  band: WifiBandId;
+  frequencyMhz: number;
+  command: string | null;
+  needsElevation: boolean;
+  message: string;
+}
+
+export async function tuneWifiChannelOnHost(rawInput: {
+  interfaceId?: unknown;
+  channel?: unknown;
+  band?: unknown;
+}): Promise<WifiChannelTuneResult> {
+  const checked = validateChannelTuneInput(rawInput);
+  if (!checked.ok) {
+    return {
+      ok: false,
+      statusCode: 400,
+      interfaceId: String(rawInput?.interfaceId ?? ''),
+      channel: Number(rawInput?.channel) || 0,
+      band: '2.4',
+      frequencyMhz: 0,
+      command: null,
+      needsElevation: false,
+      message: checked.error,
+    };
+  }
+
+  const { interfaceId, channel, band, frequencyMhz } = checked;
+  const isElevated = await checkHostElevated();
+
+  if (process.platform === 'linux') {
+    const iwBin = await findLinuxBin('iw');
+    if (!iwBin) {
+      return {
+        ok: false,
+        statusCode: 503,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`,
+        needsElevation: false,
+        message: 'Linux wireless utility "iw" was not found on this host.',
+      };
+    }
+
+    if (!isElevated) {
+      return {
+        ok: false,
+        statusCode: 403,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`,
+        needsElevation: true,
+        message: `Root privileges are required to tune ${interfaceId} to Ch ${channel} (${frequencyMhz} MHz). Run: sudo iw dev ${interfaceId} set freq ${frequencyMhz}`,
+      };
+    }
+
+    // Prefer exact MHz frequency to eliminate 2.4 GHz vs 6 GHz channel 1-14 ambiguity
+    const freqRes = await runSafeCommand(
+      iwBin,
+      ['dev', interfaceId, 'set', 'freq', String(frequencyMhz)],
+      3500
+    );
+    if (freqRes.ok) {
+      return {
+        ok: true,
+        statusCode: 200,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `iw dev ${interfaceId} set freq ${frequencyMhz}`,
+        needsElevation: false,
+        message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).`,
+      };
+    }
+
+    // Fallback to `set channel <ch>` on 2.4/5 GHz drivers that reject set freq
+    if (band !== '6') {
+      const chRes = await runSafeCommand(
+        iwBin,
+        ['dev', interfaceId, 'set', 'channel', String(channel)],
+        3500
+      );
+      if (chRes.ok) {
+        return {
+          ok: true,
+          statusCode: 200,
+          interfaceId,
+          channel,
+          band,
+          frequencyMhz,
+          command: `iw dev ${interfaceId} set channel ${channel}`,
+          needsElevation: false,
+          message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).`,
+        };
+      }
+      const errDetail = (chRes.stderr || chRes.stdout || freqRes.stderr || '').trim().slice(0, 180);
+      return {
+        ok: false,
+        statusCode: 409,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`,
+        needsElevation: false,
+        message:
+          errDetail ||
+          `Driver on ${interfaceId} refused Ch ${channel} (${frequencyMhz} MHz). Ensure the adapter is in Monitor mode.`,
+      };
+    }
+
+    const detail6 = (freqRes.stderr || freqRes.stdout || '').trim().slice(0, 180);
+    return {
+      ok: false,
+      statusCode: 409,
+      interfaceId,
+      channel,
+      band,
+      frequencyMhz,
+      command: `sudo iw dev ${interfaceId} set freq ${frequencyMhz}`,
+      needsElevation: false,
+      message:
+        detail6 ||
+        `Adapter ${interfaceId} refused 6 GHz Ch ${channel} (${frequencyMhz} MHz). Verify regulatory domain (iw reg set) and 6 GHz hardware support.`,
+    };
+  }
+
+  if (process.platform === 'win32') {
+    const helper = await findWindowsWlanHelper();
+    if (!helper) {
+      return {
+        ok: false,
+        statusCode: 503,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `wlanhelper "${interfaceId}" channel ${channel}`,
+        needsElevation: !isElevated,
+        message:
+          'Npcap wlanhelper.exe was not found. Install Npcap with raw 802.11 support to tune channels on Windows.',
+      };
+    }
+    if (!isElevated) {
+      return {
+        ok: false,
+        statusCode: 403,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `wlanhelper "${interfaceId}" channel ${channel}`,
+        needsElevation: true,
+        message:
+          'Administrator privileges are required to tune Wi-Fi channels on Windows. Relaunch via RUN-PLATYPI-LIVE.bat as Administrator.',
+      };
+    }
+
+    const guidMatch = /(\{[0-9a-fA-F-]{36}\})/.exec(interfaceId);
+    const cleanedName = guidMatch ? guidMatch[1] : interfaceId;
+    const res = await runWindowsWlanHelper(helper, cleanedName, guidMatch?.[1] ?? null, [
+      'channel',
+      String(channel),
+    ]);
+    if (res.ok) {
+      return {
+        ok: true,
+        statusCode: 200,
+        interfaceId,
+        channel,
+        band,
+        frequencyMhz,
+        command: `wlanhelper "${cleanedName}" channel ${channel}`,
+        needsElevation: false,
+        message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).`,
+      };
+    }
+    const detailWin = (res.stderr || res.stdout || '').trim().slice(0, 180);
+    return {
+      ok: false,
+      statusCode: 409,
+      interfaceId,
+      channel,
+      band,
+      frequencyMhz,
+      command: `wlanhelper "${cleanedName}" channel ${channel}`,
+      needsElevation: false,
+      message:
+        detailWin ||
+        `Windows driver on ${interfaceId} rejected channel ${channel}. Verify Monitor mode is active first.`,
+    };
+  }
+
+  return {
+    ok: false,
+    statusCode: 501,
+    interfaceId,
+    channel,
+    band,
+    frequencyMhz,
+    command: null,
+    needsElevation: false,
+    message: `Channel tuning is only supported on Linux or Windows hosts (detected ${process.platform}).`,
+  };
+}
+

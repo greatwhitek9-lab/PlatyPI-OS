@@ -721,11 +721,21 @@ mkdir -p /usr/local/bin /etc/systemd/system /etc/avahi/services /usr/share/appli
 cat > /usr/local/bin/platypi-launch.sh <<'LAUNCH_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${'${'}PATH:-}"
 export HOST="${'${'}HOST:-0.0.0.0}"
 export PORT="${'${'}PORT:-__PLATYPI_PORT__}"
 export NO_OPEN=1
 export NODE_ENV=production
 export PLATYPI_ALONGSIDE_PI_OS=1
+if [ "$(id -u)" -eq 0 ]; then
+  export PLATYPI_IS_ADMIN=1
+fi
+for iw_cand in /usr/sbin/iw /sbin/iw /usr/bin/iw /bin/iw; do
+  if [ -x "$iw_cand" ]; then
+    export PLATYPI_IW_PATH="$iw_cand"
+    break
+  fi
+done
 
 NODE_EXEC=""
 if [ -x /opt/platypi/node/bin/node ]; then
@@ -754,6 +764,7 @@ Wants=network-online.target bluetooth.target avahi-daemon.service
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_DIR
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=HOST=0.0.0.0
 Environment=PORT=$APP_PORT
 Environment=NO_OPEN=1

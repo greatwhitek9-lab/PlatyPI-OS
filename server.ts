@@ -225,6 +225,12 @@ import {
   readWorkspaceFile,
   saveWorkspaceFile,
 } from './src/utils/kaliSandboxServer.ts';
+import {
+  buildOfflineDefensiveSandboxScript,
+  buildSafeSlugFilename,
+  validateNaturalLanguageDefensiveGoal,
+  verifyGeneratedSandboxScriptSafety,
+} from './src/utils/nlSandboxCommandLogic.ts';
 import type { TorBrowseMode, TorSecurityLevel } from './src/utils/torBrowserEngine.ts';
 import { browseViaPlatyPiTor, probeTorDaemonStatus } from './src/utils/torProxyServer.ts';
 import {
@@ -242,6 +248,7 @@ import { HARDWARE_SETUP_PROFILES } from './src/utils/hardwareAutoSetupEngine.ts'
 import {
   detectAndConfigureHardwareItem,
   scanAllHostAttachedHardware,
+  tuneWifiChannelOnHost,
 } from './src/utils/hardwareAutoSetupServer.ts';
 import type { HardwareCategoryId } from './src/utils/hardwareInventoryEngine.ts';
 import {
@@ -563,7 +570,7 @@ async function startServer() {
     if (req.path.startsWith('/api/') && !req.path.startsWith('/api/ai-wallet/admin')) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range, Authorization');
       res.setHeader(
         'Access-Control-Expose-Headers',
         'Content-Disposition, Content-Range, Content-Length, X-PlatyPi-Payload-SHA256, X-PlatyPi-Version, X-PlatyPi-Entries, X-PlatyPi-Edition, X-PlatyPi-Folder'
@@ -3078,6 +3085,450 @@ async function startServer() {
         error: 'Unable to launch Wireshark GUI from this environment.',
       });
     }
+  });
+
+  // =========================================================================
+  // PASSIVE PACKET VIEWER (.pcap LIVE CAPTURE & INTERFACE PROBE)
+  // =========================================================================
+  const packetCaptureRateMap = new Map<string, number[]>();
+  const checkPacketCaptureRateLimit = (ipKey: string): boolean => {
+    const now = Date.now();
+    const recent = (packetCaptureRateMap.get(ipKey) ?? []).filter((ts) => now - ts < 60_000);
+    if (recent.length >= 20) {
+      packetCaptureRateMap.set(ipKey, recent);
+      return false;
+    }
+    recent.push(now);
+    packetCaptureRateMap.set(ipKey, recent);
+    return true;
+  };
+
+  app.get('/api/packets/interfaces', async (_req, res) => {
+    const status = await probeWiresharkAndNpcap();
+    const interfaces: Array<{
+      index: string;
+      device: string;
+      friendlyName: string;
+      isLoopback: boolean;
+      isWireless: boolean;
+    }> = [];
+    if (status.tsharkPath) {
+      try {
+        const { stdout } = await execFileAsync(status.tsharkPath, ['-D'], {
+          timeout: 6000,
+          maxBuffer: 256 * 1024,
+        });
+        interfaces.push(...parseTsharkInterfaces(stdout));
+      } catch {
+        // Fall through to OS interface list
+      }
+    }
+    if (interfaces.length === 0) {
+      const osIfaces = os.networkInterfaces();
+      let idx = 1;
+      for (const name of Object.keys(osIfaces)) {
+        const lower = name.toLowerCase();
+        interfaces.push({
+          index: String(idx++),
+          device: name,
+          friendlyName: name,
+          isLoopback: lower === 'lo' || lower.includes('loopback'),
+          isWireless: /(wi-?fi|wlan|wlp|wlx|wireless|802\.11|mon)/i.test(lower),
+        });
+      }
+    }
+    return res.json({
+      ok: true,
+      tsharkInstalled: Boolean(status.tsharkPath),
+      dumpcapInstalled: Boolean(status.dumpcapPath),
+      npcapInstalled: status.npcapInstalled,
+      platform: process.platform,
+      interfaces,
+      note: status.tsharkPath || status.dumpcapPath
+        ? `Ready for passive .pcap capture (${status.driverLabel}).`
+        : 'tshark/dumpcap is not installed on this host. You can still open and inspect local .pcap files offline with EAPOL handshake detection.',
+    });
+  });
+
+  app.post('/api/packets/channel', async (req, res) => {
+    const result = await tuneWifiChannelOnHost({
+      interfaceId: req.body?.interfaceId,
+      channel: req.body?.channel,
+      band: req.body?.band,
+    });
+    return res.status(result.statusCode).json({
+      ok: result.ok,
+      interfaceId: result.interfaceId,
+      channel: result.channel,
+      band: result.band,
+      frequencyMhz: result.frequencyMhz,
+      command: result.command,
+      needsElevation: result.needsElevation,
+      error: result.ok ? undefined : result.message,
+      message: result.message,
+    });
+  });
+
+  app.post('/api/packets/capture', async (req, res) => {
+    const ipKey = req.ip || req.socket?.remoteAddress || 'local';
+    if (!checkPacketCaptureRateLimit(ipKey)) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Rate limit reached (20 passive captures per minute). Wait a moment and retry.',
+      });
+    }
+
+    const rawIface = String(req.body?.interfaceId ?? '').trim();
+    const rawDuration = Number(req.body?.durationSec ?? 5);
+    const durationSec = Number.isFinite(rawDuration)
+      ? Math.max(1, Math.min(20, Math.round(rawDuration)))
+      : 5;
+    const rawLimit = Number(req.body?.packetLimit ?? 120);
+    const packetLimit = Number.isFinite(rawLimit)
+      ? Math.max(5, Math.min(300, Math.round(rawLimit)))
+      : 120;
+    const filterCheck = validateWiresharkDisplayFilter(
+      typeof req.body?.displayFilter === 'string' ? req.body.displayFilter : ''
+    );
+    if (!rawIface || rawIface.startsWith('-') || !/^[a-zA-Z0-9._:{}\\\/-]{1,80}$/.test(rawIface)) {
+      return res.status(400).json({ ok: false, error: 'Select a valid capture interface.' });
+    }
+    if (!filterCheck.valid) {
+      return res.status(400).json({ ok: false, error: filterCheck.error || 'Invalid display filter.' });
+    }
+
+    let channelTuneMeta: { channel?: number; band?: string; frequencyMhz?: number; tuneNote?: string } = {};
+    if (req.body?.channel !== undefined && req.body?.channel !== null && req.body?.channel !== '') {
+      const tuneRes = await tuneWifiChannelOnHost({
+        interfaceId: rawIface,
+        channel: req.body.channel,
+        band: req.body.band,
+      });
+      if (tuneRes.ok) {
+        channelTuneMeta = {
+          channel: tuneRes.channel,
+          band: tuneRes.band,
+          frequencyMhz: tuneRes.frequencyMhz,
+          tuneNote: tuneRes.message,
+        };
+      } else {
+        channelTuneMeta = { tuneNote: tuneRes.message };
+      }
+    }
+
+    const status = await probeWiresharkAndNpcap();
+    const captureBin = status.tsharkPath || status.dumpcapPath;
+    if (!captureBin) {
+      return res.status(503).json({
+        ok: false,
+        error:
+          'Live capture requires tshark/dumpcap (with Npcap on Windows or wireshark group on Linux). Use "Open .pcap" to inspect saved captures offline. Zero fake packets are generated.',
+      });
+    }
+    if (process.platform === 'win32' && !status.npcapInstalled) {
+      return res.status(503).json({
+        ok: false,
+        error:
+          'Npcap kernel driver was not detected in System32\\Npcap. Install Npcap to enable live Windows packet capture.',
+      });
+    }
+
+    const isTshark = captureBin === status.tsharkPath;
+    const tmpName = `platypi-cap-${crypto.randomBytes(10).toString('hex')}.pcap`;
+    const tmpPath = path.join(os.tmpdir(), tmpName);
+    const monitorModeRequested = req.body?.monitorMode === true;
+
+    const args = isTshark
+      ? [
+          '-i', rawIface,
+          '-a', `duration:${durationSec}`,
+          '-c', String(packetLimit),
+          '-n',
+          '-F', 'pcap',
+          '-w', tmpPath,
+        ]
+      : [
+          '-i', rawIface,
+          '-a', `duration:${durationSec}`,
+          '-c', String(packetLimit),
+          '-P',
+          '-w', tmpPath,
+        ];
+    if (monitorModeRequested) {
+      args.splice(2, 0, '-I');
+    }
+    if (isTshark && filterCheck.sanitized) {
+      args.push('-Y', filterCheck.sanitized);
+    }
+
+    try {
+      await execFileAsync(captureBin, args, {
+        timeout: (durationSec + 8) * 1000,
+        maxBuffer: 2 * 1024 * 1024,
+      });
+      if (!fs.existsSync(tmpPath)) {
+        return res.json({
+          ok: true,
+          interfaceId: rawIface,
+          durationSec,
+          capturedAtIso: new Date().toISOString(),
+          byteLength: 0,
+          pcapBase64: '',
+          filename: `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`,
+          mode: 'live',
+          ...channelTuneMeta,
+          note: `Capture completed (${durationSec}s) with no packets written on ${rawIface}.`,
+        });
+      }
+      const stat = fs.statSync(tmpPath);
+      const maxBytes = 8 * 1024 * 1024;
+      if (stat.size > maxBytes) {
+        return res.status(413).json({
+          ok: false,
+          error: 'Captured .pcap exceeded the 8 MB safety limit. Reduce duration or packet limit.',
+        });
+      }
+      const rawBuf = fs.readFileSync(tmpPath);
+      return res.json({
+        ok: true,
+        interfaceId: rawIface,
+        durationSec,
+        capturedAtIso: new Date().toISOString(),
+        byteLength: rawBuf.length,
+        pcapBase64: rawBuf.toString('base64'),
+        filename: `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`,
+        mode: 'live',
+        ...channelTuneMeta,
+        note: `Captured ${rawBuf.length.toLocaleString()} bytes on ${rawIface} via passive ${isTshark ? 'tshark' : 'dumpcap'}.`,
+      });
+    } catch (err: unknown) {
+      const detail =
+        err && typeof err === 'object' && 'stderr' in err
+          ? String((err as { stderr?: unknown }).stderr ?? '').trim().slice(0, 180)
+          : '';
+      return res.status(503).json({
+        ok: false,
+        error:
+          detail ||
+          `Passive capture could not open "${rawIface}". Check Administrator/root or wireshark group permissions and verify Npcap is installed on Windows.`,
+      });
+    } finally {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  });
+
+  // =========================================================================
+  // REAL-TIME WI-FI DEAUTH DETECTOR — ALERT LOG & PCAP SNIPPET PERSISTENCE
+  // =========================================================================
+  const SAFE_DEAUTH_ALERT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+  const DEAUTH_MAX_ALERTS = 200;
+  const DEAUTH_MAX_SNIPPET_BYTES = 512 * 1024;
+  const getDeauthAlertDir = () => {
+    const base = process.env.PLATYPI_DATA_DIR?.trim() || path.join(process.cwd(), 'platypi-data');
+    return path.join(base, 'deauth-alerts');
+  };
+  const ensureDeauthAlertDir = () => {
+    const dir = getDeauthAlertDir();
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const isValidPcapMagic = (buf: Buffer): boolean => {
+    if (buf.length < 24) return false;
+    const magic = buf.readUInt32BE(0);
+    return (
+      magic === 0xa1b2c3d4 ||
+      magic === 0xd4c3b2a1 ||
+      magic === 0xa1b23c4d ||
+      magic === 0x4d3cb2a1
+    );
+  };
+  const readDeauthAlertIndex = (): Array<Record<string, unknown>> => {
+    try {
+      const idxPath = path.join(getDeauthAlertDir(), 'alerts.json');
+      if (!fs.existsSync(idxPath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeDeauthAlertIndex = (alerts: Array<Record<string, unknown>>) => {
+    const dir = ensureDeauthAlertDir();
+    const idxPath = path.join(dir, 'alerts.json');
+    fs.writeFileSync(idxPath, JSON.stringify(alerts, null, 2), 'utf8');
+  };
+
+  app.get('/api/deauth/alerts', (_req, res) => {
+    const dir = getDeauthAlertDir();
+    const alerts = readDeauthAlertIndex().map((entry) => {
+      const id = String(entry.id ?? '');
+      const hasSnippet =
+        SAFE_DEAUTH_ALERT_ID_RE.test(id) && fs.existsSync(path.join(dir, `${id}.pcap`));
+      return {
+        ...entry,
+        savedToHost: true,
+        serverDownloadUrl: hasSnippet ? `/api/deauth/alerts/${encodeURIComponent(id)}/pcap` : undefined,
+      };
+    });
+    return res.json({ ok: true, storageDir: dir, alerts });
+  });
+
+  app.post('/api/deauth/alerts', (req, res) => {
+    const body = req.body ?? {};
+    const rawId = String(body.id ?? '').trim();
+    const id = SAFE_DEAUTH_ALERT_ID_RE.test(rawId)
+      ? rawId
+      : `deauth-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const rawSeverity = String(body.severity ?? 'elevated');
+    const severity = ['elevated', 'critical', 'manual'].includes(rawSeverity)
+      ? rawSeverity
+      : 'elevated';
+    const rawSource = String(body.sourceMode ?? 'live');
+    const sourceMode = ['live', 'pcap-import', 'manual'].includes(rawSource)
+      ? rawSource
+      : 'live';
+    const dir = ensureDeauthAlertDir();
+
+    let savedBytes = 0;
+    let hasSnippet = false;
+    const rawB64 = typeof body.pcapSnippetBase64 === 'string' ? body.pcapSnippetBase64.trim() : '';
+    if (rawB64) {
+      if (rawB64.length > Math.ceil((DEAUTH_MAX_SNIPPET_BYTES * 4) / 3) + 64) {
+        return res.status(413).json({ ok: false, error: 'PCAP snippet exceeds 512 KB limit.' });
+      }
+      const buf = Buffer.from(rawB64, 'base64');
+      if (!isValidPcapMagic(buf)) {
+        return res.status(400).json({ ok: false, error: 'Invalid libpcap snippet header.' });
+      }
+      fs.writeFileSync(path.join(dir, `${id}.pcap`), buf);
+      savedBytes = buf.length;
+      hasSnippet = true;
+    }
+
+    const safeFilename = String(body.pcapSnippetFilename ?? `${id}.pcap`)
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 72);
+    const entry: Record<string, unknown> = {
+      id,
+      timestampIso:
+        typeof body.timestampIso === 'string' ? body.timestampIso.slice(0, 40) : new Date().toISOString(),
+      severity,
+      sourceMode,
+      interfaceName: String(body.interfaceName ?? 'unknown').slice(0, 64),
+      ratePerSec: Number.isFinite(Number(body.ratePerSec)) ? Number(body.ratePerSec) : 0,
+      thresholdPerSec: Number.isFinite(Number(body.thresholdPerSec)) ? Number(body.thresholdPerSec) : 4,
+      windowDurationSec: Number.isFinite(Number(body.windowDurationSec))
+        ? Number(body.windowDurationSec)
+        : 10,
+      windowCount: Number.isFinite(Number(body.windowCount)) ? Math.round(Number(body.windowCount)) : 0,
+      deauthCount: Number.isFinite(Number(body.deauthCount)) ? Math.round(Number(body.deauthCount)) : 0,
+      disassocCount: Number.isFinite(Number(body.disassocCount))
+        ? Math.round(Number(body.disassocCount))
+        : 0,
+      broadcastCount: Number.isFinite(Number(body.broadcastCount))
+        ? Math.round(Number(body.broadcastCount))
+        : 0,
+      targetedCount: Number.isFinite(Number(body.targetedCount))
+        ? Math.round(Number(body.targetedCount))
+        : 0,
+      affectedBssid:
+        typeof body.affectedBssid === 'string' && body.affectedBssid.trim()
+          ? body.affectedBssid.trim().slice(0, 32)
+          : null,
+      affectedSsid:
+        typeof body.affectedSsid === 'string' && body.affectedSsid.trim()
+          ? body.affectedSsid.trim().slice(0, 64)
+          : null,
+      affectedChannel: Number.isFinite(Number(body.affectedChannel))
+        ? Number(body.affectedChannel)
+        : null,
+      dominantReasonCode: Number.isFinite(Number(body.dominantReasonCode))
+        ? Number(body.dominantReasonCode)
+        : null,
+      dominantReasonLabel:
+        typeof body.dominantReasonLabel === 'string' ? body.dominantReasonLabel.slice(0, 120) : null,
+      avgRssiDbm: Number.isFinite(Number(body.avgRssiDbm)) ? Number(body.avgRssiDbm) : null,
+      summary: String(body.summary ?? 'Wi-Fi deauth alert logged').slice(0, 280),
+      pcapSnippetFilename: safeFilename.endsWith('.pcap') ? safeFilename : `${safeFilename}.pcap`,
+      pcapSnippetBytes: hasSnippet ? savedBytes : Math.max(0, Number(body.pcapSnippetBytes) || 0),
+      pcapSnippetPacketCount: Math.max(0, Math.round(Number(body.pcapSnippetPacketCount) || 0)),
+      savedToHost: true,
+      serverDownloadUrl: hasSnippet ? `/api/deauth/alerts/${encodeURIComponent(id)}/pcap` : undefined,
+    };
+
+    const existing = readDeauthAlertIndex().filter((a) => String(a.id ?? '') !== id);
+    const next = [entry, ...existing];
+    if (next.length > DEAUTH_MAX_ALERTS) {
+      const removed = next.splice(DEAUTH_MAX_ALERTS);
+      for (const old of removed) {
+        const oldId = String(old.id ?? '');
+        if (SAFE_DEAUTH_ALERT_ID_RE.test(oldId)) {
+          try {
+            const p = path.join(dir, `${oldId}.pcap`);
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    writeDeauthAlertIndex(next);
+    return res.status(201).json({ ok: true, alert: entry });
+  });
+
+  app.get('/api/deauth/alerts/:id/pcap', (req, res) => {
+    const id = String(req.params.id ?? '').trim();
+    if (!SAFE_DEAUTH_ALERT_ID_RE.test(id)) {
+      return res.status(400).json({ ok: false, error: 'Invalid alert id.' });
+    }
+    const dir = getDeauthAlertDir();
+    const filePath = path.join(dir, `${id}.pcap`);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ ok: false, error: 'PCAP snippet not found.' });
+    }
+    const match = readDeauthAlertIndex().find((a) => String(a.id ?? '') === id);
+    const dlName = String(match?.pcapSnippetFilename ?? `${id}.pcap`).replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', 'application/vnd.tcpdump.pcap');
+    res.setHeader('Content-Disposition', `attachment; filename="${dlName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(fs.readFileSync(filePath));
+  });
+
+  app.delete('/api/deauth/alerts/:id', (req, res) => {
+    const id = String(req.params.id ?? '').trim();
+    if (!SAFE_DEAUTH_ALERT_ID_RE.test(id)) {
+      return res.status(400).json({ ok: false, error: 'Invalid alert id.' });
+    }
+    const dir = getDeauthAlertDir();
+    const p = path.join(dir, `${id}.pcap`);
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {
+      // ignore
+    }
+    const next = readDeauthAlertIndex().filter((a) => String(a.id ?? '') !== id);
+    writeDeauthAlertIndex(next);
+    return res.json({ ok: true, remaining: next.length });
+  });
+
+  app.delete('/api/deauth/alerts', (_req, res) => {
+    const dir = getDeauthAlertDir();
+    try {
+      if (fs.existsSync(dir)) {
+        for (const f of fs.readdirSync(dir)) {
+          if (f.endsWith('.pcap') || f === 'alerts.json') {
+            fs.unlinkSync(path.join(dir, f));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return res.json({ ok: true, remaining: 0 });
   });
 
   // Direct server-side setup launcher download (Windows .bat, Linux/Kali/Parrot .sh, macOS .command, or all-OS .zip)
@@ -11144,6 +11595,154 @@ Rules:
         stdout: '',
         stderr: err instanceof Error ? err.message : 'Failed to execute code in Kali sandbox.',
         exitCode: 1,
+      });
+    }
+  });
+
+  app.post('/api/terminal/nl-script', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
+      const validation = validateNaturalLanguageDefensiveGoal(rawPrompt, req.body?.language);
+      if (!validation.allowed) {
+        return res.status(400).json({
+          ok: false,
+          blocked: true,
+          error: validation.reason || 'Request blocked by PlatyPi defensive sandbox policy.',
+        });
+      }
+
+      const safetyPromptHits = scanScriptSafety(validation.cleanedPrompt);
+      if (safetyPromptHits.length > 0) {
+        return res.status(400).json({
+          ok: false,
+          blocked: true,
+          error: `Blocked by PlatyPi defensive safety rules: ${safetyPromptHits.join(', ')}`,
+        });
+      }
+
+      const autoRun = Boolean(req.body?.autoRun);
+      const language = validation.language;
+      const fallbackScript = buildOfflineDefensiveSandboxScript(validation.cleanedPrompt, language);
+      let generated = fallbackScript;
+
+      const ai = getGeminiClient();
+      if (ai) {
+        try {
+          const runtimeName =
+            language === 'python' ? 'Python 3' : language === 'javascript' ? 'Node.js JavaScript' : 'Bash';
+          const systemInstruction =
+            `You are PlatyPi OS's strictly DEFENSIVE sandbox script generator inside an unprivileged jailed directory ($HOME = ~).\n` +
+            `Available sandbox folders: ~/captures (contains sample_beacons.json, which is a top-level JSON array of objects with keys {ssid, bssid, band, rssi, security} — handle both list and dict defensively), ~/scripts, ~/wordlists (contains top_lab_words.txt, one candidate per line), ~/notes.\n` +
+            `Target language: ${runtimeName}.\n` +
+            `Generate ONLY clean, safe, read-only diagnostic, log parsing, capture inspection, or system hygiene scripts using built-in standard libraries scoped strictly inside os.environ["HOME"] / process.env.HOME / $HOME.\n` +
+            `NEVER generate offensive pentesting, exploitation, deauthentication, MITM, spoofing, reverse shells, sudo/root escalation, network port scanning, or credential cracking (Hashcat / John) scripts.`;
+
+          const interaction = await withGeminiRetry(() =>
+            ai.interactions.create({
+              model: 'gemini-3.5-flash-lite',
+              input: `Plain-English defensive goal (${runtimeName}): ${validation.cleanedPrompt}`,
+              system_instruction: systemInstruction,
+              store: false,
+              generation_config: {
+                thinking_level: 'minimal',
+                max_output_tokens: 1600,
+              },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string', description: 'Short descriptive title of the defensive script.' },
+                    summary: { type: 'string', description: 'Plain-English 1-2 sentence explanation of what the script checks.' },
+                    code: { type: 'string', description: `Complete valid ${runtimeName} script confined to $HOME.` },
+                    safetyChecklist: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description: 'Short verification checks before/after execution.',
+                    },
+                  },
+                  required: ['title', 'summary', 'code', 'safetyChecklist'],
+                },
+              },
+            } as unknown as Parameters<typeof ai.interactions.create>[0])
+          );
+
+          const rawText = extractAllModelOutputText(interaction).trim();
+          if (rawText) {
+            const parsed = JSON.parse(rawText) as {
+              title?: string;
+              summary?: string;
+              code?: string;
+              safetyChecklist?: string[];
+            };
+            const candidateCode = typeof parsed.code === 'string' ? parsed.code.trim() : '';
+            if (candidateCode) {
+              const codeCheck = verifyGeneratedSandboxScriptSafety(candidateCode, language);
+              const scanHits = scanScriptSafety(candidateCode);
+              if (!codeCheck.safe || scanHits.length > 0) {
+                return res.status(400).json({
+                  ok: false,
+                  blocked: true,
+                  error:
+                    codeCheck.error ||
+                    'Generated code did not satisfy PlatyPi defensive sandbox verification.',
+                });
+              }
+              generated = {
+                title: String(parsed.title || fallbackScript.title).slice(0, 100),
+                language,
+                filename: buildSafeSlugFilename(validation.cleanedPrompt, language),
+                summary: String(parsed.summary || fallbackScript.summary).slice(0, 320),
+                code: candidateCode,
+                safetyChecklist: Array.isArray(parsed.safetyChecklist)
+                  ? parsed.safetyChecklist.map((s) => String(s)).slice(0, 5)
+                  : fallbackScript.safetyChecklist,
+                engineLabel: 'Gemini 3.5 Flash Lite · Defensive Sandbox',
+              };
+            }
+          }
+        } catch (aiErr: unknown) {
+          const classified = classifyGeminiUpstreamError(aiErr);
+          return res.status(classified.httpStatus || 502).json({
+            ok: false,
+            error: classified.userMessage,
+          });
+        }
+      }
+
+      const finalCheck = verifyGeneratedSandboxScriptSafety(generated.code, language);
+      if (!finalCheck.safe) {
+        return res.status(400).json({
+          ok: false,
+          blocked: true,
+          error: finalCheck.error || 'Script failed final sandbox safety verification.',
+        });
+      }
+
+      const saved = await saveWorkspaceFile(req.body?.sessionId, generated.filename, generated.code);
+      let execution = null;
+      if (autoRun) {
+        execution = await executeSandboxCode({
+          sessionId: req.body?.sessionId,
+          language,
+          code: generated.code,
+          filename: generated.filename,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        script: generated,
+        savedPath: saved.path,
+        files: saved.files,
+        execution,
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to generate defensive sandbox script.',
       });
     }
   });

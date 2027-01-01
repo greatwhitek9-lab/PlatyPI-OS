@@ -35,6 +35,7 @@ export interface CyberBootSplashLockProps {
   config: DesktopSecurityConfig;
   versionName: string;
   reducedMotion?: boolean;
+  enableCrashIntro?: boolean;
   persistentMemoryActive: boolean;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
@@ -81,6 +82,7 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
   config,
   versionName,
   reducedMotion = false,
+  enableCrashIntro = false,
   persistentMemoryActive,
   soundEnabled = true,
   onToggleSound,
@@ -92,8 +94,9 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
 }) => {
   const [progress, setProgress] = useState(0);
   const [splashComplete, setSplashComplete] = useState(false);
+  const [autoEnterPaused, setAutoEnterPaused] = useState(false);
   const [crashIntroActive, setCrashIntroActive] = useState(() =>
-    shouldPlayBootCrashIntro({ stage, reducedMotion })
+    enableCrashIntro && shouldPlayBootCrashIntro({ stage, reducedMotion })
   );
   const [splashImgError, setSplashImgError] = useState(false);
   const [emblemImgError, setEmblemImgError] = useState(false);
@@ -107,6 +110,8 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
   const [isVerifying, setIsVerifying] = useState(false);
   const [confirmWipeArmed, setConfirmWipeArmed] = useState(false);
   const chimePlayedRef = useRef(false);
+  const onFinishSplashRef = useRef(onFinishSplash);
+  onFinishSplashRef.current = onFinishSplash;
 
   const themeAccent = useMemo(() => {
     if (config.bootSplashTheme === 'holo-bill') {
@@ -141,8 +146,9 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
     }
     setProgress(0);
     setSplashComplete(false);
-    setCrashIntroActive(shouldPlayBootCrashIntro({ stage: 'splash', reducedMotion }));
-  }, [stage, reducedMotion]);
+    setAutoEnterPaused(false);
+    setCrashIntroActive(enableCrashIntro && shouldPlayBootCrashIntro({ stage: 'splash', reducedMotion }));
+  }, [stage, reducedMotion, enableCrashIntro]);
 
   useEffect(() => {
     if (stage !== 'splash' || crashIntroActive) {
@@ -156,7 +162,8 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
       playSoundCue('os-boot-chime', { enabled: true }, { skipIfSuspended: true });
     }
 
-    const totalMs = reducedMotion ? 900 : Math.max(1200, config.bootSplashDurationMs);
+    // Fast, crisp cyberpunk boot sequence (1.1s nominal, 550ms reduced-motion)
+    const totalMs = reducedMotion ? 550 : Math.min(1300, Math.max(950, config.bootSplashDurationMs));
     const startMs = performance.now();
     let rafId = 0;
 
@@ -176,6 +183,14 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
       window.cancelAnimationFrame(rafId);
     };
   }, [stage, crashIntroActive, config.bootSplashDurationMs, reducedMotion, soundEnabled]);
+
+  useEffect(() => {
+    if (stage !== 'splash' || !splashComplete || autoEnterPaused) return;
+    const timer = window.setTimeout(() => {
+      onFinishSplashRef.current();
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [stage, splashComplete, autoEnterPaused]);
 
   const activeStepIdx = Math.min(
     BOOT_SEQUENCE_STEPS.length - 1,
@@ -492,33 +507,24 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
                 </div>
               </div>
 
-              {/* Stepped Subsystem Checklist */}
-              <ul className="space-y-2 text-xs font-mono">
-                {BOOT_SEQUENCE_STEPS.map((label, idx) => {
-                  const done = splashComplete || idx < activeStepIdx;
-                  const active = !splashComplete && idx === activeStepIdx;
-                  return (
-                    <li
-                      key={label}
-                      className={`flex items-start gap-2.5 ${
-                        done
-                          ? 'text-emerald-300'
-                          : active
-                            ? 'text-white font-semibold'
-                            : 'text-slate-500'
-                      }`}
-                    >
-                      <span aria-hidden="true" className="shrink-0 whitespace-nowrap">{done ? '[OK]' : active ? '[..]' : '[  ]'}</span>
-                      <span>{label}</span>
-                    </li>
-                  );
-                })}
-              </ul>
+              {/* Simplified Subsystem Status */}
+              <div className="rounded-xl border border-[#1E293B] bg-[#070B10]/85 px-4 py-3 flex items-center justify-between gap-3 text-xs font-mono">
+                <span className={splashComplete ? 'text-emerald-300' : 'text-slate-200'}>
+                  {splashComplete ? 'Cyber companion kernel ready' : BOOT_SEQUENCE_STEPS[activeStepIdx]}
+                </span>
+                <span className="text-slate-400 shrink-0 tabular-nums">
+                  {splashComplete ? (autoEnterPaused ? 'Paused' : 'Launching...') : 'Auto-enter'}
+                </span>
+              </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#1E293B]">
-                <div className="text-xs text-[#9FB0C3]">
-                  {splashComplete ? 'Boot checks verified.' : 'You can enter immediately or let boot finish.'}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAutoEnterPaused((v) => !v)}
+                  className="text-xs font-mono text-[#9FB0C3] hover:text-white transition-colors"
+                >
+                  {autoEnterPaused ? 'Resume Auto-Enter' : 'Pause on Splash'}
+                </button>
                 <button
                   type="button"
                   data-testid="btn-enter-platypi-desktop"
@@ -527,8 +533,8 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
                 >
                   <span>
                     {config.passwordProtectEnabled
-                      ? 'Continue to Password Lock'
-                      : 'Enter PlatyPi Desktop'}
+                      ? 'Unlock Session'
+                      : 'Enter Now'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </button>

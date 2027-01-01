@@ -468,10 +468,14 @@ if [ -z "$NODE_BIN" ]; then
   done
 fi
 
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+
 PERSIST="${config.enablePersistence ? '1' : '0'}"
 PORT="${config.appPort}"
 OPEN_KIOSK="${config.enableKioskAutolaunch ? '1' : '0'}"
 CHECK_ONLY=0
+NO_ROOT=0
+ELEVATED_ATTEMPT=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -479,9 +483,38 @@ for arg in "$@"; do
     --ram|--ephemeral) PERSIST="0" ;;
     --kiosk) OPEN_KIOSK="1" ;;
     --check) CHECK_ONLY=1 ;;
+    --no-root) NO_ROOT=1 ;;
+    --elevated-attempt) ELEVATED_ATTEMPT=1 ;;
     --port=*) PORT="\${arg#*=}" ;;
   esac
 done
+
+# Auto-elevate via sudo so portable-server.mjs can switch USB Wi-Fi modes (monitor / managed / promiscuous)
+if [ "$(id -u)" -ne 0 ] && [ "$CHECK_ONLY" -eq 0 ] && [ "$NO_ROOT" -eq 0 ] && [ "$ELEVATED_ATTEMPT" -eq 0 ]; then
+  if command -v sudo >/dev/null 2>&1; then
+    echo "[PlatyPi] Requesting sudo privileges for USB Wi-Fi adapter control..."
+    if sudo -E bash "$0" "$@" --elevated-attempt; then
+      exit 0
+    fi
+    echo "[!] sudo prompt was cancelled or unavailable — continuing without root (Wi-Fi mode switching may be blocked)."
+  fi
+fi
+
+IW_BIN="$(command -v iw || true)"
+if [ -z "$IW_BIN" ]; then
+  for cand in /usr/sbin/iw /sbin/iw /usr/bin/iw /bin/iw; do
+    if [ -x "$cand" ]; then
+      IW_BIN="$cand"
+      break
+    fi
+  done
+fi
+if [ -n "$IW_BIN" ]; then
+  export PLATYPI_IW_PATH="$IW_BIN"
+fi
+TSHARK_BIN="$(command -v tshark || true)"
+IS_ROOT=0
+[ "$(id -u)" -eq 0 ] && IS_ROOT=1
 
 DETECTED_OS="linux"
 DETECTED_PRETTY="Linux"
@@ -506,6 +539,9 @@ echo "  PlatyPi OS v${versionName} — Live View Overlay"
 echo "  Host Machine : $DETECTED_PRETTY ($DETECTED_OS / $(uname -m))"
 echo "  Storage Mode : $([ "$PERSIST" = "1" ] && [ "$USB_WRITABLE" = "1" ] && echo "Writable USB Drive ($USB_ROOT/platypi-data)" || echo "RAM Only (Zero Disk Writes)")"
 echo "  Browser URL  : http://127.0.0.1:$PORT"
+echo "  Root Access  : $([ "$IS_ROOT" -eq 1 ] && echo 'YES (USB Wi-Fi mode switching enabled)' || echo 'NO (re-run with sudo or without --no-root to switch modes)')"
+echo "  Wi-Fi Tool   : $([ -n "$IW_BIN" ] && echo "READY ($IW_BIN)" || echo 'NOT FOUND (sudo apt-get install -y iw)')"
+echo "  Packet Cap   : $([ -n "$TSHARK_BIN" ] && echo "READY ($TSHARK_BIN)" || echo 'OPTIONAL (sudo apt-get install -y tshark)')"
 echo "========================================================================"
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -513,6 +549,15 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "Runtime : $([ -f "$SERVER_MJS" ] && echo 'OK (portable-server.mjs)' || echo 'MISSING portable-server.mjs')"
   echo "Web UI  : $([ -f "$DIST_INDEX" ] && echo 'OK (dist/index.html)' || echo 'MISSING dist/index.html')"
   echo "USB Dir : $([ "$USB_WRITABLE" = "1" ] && echo 'Writable' || echo 'Read-only mount (will auto-use RAM workspace)')"
+  echo "Root    : $([ "$IS_ROOT" -eq 1 ] && echo 'OK (root)' || echo 'Standard user (use sudo for monitor/promiscuous mode switching)')"
+  echo "iw      : $([ -n "$IW_BIN" ] && echo "OK ($IW_BIN)" || echo 'MISSING (install iw)')"
+  echo "tshark  : $([ -n "$TSHARK_BIN" ] && echo "OK ($TSHARK_BIN)" || echo 'OPTIONAL (install tshark for live Packet Viewer)')"
+  echo "Wireless Interfaces:"
+  if [ -n "$IW_BIN" ]; then
+    "$IW_BIN" dev 2>/dev/null || echo "  (none reported by iw dev)"
+  else
+    ls -d /sys/class/net/*/wireless 2>/dev/null || echo "  (none detected)"
+  fi
   echo "Status  : Compatible overlay check finished."
   if [ ! -f "$SERVER_MJS" ] || [ ! -f "$DIST_INDEX" ]; then
     exit 1
@@ -551,6 +596,7 @@ export PLATYPI_MODE="live"
 export PLATYPI_HOST_OS="$DETECTED_OS"
 export PLATYPI_DATA_DIR="$DATA_DIR"
 export PLATYPI_USB_ROOT="$USB_ROOT"
+export PLATYPI_IS_ADMIN="$IS_ROOT"
 
 if [ "$OPEN_KIOSK" = "1" ]; then
   # Avoid double-opening a browser tab; wait cleanly until the local server answers

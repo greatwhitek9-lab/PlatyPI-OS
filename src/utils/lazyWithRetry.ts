@@ -19,6 +19,7 @@ export interface RetryModuleImportOptions<T> {
 export interface LazyWithRetryOptions {
   exportName?: string;
   delaysMs?: readonly number[];
+  allowUrlFallback?: boolean;
   autoReloadOnFailure?: boolean;
 }
 
@@ -127,7 +128,7 @@ export async function retryModuleImport<T>(
   const origin =
     options?.origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
   const canUseUrlFallback = Boolean(
-    origin && (options?.loadByUrl || (options?.allowUrlFallback ?? isDevRuntime()))
+    origin && (options?.loadByUrl || (options?.allowUrlFallback ?? false))
   );
   const urlLoader =
     options?.loadByUrl ??
@@ -188,6 +189,7 @@ export function lazyWithRetry<T extends React.ComponentType<any>>(
   return React.lazy(() =>
     retryModuleImport(loader, options?.delaysMs ?? DEFAULT_RETRY_DELAYS_MS, {
       exportName: options?.exportName,
+      allowUrlFallback: options?.allowUrlFallback ?? false,
       autoReloadOnFailure: options?.autoReloadOnFailure ?? true,
     })
   );

@@ -4,6 +4,8 @@ import {
   calculateCidrTopology,
   classifyGotchiToolKind,
   extractLiveTargetsFromText,
+  resolveHexStrikeEndpointUrl,
+  resolveHexStrikeHealthUrl,
   resolveSafeProbeBinary,
 } from './gotchiLiveExecutor.ts';
 
@@ -62,5 +64,28 @@ describe('gotchiLiveExecutor', () => {
     assert.equal(resolveSafeProbeBinary('nmap_scan', 'Nmap Port Audit'), 'nmap');
     assert.equal(resolveSafeProbeBinary('binwalk -e', 'Binwalk'), 'binwalk');
     assert.equal(resolveSafeProbeBinary('rm -rf /', 'Fake Tool'), null);
+  });
+
+  it('resolves HexStrike endpoint and health URLs safely across relative, origin, and custom URLs', () => {
+    const relNoBase = resolveHexStrikeEndpointUrl('/api/gotchi/execute-tool', null);
+    assert.equal(relNoBase.valid, true);
+    assert.equal(relNoBase.url, '/api/gotchi/execute-tool');
+
+    const relWithBase = resolveHexStrikeEndpointUrl('/api/gotchi/execute-tool', 'http://192.168.1.42:3000/');
+    assert.equal(relWithBase.valid, true);
+    assert.equal(relWithBase.url, 'http://192.168.1.42:3000/api/gotchi/execute-tool');
+    assert.equal(relWithBase.origin, 'http://192.168.1.42:3000');
+
+    const bareOrigin = resolveHexStrikeEndpointUrl('http://10.42.0.1:3000', null);
+    assert.equal(bareOrigin.valid, true);
+    assert.equal(bareOrigin.url, 'http://10.42.0.1:3000/api/gotchi/execute-tool');
+
+    const customFull = resolveHexStrikeEndpointUrl('https://my-host.ts.net:3000/api/gotchi/execute-tool', 'http://10.42.0.1:3000');
+    assert.equal(customFull.valid, true);
+    assert.equal(customFull.url, 'https://my-host.ts.net:3000/api/gotchi/execute-tool');
+    assert.equal(resolveHexStrikeHealthUrl('https://my-host.ts.net:3000/api/gotchi/execute-tool', null).url, 'https://my-host.ts.net:3000/api/health');
+
+    assert.equal(resolveHexStrikeEndpointUrl('javascript:alert(1)').valid, false);
+    assert.equal(resolveHexStrikeEndpointUrl('http://user:pass@10.42.0.1:3000').valid, false);
   });
 });

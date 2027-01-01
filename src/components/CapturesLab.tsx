@@ -4,6 +4,13 @@ import { CaptureRecord, ExportFormatSelection, ProtocolCategory } from '../data/
 import { filterCaptures, formatCaptureExport } from '../utils/workbenchLogic';
 import { buildStandardPcapBytes, parseImportedPcapMetadata } from '../utils/wifiAdapterLogic';
 import { downloadBinaryFile, downloadTextFile } from '../utils/browserDownload';
+import {
+  buildCaptureDownloadSet,
+  loadCapturesExportPrefs,
+  normalizeExportFormatSelection,
+  resolvePcapBytesForCapture,
+  saveCapturesExportPrefs,
+} from '../utils/capturesFolderEngine';
 import { WifiAdapterPanel } from './WifiAdapterPanel';
 import { WiresharkNpcapPanel } from './WiresharkNpcapPanel';
 import { ContinuousWifiPanel } from './ContinuousWifiPanel';
@@ -59,12 +66,29 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
   const [selectedId, setSelectedId] = useState<string>(captures[0]?.id ?? '');
   const [exportNotice, setExportNotice] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const [formats, setFormats] = useState<ExportFormatSelection>({
-    wiresharkFilter: true,
-    jsonLog: true,
-    csvTable: false,
-    studyReport: false,
-  });
+  const [initialPrefs] = useState(() => loadCapturesExportPrefs());
+  const [autoExportOnCapture, setAutoExportOnCapture] = useState<boolean>(
+    initialPrefs.autoExportOnCapture
+  );
+  const [formats, setFormats] = useState<ExportFormatSelection>(initialPrefs.formats);
+
+  const updateFormats = (updater: (prev: ExportFormatSelection) => ExportFormatSelection) => {
+    setFormats((prev) => {
+      const next = normalizeExportFormatSelection(updater(prev));
+      saveCapturesExportPrefs({ autoExportOnCapture, formats: next });
+      return next;
+    });
+  };
+
+  const handleToggleAutoExport = (checked: boolean) => {
+    setAutoExportOnCapture(checked);
+    saveCapturesExportPrefs({ autoExportOnCapture: checked, formats });
+    setExportNotice(
+      checked
+        ? 'Auto-export enabled: new PCAPs and handshakes added to /captures will automatically download checked Wireshark & audit formats.'
+        : 'Auto-export paused.'
+    );
+  };
 
   const filtered = useMemo(
     () => filterCaptures(captures, protocol, query),
@@ -75,20 +99,28 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
     filtered.find((c) => c.id === selectedId) ?? filtered[0] ?? captures[0] ?? null;
 
   const allFormatsSelected =
-    formats.wiresharkFilter && formats.jsonLog && formats.csvTable && formats.studyReport;
+    Boolean(formats.wiresharkPcap) &&
+    formats.wiresharkFilter &&
+    formats.jsonLog &&
+    formats.csvTable &&
+    formats.studyReport;
 
   const exportBundle = useMemo(
     () => formatCaptureExport(selectedCapture ? [selectedCapture] : [], formats),
     [selectedCapture, formats]
   );
 
+  const totalCheckedExportCount =
+    exportBundle.length + (selectedCapture && formats.wiresharkPcap ? 1 : 0);
+
   const handleToggleAllFormats = (checked: boolean) => {
-    setFormats({
+    updateFormats(() => ({
+      wiresharkPcap: checked,
       wiresharkFilter: checked,
       jsonLog: checked,
       csvTable: checked,
       studyReport: checked,
-    });
+    }));
   };
 
   const handleImportRealCaptureFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -112,33 +144,45 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
   };
 
   const handleDownloadBundle = () => {
-    if (exportBundle.length === 0) {
+    if (!selectedCapture) return;
+    const dlSet = buildCaptureDownloadSet(selectedCapture, formats);
+    if (dlSet.binaryFiles.length === 0 && dlSet.textFiles.length === 0) {
       setExportNotice('Select at least one export format checkbox before downloading.');
       return;
     }
 
-    exportBundle.forEach((file) => {
+    dlSet.binaryFiles.forEach((bf) => {
+      downloadBinaryFile(bf.bytes, bf.filename, 'application/vnd.tcpdump.pcap');
+    });
+    dlSet.textFiles.forEach((file) => {
       downloadTextFile(file.content, file.filename, 'text/plain;charset=utf-8');
     });
 
+    const count = dlSet.binaryFiles.length + dlSet.textFiles.length;
     setExportNotice(
-      `Exported ${exportBundle.length} file${exportBundle.length > 1 ? 's' : ''} (${exportBundle.map((f) => f.formatLabel).join(', ')}).`
+      `Exported ${count} file${count > 1 ? 's' : ''} (${dlSet.labels.join(', ')}).`
     );
   };
 
   const handleDownloadStandardPcap = () => {
     if (!selectedCapture) return;
-    const pcapBytes = buildStandardPcapBytes(selectedCapture);
-    const filename = selectedCapture.filename.endsWith('.pcap')
-      ? selectedCapture.filename
-      : selectedCapture.filename.replace(/\.cap$/, '.pcap');
-    downloadBinaryFile(pcapBytes, filename, 'application/vnd.tcpdump.pcap');
+    const { filename, bytes } = resolvePcapBytesForCapture(selectedCapture);
+    downloadBinaryFile(bytes, filename, 'application/vnd.tcpdump.pcap');
     setExportNotice(`Downloaded standard libpcap binary (${filename}) ready for Wireshark.`);
   };
 
   const handleAdapterCaptureCollected = (capture: CaptureRecord, rewardKey: string): number => {
     const granted = onAddSampleCapture(capture, rewardKey);
     setSelectedId(capture.id);
+    if (autoExportOnCapture) {
+      const dlSet = buildCaptureDownloadSet(capture, formats);
+      dlSet.binaryFiles.forEach((bf) => {
+        downloadBinaryFile(bf.bytes, bf.filename, 'application/vnd.tcpdump.pcap');
+      });
+      dlSet.textFiles.forEach((file) => {
+        downloadTextFile(file.content, file.filename, 'text/plain;charset=utf-8');
+      });
+    }
     return granted;
   };
 
@@ -361,113 +405,154 @@ export const CapturesLab: React.FC<CapturesLabProps> = ({
                   {selectedCapture.educationalNotes}
                 </p>
               </div>
-
-              {/* Export format checkboxes */}
-              <div className="space-y-3 pt-3 border-t border-[#222D3A]">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-[#F8FAFC]">Export Formats</h3>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[#CBD5E1] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allFormatsSelected}
-                      onChange={(e) => handleToggleAllFormats(e.target.checked)}
-                      className="rounded border-[#334155] bg-[#0B0F14] accent-[#E65C2E]"
-                    />
-                    Select All
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formats.wiresharkFilter}
-                      onChange={(e) =>
-                        setFormats((prev) => ({ ...prev, wiresharkFilter: e.target.checked }))
-                      }
-                      className="rounded border-[#334155] accent-[#E65C2E]"
-                    />
-                    <span className="text-[#EDF2F7] font-medium">Wireshark Filter (.txt)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formats.jsonLog}
-                      onChange={(e) =>
-                        setFormats((prev) => ({ ...prev, jsonLog: e.target.checked }))
-                      }
-                      className="rounded border-[#334155] accent-[#E65C2E]"
-                    />
-                    <span className="text-[#EDF2F7] font-medium">Structured JSON (.json)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formats.csvTable}
-                      onChange={(e) =>
-                        setFormats((prev) => ({ ...prev, csvTable: e.target.checked }))
-                      }
-                      className="rounded border-[#334155] accent-[#E65C2E]"
-                    />
-                    <span className="text-[#EDF2F7] font-medium">CSV Table (.csv)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formats.studyReport}
-                      onChange={(e) =>
-                        setFormats((prev) => ({ ...prev, studyReport: e.target.checked }))
-                      }
-                      className="rounded border-[#334155] accent-[#E65C2E]"
-                    />
-                    <span className="text-[#EDF2F7] font-medium">Study Report (.md)</span>
-                  </label>
-                </div>
-
-                {exportBundle.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-medium text-[#8A9DB2]">
-                      Preview ({exportBundle[0].filename}):
-                    </p>
-                    <pre className="p-2.5 rounded-lg bg-[#090C10] border border-[#222D3A] text-[#CBD5E1] font-mono text-[11px] max-h-28 overflow-auto">
-                      {exportBundle[0].content}
-                    </pre>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDownloadBundle}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#041412] transition-colors"
-                  >
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                    Export Formats ({exportBundle.length})
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadStandardPcap}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] text-[#F8FAFC] transition-colors"
-                  >
-                    <Download className="w-4 h-4 text-[#E65C2E]" aria-hidden="true" />
-                    Download .pcap Binary
-                  </button>
-                </div>
-
-                {exportNotice && (
-                  <p className="text-xs text-[#14B8A6] font-medium" role="status">
-                    {exportNotice}
-                  </p>
-                )}
-              </div>
             </>
           ) : (
-            <p className="text-xs text-[#8A9DB2]">Select a file from /captures to inspect.</p>
+            <div className="border-b border-[#222D3A] pb-3">
+              <p className="text-xs text-[#8A9DB2]">
+                Configure your /captures export preferences below, or select a captured file once collected.
+              </p>
+            </div>
           )}
+
+          {/* Export format checkboxes (always accessible) */}
+          <div className="space-y-3 pt-1" data-testid="captures-export-panel">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-[#F8FAFC]">Export Formats</h3>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-[#CBD5E1] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allFormatsSelected}
+                  onChange={(e) => handleToggleAllFormats(e.target.checked)}
+                  className="rounded border-[#334155] bg-[#0B0F14] accent-[#E65C2E]"
+                />
+                Select All
+              </label>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-[#14B8A6]/40 bg-[#14B8A6]/10 cursor-pointer text-xs">
+              <input
+                type="checkbox"
+                checked={autoExportOnCapture}
+                onChange={(e) => handleToggleAutoExport(e.target.checked)}
+                data-testid="captures-auto-export-checkbox"
+                className="mt-0.5 rounded border-[#334155] accent-[#14B8A6]"
+              />
+              <span className="text-[#E2E8F0]">
+                <strong className="text-[#2DD4BF]">Auto-export on capture / handshake:</strong>{' '}
+                Automatically export checked Wireshark &amp; audit files whenever new handshakes or PCAPs enter /captures.
+              </span>
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formats.wiresharkPcap)}
+                  onChange={(e) =>
+                    updateFormats((prev) => ({ ...prev, wiresharkPcap: e.target.checked }))
+                  }
+                  data-testid="export-format-wireshark-pcap"
+                  className="rounded border-[#334155] accent-[#E65C2E]"
+                />
+                <span className="text-[#EDF2F7] font-medium">
+                  Wireshark Binary Capture (.pcap)
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formats.wiresharkFilter}
+                  onChange={(e) =>
+                    updateFormats((prev) => ({ ...prev, wiresharkFilter: e.target.checked }))
+                  }
+                  data-testid="export-format-wireshark-filter"
+                  className="rounded border-[#334155] accent-[#E65C2E]"
+                />
+                <span className="text-[#EDF2F7] font-medium">Wireshark Filter (.txt)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formats.jsonLog}
+                  onChange={(e) =>
+                    updateFormats((prev) => ({ ...prev, jsonLog: e.target.checked }))
+                  }
+                  className="rounded border-[#334155] accent-[#E65C2E]"
+                />
+                <span className="text-[#EDF2F7] font-medium">Structured JSON (.json)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formats.csvTable}
+                  onChange={(e) =>
+                    updateFormats((prev) => ({ ...prev, csvTable: e.target.checked }))
+                  }
+                  className="rounded border-[#334155] accent-[#E65C2E]"
+                />
+                <span className="text-[#EDF2F7] font-medium">CSV Table (.csv)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#24303D] bg-[#0D1218] hover:border-[#36475A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formats.studyReport}
+                  onChange={(e) =>
+                    updateFormats((prev) => ({ ...prev, studyReport: e.target.checked }))
+                  }
+                  className="rounded border-[#334155] accent-[#E65C2E]"
+                />
+                <span className="text-[#EDF2F7] font-medium">Study Report (.md)</span>
+              </label>
+            </div>
+
+            <p className="text-[11px] text-[#8A9DB2]">
+              Wireshark &amp; defensive inspection formats only — credential-cracking exports (Hashcat / John the Ripper) are disabled.
+            </p>
+
+            {selectedCapture && exportBundle.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-[#8A9DB2]">
+                  Preview ({exportBundle[0].filename}):
+                </p>
+                <pre className="p-2.5 rounded-lg bg-[#090C10] border border-[#222D3A] text-[#CBD5E1] font-mono text-[11px] max-h-28 overflow-auto">
+                  {exportBundle[0].content}
+                </pre>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={!selectedCapture}
+                data-testid="captures-export-checked-btn"
+                onClick={handleDownloadBundle}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] disabled:opacity-45 text-[#041412] transition-colors"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                Export Checked ({totalCheckedExportCount})
+              </button>
+
+              <button
+                type="button"
+                disabled={!selectedCapture}
+                onClick={handleDownloadStandardPcap}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border border-[#334155] bg-[#161E28] hover:bg-[#1E2A38] disabled:opacity-45 text-[#F8FAFC] transition-colors"
+              >
+                <Download className="w-4 h-4 text-[#E65C2E]" aria-hidden="true" />
+                Download .pcap Binary
+              </button>
+            </div>
+
+            {exportNotice && (
+              <p className="text-xs text-[#14B8A6] font-medium" role="status">
+                {exportNotice}
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </section>

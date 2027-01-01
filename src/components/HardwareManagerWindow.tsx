@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bluetooth,
   Check,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   buildHardwareManagerItems,
+  buildWebUsbFallbackSetupResult,
   classifyWebUsbDevice,
   getHardwareManagerSnapshot,
   mergeDetectedAdaptersIntoInventory,
@@ -54,6 +56,8 @@ import {
   type HardwareTaskModeId,
 } from '../utils/hardwareAutoSetupEngine.ts';
 import { downloadTextFile } from '../utils/browserDownload.ts';
+import { openPacketViewerWindow } from '../utils/packetViewerEngine.ts';
+import { openDeauthMonitorWindow } from '../utils/deauthRealtimeEngine.ts';
 
 function isSafeHttpUrl(rawUrl: string | null | undefined): boolean {
   if (!rawUrl) return false;
@@ -259,10 +263,12 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
             : 'Scan Complete: No physical external adapters currently detected on bus.';
         setActionFeedback(msg);
       } else {
-        setActionFeedback('Hardware scan finished: No external adapters reported.');
+        setActionFeedback(
+          data?.error || 'Hardware scan failed: unable to query host adapter bus.'
+        );
       }
     } catch {
-      setActionFeedback('Scan completed via local browser cache.');
+      setActionFeedback('Could not reach PlatyPi hardware bridge to scan connected adapters.');
     } finally {
       setIsScanning(false);
       window.setTimeout(() => setActionFeedback(''), 5000);
@@ -297,49 +303,68 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
       const vidHex = dev.vendorId.toString(16).padStart(4, '0');
       const pidHex = dev.productId.toString(16).padStart(4, '0');
       const idStr = `${vidHex}:${pidHex}`;
+      const deviceLabel = dev.productName ?? classified.item.name;
 
-      const res: HardwareAutoSetupResult = {
-        ok: true,
-        itemId: classified.item.id,
-        displayName: classified.item.name,
-        chipset: classified.item.chipset,
-        category: classified.item.category,
-        state: 'detected-ready',
-        detected: true,
-        detectedVia: 'webusb',
-        matchedDeviceLine: `WebUSB: ${dev.productName ?? classified.item.name} (${idStr})`,
-        interfaceName: null,
-        currentMode: null,
-        targetMode: classified.item.category === 'wifi' ? 'monitor' : 'hci-up',
-        targetModeLabel: classified.item.category === 'wifi' ? 'Monitor' : 'Regular',
-        modeApplied: false,
-        needsElevation: true,
-        driverStatus: 'unknown',
-        needsDriverConfirmation: false,
-        driverInstallPlan: null,
-        hostPlatform: 'browser',
-        hostSupportsDirectUsb: true,
-        isElevated: false,
-        message: `Paired via WebUSB: ${classified.item.name} [${idStr}]. Run setup script with sudo on host to switch kernel modes.`,
-        steps: [
-          {
-            id: 'detect',
-            label: 'WebUSB Detection',
-            status: 'ok',
-            detail: `Paired USB device [${idStr}] matched ${classified.item.chipset}.`,
-          },
-        ],
-        setupScriptFilename: `platypi-setup-${classified.item.id}.sh`,
-        setupScriptContent: '#!/bin/bash\n# WebUSB paired setup script',
-        modeCommandPreview: 'sudo lsusb',
-        checkedAt: new Date().toISOString(),
-      };
+      setActionFeedback(
+        `Paired ${classified.item.name} [${idStr}] — checking host OS interface and current mode...`
+      );
+
+      let finalResult: HardwareAutoSetupResult | null = null;
+      let hostProbeOutcome: 'unreachable' | 'not-on-host-bus' = 'unreachable';
+      let hostPlatform: string | null = null;
+
+      try {
+        const probeResp = await fetch('/api/hardware/auto-setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            itemId: classified.item.id,
+            name: classified.item.name,
+            chipset: classified.item.chipset,
+            category: classified.item.category,
+            requestedMode:
+              classified.item.category === 'wifi'
+                ? setupStatuses[classified.item.id]?.targetMode ?? 'managed'
+                : undefined,
+            executeModeSwitch: false,
+            confirmedDriverInstall: false,
+          }),
+        });
+        if (probeResp.ok) {
+          const probeData = (await probeResp.json()) as Partial<HardwareAutoSetupResult>;
+          hostPlatform = typeof probeData.hostPlatform === 'string' ? probeData.hostPlatform : null;
+          if (probeData && typeof probeData.itemId === 'string' && probeData.detected) {
+            finalResult = probeData as HardwareAutoSetupResult;
+          } else {
+            hostProbeOutcome = 'not-on-host-bus';
+          }
+        }
+      } catch {
+        hostProbeOutcome = 'unreachable';
+      }
+
+      const res =
+        finalResult ??
+        buildWebUsbFallbackSetupResult({
+          item: classified.item,
+          deviceLabel,
+          vidPid: idStr,
+          hostProbeOutcome,
+          hostPlatform,
+          existing: setupStatuses[classified.item.id] ?? null,
+        });
       saveHardwareSetupStatus(res);
 
       setActionFeedback(
-        `Paired & Checked In: ${classified.item.name} (${idStr}) added to Hardware Checklist!`
+        finalResult
+          ? finalResult.interfaceName
+            ? `Paired & Verified: ${classified.item.name} bound to ${finalResult.interfaceName}${finalResult.currentMode ? ` (${finalResult.currentMode} mode)` : ''}.`
+            : finalResult.message
+          : newlyAddedItems.length > 0
+          ? `${res.message} Added to checklist.`
+          : res.message
       );
-      window.setTimeout(() => setActionFeedback(''), 5000);
+      window.setTimeout(() => setActionFeedback(''), finalResult ? 5000 : 7500);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
       if (!/no device selected|cancelled/i.test(msg)) {
@@ -370,56 +395,29 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
           confirmedDriverInstall: false,
         }),
       });
-      const data = (await resp.json()) as HardwareAutoSetupResult;
-      if (data && typeof data.itemId === 'string') {
-        saveHardwareSetupStatus(data);
-        setActionFeedback(data.message);
+      const data = (await resp.json()) as Partial<HardwareAutoSetupResult> & { error?: string };
+      if (resp.ok && data && typeof data.itemId === 'string') {
+        const result = data as HardwareAutoSetupResult;
+        saveHardwareSetupStatus(result);
+        setActionFeedback(result.message);
+        window.setTimeout(() => setActionFeedback(''), result.modeApplied ? 4000 : 7000);
       } else {
-        setActionFeedback(`Mode switch finished: Target mode set to ${targetMode}.`);
+        const errMsg =
+          data?.error ||
+          `Could not switch ${entry.item.name} to ${targetMode} mode (HTTP ${resp.status}).`;
+        setActionFeedback(errMsg);
+        window.setTimeout(() => setActionFeedback(''), 7000);
       }
-    } catch {
-      // In offline / simulator mode, update local representation
-      const updated: HardwareAutoSetupResult = {
-        ...(entry.result ?? {
-          ok: true,
-          itemId: entry.item.id,
-          displayName: entry.item.name,
-          chipset: entry.item.chipset,
-          category: entry.item.category,
-          state: 'detected-ready',
-          detected: true,
-          detectedVia: 'usb',
-          matchedDeviceLine: null,
-          interfaceName: entry.item.category === 'ble' ? 'hci0' : 'wlan1',
-          currentMode: targetMode,
-          targetMode: targetMode,
-          targetModeLabel: targetMode.toUpperCase(),
-          modeApplied: true,
-          needsElevation: false,
-          driverStatus: 'installed',
-          needsDriverConfirmation: false,
-          driverInstallPlan: null,
-          hostPlatform: 'linux',
-          hostSupportsDirectUsb: true,
-          isElevated: true,
-          message: `${entry.item.name} configured for ${targetMode}.`,
-          steps: [],
-          setupScriptFilename: `setup-${entry.item.id}.sh`,
-          setupScriptContent: '',
-          modeCommandPreview: '',
-          checkedAt: new Date().toISOString(),
-        }),
-        targetMode,
-        currentMode: targetMode,
-        modeApplied: true,
-        message: `${entry.item.name} mode updated to ${targetMode}.`,
-        checkedAt: new Date().toISOString(),
-      };
-      saveHardwareSetupStatus(updated);
-      setActionFeedback(`Mode updated: ${targetMode}`);
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : '';
+      setActionFeedback(
+        detail
+          ? `Hardware mode switch failed: ${detail}. Adapter state was not changed.`
+          : `Could not reach PlatyPi hardware bridge — ${entry.item.name} mode was not changed.`
+      );
+      window.setTimeout(() => setActionFeedback(''), 7000);
     } finally {
       setSwitchingModeId(null);
-      window.setTimeout(() => setActionFeedback(''), 4000);
     }
   };
 
@@ -703,6 +701,7 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
                           key={opt.id}
                           type="button"
                           data-testid={`hw-mgr-mode-btn-${entry.item.id}-${opt.id}`}
+                          aria-pressed={isModeActive}
                           disabled={!opt.available || isSwitching}
                           onClick={() => void handleSwitchMode(entry, opt.id)}
                           title={
@@ -734,12 +733,25 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
                     })}
                   </div>
 
-                  {entry.currentMode && (
-                    <span className="ml-auto text-[10px] font-mono text-cyan-400/90 truncate">
-                      Active: {entry.currentMode}
-                    </span>
-                  )}
+                  <span className="ml-auto text-[10px] font-mono text-cyan-400/90 truncate">
+                    {entry.currentMode
+                      ? `Active: ${entry.currentMode}`
+                      : entry.isPhysicallyConnected
+                      ? 'Active: unknown'
+                      : 'Not connected'}
+                  </span>
                 </div>
+
+                {entry.isPhysicallyConnected &&
+                  entry.result &&
+                  entry.result.modeApplied === false &&
+                  entry.result.targetMode &&
+                  entry.currentMode !== entry.result.targetMode &&
+                  entry.result.message && (
+                    <p className="text-[10px] text-amber-300/90 leading-snug">
+                      {entry.result.message}
+                    </p>
+                  )}
 
                 {/* Unavailable Mode Explanations / Tooltips */}
                 {entry.modeOptions.some((m) => !m.available && m.unavailableReason) && (
@@ -820,6 +832,41 @@ export const HardwareManagerWindow: React.FC<HardwareManagerWindowProps> = ({
                       )}
                       <span>{isCopied ? 'Copied' : 'Copy'}</span>
                     </button>
+
+                    {entry.item.category === 'wifi' && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`hw-mgr-packets-btn-${entry.item.id}`}
+                          onClick={() =>
+                            openPacketViewerWindow({
+                              interfaceName: entry.interfaceName,
+                              adapterLabel: entry.item.name,
+                              currentMode: entry.currentMode,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-500/40 text-[10px] font-semibold text-emerald-200 hover:text-white hover:border-emerald-400/70 inline-flex items-center gap-1"
+                        >
+                          <Activity className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Packets</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`hw-mgr-deauth-btn-${entry.item.id}`}
+                          onClick={() =>
+                            openDeauthMonitorWindow({
+                              interfaceName: entry.interfaceName,
+                              adapterLabel: entry.item.name,
+                              currentMode: entry.currentMode,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-rose-950/40 border border-rose-500/40 text-[10px] font-semibold text-rose-200 hover:text-white hover:border-rose-400/70 inline-flex items-center gap-1"
+                        >
+                          <ShieldAlert className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Deauth</span>
+                        </button>
+                      </>
+                    )}
 
                     {entry.result?.setupScriptContent && (
                       <button

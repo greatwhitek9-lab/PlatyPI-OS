@@ -5,6 +5,7 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ClipboardCopy,
   Cloud,
   CloudOff,
@@ -18,6 +19,7 @@ import {
   Power,
   Radio,
   ShieldAlert,
+  SlidersHorizontal,
   TabletSmartphone,
   Upload,
   Volume2,
@@ -266,6 +268,8 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { VerifiedDownloadDock } from './components/VerifiedDownloadDock';
 import { GotchiLiveFeedButton, GotchiLiveMonitorWindow } from './components/GotchiLiveMonitorWindow';
 import { HardwareManagerButton, HardwareManagerWindow } from './components/HardwareManagerWindow';
+import { PacketViewerWindow } from './components/PacketViewerWindow';
+import { openPacketViewerWindow } from './utils/packetViewerEngine';
 import {
   mergeDetectedAdaptersIntoInventory,
   setHardwareManagerOpen,
@@ -554,6 +558,26 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [headerUtilitiesOpen, setHeaderUtilitiesOpen] = useState(false);
+  const headerUtilitiesRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headerUtilitiesOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (headerUtilitiesRef.current && !headerUtilitiesRef.current.contains(e.target as Node)) {
+        setHeaderUtilitiesOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHeaderUtilitiesOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [headerUtilitiesOpen]);
 
   // PlatyPi OS 1.1: Release Manifest, Permissions, Safe Mode, Accessibility, Onboarding & Feature Flags
   const [releaseManifest, setReleaseManifest] = useState<SignedReleaseManifest | null>(null);
@@ -3900,53 +3924,19 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Desktop full controls; Mobile simplified header (extras live in Menu drawer) */}
+          {/* Zone 3: Streamlined primary controls + Quick Utilities popover on desktop */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              data-testid="sound-effects-toggle"
-              data-touch-exempt="true"
-              onClick={handleToggleSoundEffects}
-              aria-pressed={soundPrefs.enabled}
-              aria-label={
-                soundPrefs.enabled ? 'Mute Web Audio sound effects' : 'Enable Web Audio sound effects'
-              }
-              title={
-                soundPrefs.enabled
-                  ? 'Web Audio SFX ON (Care, Skills & Radar Pulses) — click to mute'
-                  : 'Web Audio SFX Muted — click to enable'
-              }
-              className={`hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors shrink-0 ${
-                soundPrefs.enabled
-                  ? 'bg-[#11161D] border-[#14B8A6]/45 text-[#5EEAD4] hover:border-[#14B8A6]'
-                  : 'bg-[#11161D] border-[var(--cp-border)] text-[#64748B] hover:text-[#CBD5E1]'
-              }`}
+              data-testid="header-wifi-monitor-btn"
+              onClick={() => openPacketViewerWindow({ initialView: 'packets' })}
+              title="Open Unified Wi-Fi Monitor (Live Packets, Channel Hopper, Handshakes & Deauth Detector)"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-cyan-500/45 bg-cyan-950/35 hover:bg-cyan-900/50 text-cyan-200 transition-colors whitespace-nowrap shrink-0"
             >
-              {soundPrefs.enabled ? (
-                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
+              <Activity className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">Wi-Fi Monitor</span>
             </button>
-            <button
-              type="button"
-              data-testid="toggle-touch-mode"
-              onClick={handleToggleTouchMode}
-              aria-pressed={isTouchModeActive}
-              title={
-                isTouchModeActive
-                  ? `${touchProfile.label} active — click to hide Touch Dock`
-                  : 'Enable Pi Touch Display 2 & Android Touchscreen Controls'
-              }
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                isTouchModeActive
-                  ? 'bg-[#0B2A27] border-[#14B8A6] text-[#5EEAD4]'
-                  : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
-              }`}
-            >
-              <TabletSmartphone className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{isTouchModeActive ? 'Touch ON' : 'Touch'}</span>
-            </button>
+
             <button
               type="button"
               data-testid="header-pi5-link-btn"
@@ -3982,68 +3972,148 @@ export default function App() {
                 })()}
               </span>
             </button>
-            <button
-              type="button"
-              data-testid="header-cloud-sync-btn"
-              onClick={() => setCloudSyncModalOpen(true)}
-              aria-label="Open online status and cross-device cloud sync"
-              title={
-                hybridConnectivity.isOnline
-                  ? `Online · ${cloudSyncProfile.syncCode ? 'Cloud Sync Active' : 'Open Cloud Sync'}`
-                  : 'Offline Mode — Open Online & Cloud Sync Settings'
-              }
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                hybridConnectivity.isOnline
-                  ? 'bg-[#0B2A27] border-[#14B8A6]/60 text-[#5EEAD4] hover:border-[#14B8A6]'
-                  : 'bg-[#11161D] border-amber-500/40 text-amber-300'
-              }`}
-            >
-              {hybridConnectivity.isOnline ? (
-                <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="hidden xl:inline">
-                {cloudSyncProfile.syncCode ? 'Synced' : 'Online'}
-              </span>
-            </button>
-            <button
-              type="button"
-              data-testid="toggle-screen-fit"
-              data-touch-exempt="true"
-              onClick={() => setScreenFitModalOpen(true)}
-              aria-label={`Screen Fit & Display Scale: ${Math.round(effectiveScale * 100)}%`}
-              title={`Screen Auto-Resize & Display Scale: ${resolvedFit.label}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-[var(--cp-border)] bg-[#11161D] hover:bg-[#1A232E] text-[#CBD5E1] hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              <TabletSmartphone className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
-              <span className="font-mono text-[11px] text-[#5EEAD4]">
-                {Math.round(effectiveScale * 100)}%
-              </span>
-            </button>
-            <div className="hidden sm:flex">
-              <PWAInstallButton
-                compact
-                onOpenAndroidPackager={() => setActiveTab('guide')}
-              />
-            </div>
-            {desktopSecurity.passwordProtectEnabled && (
-              <button
-                type="button"
-                data-testid="desktop-header-lock-btn"
-                onClick={handleLockDesktopNow}
-                title="Lock PlatyPi OS Desktop"
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--cp-border)] bg-[#11161D] hover:bg-[#17202B] text-xs font-semibold text-[#5EEAD4] whitespace-nowrap shrink-0"
-              >
-                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden xl:inline">Lock</span>
-              </button>
-            )}
-            <GotchiLiveFeedButton variant="header" />
+
             <HardwareManagerButton
               variant="header"
               onNavigateToChecklist={() => setActiveTab('hardware')}
             />
+
+            {/* Grouped Quick Utilities Popover (SFX, Touch, Cloud, Scale, PWA, Live Feed, Lock) */}
+            <div ref={headerUtilitiesRef} className="relative hidden sm:block shrink-0">
+              <button
+                type="button"
+                data-testid="header-utilities-toggle"
+                onClick={() => setHeaderUtilitiesOpen((v) => !v)}
+                aria-expanded={headerUtilitiesOpen}
+                aria-haspopup="menu"
+                aria-label="Open quick desktop utilities"
+                title="Quick Utilities (Audio, Touch, Cloud Sync, Scale, Gotchi Feed, Lock)"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  headerUtilitiesOpen
+                    ? 'bg-[#162231] border-cyan-400/60 text-white'
+                    : 'bg-[#11161D] border-[var(--cp-border)] text-[#CBD5E1] hover:text-white hover:border-[#3A4B5E]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                <span className="hidden xl:inline">Tools</span>
+              </button>
+
+              {headerUtilitiesOpen && (
+                <div
+                  role="menu"
+                  data-testid="header-utilities-popover"
+                  className="absolute right-0 mt-2 w-64 rounded-xl border border-[#2B3A4E] bg-[#0B1119] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-2 space-y-1 z-50"
+                >
+                  <button
+                    type="button"
+                    data-testid="sound-effects-toggle"
+                    data-touch-exempt="true"
+                    onClick={handleToggleSoundEffects}
+                    aria-pressed={soundPrefs.enabled}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-[#141E2B]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {soundPrefs.enabled ? (
+                        <Volume2 className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      )}
+                      <span>Sound Effects</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5EEAD4]">
+                      {soundPrefs.enabled ? 'ON' : 'Muted'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="toggle-touch-mode"
+                    onClick={() => {
+                      handleToggleTouchMode();
+                      setHeaderUtilitiesOpen(false);
+                    }}
+                    aria-pressed={isTouchModeActive}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-[#141E2B]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <TabletSmartphone className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      <span>Touch Dock</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5EEAD4]">
+                      {isTouchModeActive ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="header-cloud-sync-btn"
+                    onClick={() => {
+                      setCloudSyncModalOpen(true);
+                      setHeaderUtilitiesOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-[#141E2B]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {hybridConnectivity.isOnline ? (
+                        <Cloud className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      ) : (
+                        <CloudOff className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                      )}
+                      <span>Cloud &amp; Online Sync</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {cloudSyncProfile.syncCode ? 'Synced' : hybridConnectivity.isOnline ? 'Online' : 'Offline'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="toggle-screen-fit"
+                    data-touch-exempt="true"
+                    onClick={() => {
+                      setScreenFitModalOpen(true);
+                      setHeaderUtilitiesOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-[#141E2B]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#5EEAD4]" aria-hidden="true" />
+                      <span>Display Scale</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5EEAD4]">
+                      {Math.round(effectiveScale * 100)}%
+                    </span>
+                  </button>
+
+                  <div className="px-1 py-1 border-t border-[#1D2838] flex items-center justify-between gap-1.5">
+                    <GotchiLiveFeedButton variant="header" />
+                    <PWAInstallButton
+                      compact
+                      onOpenAndroidPackager={() => {
+                        setActiveTab('guide');
+                        setHeaderUtilitiesOpen(false);
+                      }}
+                    />
+                  </div>
+
+                  {desktopSecurity.passwordProtectEnabled && (
+                    <button
+                      type="button"
+                      data-testid="desktop-header-lock-btn"
+                      onClick={() => {
+                        setHeaderUtilitiesOpen(false);
+                        handleLockDesktopNow();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#14B8A6]/40 bg-[#0B2A27]/60 hover:bg-[#0B2A27] text-xs font-semibold text-[#5EEAD4]"
+                    >
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Lock Desktop Now</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleSaveToUsb}
@@ -4152,6 +4222,18 @@ export default function App() {
               )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--cp-border)]">
+                <button
+                  type="button"
+                  data-testid="mobile-open-wifi-monitor-btn"
+                  onClick={() => {
+                    openPacketViewerWindow({ initialView: 'packets' });
+                    setMobileMenuOpen(false);
+                  }}
+                  className="col-span-2 sm:col-span-3 min-h-[44px] px-3 py-2 rounded-lg border border-cyan-500/50 bg-cyan-950/40 text-xs font-bold text-cyan-200 inline-flex items-center justify-center gap-2"
+                >
+                  <Activity className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Unified Wi-Fi Monitor (Packets · Handshakes · Deauth)</span>
+                </button>
                 <button
                   type="button"
                   data-testid="mobile-open-pi5-screen-btn"
@@ -5322,6 +5404,7 @@ export default function App() {
         onNavigateToChecklist={() => setActiveTab('hardware')}
         onNavigateToDrivers={() => setActiveTab('drivers')}
       />
+      <PacketViewerWindow onSaveToCapturesFolder={handleAddSampleCapture} />
       {(isTouchModeActive || a11yPrefs.largeTouch) && (
         <TabErrorBoundary tabLabel="Touch Control Dock">
           <TouchControlDock

@@ -383,12 +383,26 @@ if [ ! -f "$SYS_DIR/.env" ] && [ -f "$SYS_DIR/.env.example" ]; then
   cp "$SYS_DIR/.env.example" "$SYS_DIR/.env"
 fi
 
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+for IW_CAND in /usr/sbin/iw /sbin/iw /usr/bin/iw /bin/iw; do
+  if [ -x "$IW_CAND" ]; then
+    export PLATYPI_IW_PATH="$IW_CAND"
+    break
+  fi
+done
+if [ "$(id -u)" -eq 0 ]; then
+  export PLATYPI_IS_ADMIN=1
+fi
+
 echo "[*] Detected local tools:"
 for TOOL in tshark nmap whois dig exiftool nmcli iw hackrf_info rtl_test; do
   if command -v "$TOOL" >/dev/null 2>&1; then
     printf "    + %-12s (%s)\\n" "$TOOL" "$(command -v "$TOOL")"
   fi
 done
+if [ "$(id -u)" -ne 0 ]; then
+  echo "[!] Running without root — run with sudo for USB Wi-Fi monitor/managed/promiscuous mode switching."
+fi
 
 echo "[*] Starting PlatyPi USB server on http://localhost:\${PORT:-3000} ..."
 cd "$SYS_DIR"

@@ -53,17 +53,24 @@ interface ActionReferenceItem {
 const BUTTON_REFERENCE: ActionReferenceItem[] = [
   {
     area: 'Cloud Sync & Shell',
+    control: 'Streamlined Boot Splash, 1-Click Wi-Fi Monitor & Tools Popover',
+    whatItDoes: 'Fast-enter cyberpunk boot splash drops straight into a single-row top header with 1-click Wi-Fi Monitor launcher, Pi 5 / Host Link, Hardware Manager, Save USB, and a clean Tools utilities popover (Touch Mode, Accessibility Alt+A, All Tools Ctrl+K).',
+    ruleOrCooldown: 'Supports ?autostart=1 · Single-row responsive header',
+    howToUse: 'Click Wi-Fi Monitor from any tab to launch Packets, Handshakes, and Deauth Detection together, or open Tools for quick desktop utilities.',
+  },
+  {
+    area: 'Cloud Sync & Shell',
     control: 'Online & Cloud Sync (Top Header)',
     whatItDoes: 'Links your Windows PC, Raspberry Pi 5, Android APK, and web browser over HTTPS using an Operator Sync Code (PLATYPI-XXXX-...) with SHA-256 server-side storage—zero external accounts required.',
     ruleOrCooldown: '512 KB cap · Instant Push / Pull + optional Auto-Sync on local edits',
-    howToUse: 'Click Cloud Sync in the header, generate or paste your Operator Sync Code, then Push Local -> Cloud on one device and Pull Cloud -> Local on any other.',
+    howToUse: 'Click Cloud Sync inside Tools / Pi 5 Link, generate or paste your Operator Sync Code, then Push Local -> Cloud on one device and Pull Cloud -> Local on any other.',
   },
   {
     area: 'Cloud Sync & Shell',
     control: 'Touch / Touch ON (5" & 7" Pi Touch Display 2 + Android APK)',
     whatItDoes: 'Activates thumb-friendly 44–50px tap targets, swipeable bottom Touch Control Dock, 5" vs 7" Pi Touch Display 2 density presets, one-tap 8-Gotchi Quick Deck, Fullscreen kiosk toggle, and built-in On-Screen Virtual Keyboard.',
     ruleOrCooldown: 'Auto-scales for 5" (HiDPI) & 7" Raspberry Pi Touch Display 2 + Android APK · Manual toggle on any PC',
-    howToUse: 'Tap Touch in the top bar or switch between 5" Pi Touch 2, 7" Pi Touch 2, and Auto right inside the Touch Quick Control Deck.',
+    howToUse: 'Tap Touch inside the Tools menu or switch between 5" Pi Touch 2, 7" Pi Touch 2, and Auto right inside the Touch Quick Control Deck.',
   },
   {
     area: 'Cloud Sync & Shell',
@@ -77,7 +84,7 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
     control: '5 Themes & 3 Layout Modes',
     whatItDoes: 'Switches across Outback Chrome, Night City Crimson, Edgerunner Acid, Synthwave Corpo, and Ghost Shell Cryo themes plus Top Canopy, Netrunner Rail, and Tactical Wide HUD layouts.',
     ruleOrCooldown: 'Persisted per device and included in snapshots',
-    howToUse: 'Pick your preferred theme and layout inside Cockpit -> Overview -> Themes & Layouts.',
+    howToUse: 'Pick your preferred theme and layout from the quick theme switcher in the footer or Cockpit -> Overview.',
   },
   {
     area: 'Cockpit & 8-Gotchi',
@@ -123,15 +130,22 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
   },
   {
     area: 'Captures & SDR',
-    control: 'Captures Workbench, nRF24L01+/CC1101 & Wi-Fi Deauth Detector',
-    whatItDoes: 'Inspects real .pcap/.pcapng traces under /captures, monitors deauthentication frame bursts, and plots receive-only Sub-GHz / 2.4 GHz spectral data.',
-    ruleOrCooldown: 'Receive-only policy locked · Supports .txt, .json, .csv, and .md educational exports',
-    howToUse: 'Open Recon & RF -> Captures, bind an external USB Wi-Fi dongle or import a Wireshark .pcap file.',
+    control: 'Unified Wi-Fi Monitor (Packets · Handshakes · Real-Time Deauth Detector)',
+    whatItDoes: 'Combines live tshark/Npcap packet capture, offline .pcap/.pcapng import, EAPOL M1–M4 handshake tracking, and real-time 0x0C/0x0A Deauth burst alerting with automated PCAP snippet capture and 1-click Inspect navigation.',
+    ruleOrCooldown: 'Receive-only policy locked · Includes 2.4 / 5 / 6 GHz PSC Channel Hopper (POST /api/packets/channel)',
+    howToUse: 'Click Wi-Fi Monitor in the top bar, pick your adapter & hop band (Locked, 2.4, 5, 6 GHz PSC, or Tri-Band), start capture or import a .pcap file.',
   },
   {
     area: 'Captures & SDR',
-    control: 'HackRF One & RTL-SDR Live Spectrum Waterfall',
-    whatItDoes: 'Connects Great Scott Gadgets HackRF One (1 MHz–6 GHz) or RTL-SDR Blog v3/v4 (500 kHz–1.766 GHz) over USB (WebUSB / hackrf_sweep / rtl_power) to plot live RF dBm bins.',
+    control: '/captures Folder & Wireshark Auto-Export Checkboxes',
+    whatItDoes: 'Automatically routes captured traces and EAPOL handshakes into /captures/wifi and /captures/handshakes with persistent checkboxes for Wireshark Binary Capture (.pcap), Wireshark Filter (.txt), JSON, CSV, Study Report (.md), and Auto-export.',
+    ruleOrCooldown: 'Hashcat (.hc22000) & John cracking formats disabled under defensive safety policy',
+    howToUse: 'Open Recon & RF -> Captures, tick your desired export checkboxes (and optionally Auto-export on capture / handshake), or click Export Checked.',
+  },
+  {
+    area: 'Captures & SDR',
+    control: 'HackRF One, RTL-SDR & nRF24L01+/CC1101 Spectrum',
+    whatItDoes: 'Connects Great Scott Gadgets HackRF One (1 MHz–6 GHz) or RTL-SDR Blog v3/v4 (500 kHz–1.766 GHz) over USB (WebUSB / hackrf_sweep / rtl_power) and nRF24/CC1101 modules to plot live RF dBm bins.',
     ruleOrCooldown: 'Strictly receive-only · Imports real hackrf_sweep / rtl_power .csv files too',
     howToUse: 'Plug in your HackRF or RTL-SDR, click Connect (WebUSB) or Probe Local SDR Hardware, and run a sweep.',
   },
@@ -144,6 +158,13 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
   },
   {
     area: 'Tools, CLI & Bounty',
+    control: 'Kali CLI Plain-English AI Defensive Script Builder',
+    whatItDoes: 'Synthesizes and executes read-only Bash, Python 3, or Node.js diagnostic scripts inside ~/ (platypi-kali-sandbox) from plain English via the Gemini Interactions API (POST /api/terminal/nl-script, with offline fallback).',
+    ruleOrCooldown: 'Blocks offensive pentest/exploit/deauth/cracking prompts before generation or execution',
+    howToUse: 'Open Tools & CLI -> Kali CLI, type a defensive audit goal in the NL Script box, pick a language, and click Generate & Run.',
+  },
+  {
+    area: 'Tools, CLI & Bounty',
     control: 'Kali CLI Sandbox, 33 Tools & SecLists Wordlists Vault',
     whatItDoes: 'Runs a jailed Bash/Python/Node shell and 33 Kali/Parrot/Windows security tools across Manual, Gotchi Assist, and Fully Gotchi squad modes alongside staged SecLists (rockyou.txt, common.txt, Custom Wordlist Forge).',
     ruleOrCooldown: 'Sandboxed to workspace bounds · Ctrl+K opens full GitHub/All-Tools directory',
@@ -151,10 +172,10 @@ const BUTTON_REFERENCE: ActionReferenceItem[] = [
   },
   {
     area: 'Tools, CLI & Bounty',
-    control: 'Drivers Manager & Tassiegotchi Bug Bounty Vault',
-    whatItDoes: 'Verifies Windows Npcap/tshark/COM ports & Linux USB VID/PID adapters in Drivers; validates wildcard safe-harbor scope, scores CVSS v3.1 findings, and exports Markdown disclosures in Bug Bounty.',
+    control: 'Drivers Manager (MT7921AU Monitor/Regular/Promiscuous) & Bug Bounty Vault',
+    whatItDoes: 'Verifies Windows Npcap/tshark/COM ports, USB Wi-Fi 6E MT7921AU (0e8d:7961) true Monitor/Regular/Promiscuous mode switching across RUN-PLATYPI-LIVE.bat, Kali/Parrot, Pi 5, and Android; scores CVSS v3.1 findings in Bug Bounty.',
     ruleOrCooldown: 'Strictly authorized safe-harbor scope validation before hunting',
-    howToUse: 'Check plugged USB gear under Tools & CLI -> Drivers, and manage disclosure reports under Tools & CLI -> Bug Bounty.',
+    howToUse: 'Check plugged USB gear under Tools & CLI -> Drivers or header Hardware, and manage disclosure reports under Tools & CLI -> Bug Bounty.',
   },
   {
     area: 'Defense, OpenWrt & Tor',
@@ -524,13 +545,13 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
           <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
             <p className="font-mono text-[11px] text-[#5EEAD4]">2. Recon &amp; RF (Radar Skymap · Captures · Audio &amp; BLE · API Keys)</p>
             <p className="text-[#CBD5E1] leading-relaxed">
-              Real-signal 3D ADS-B + Wi-Fi/BLE radar, Biscuit ESP32 wardriving, Heltec T114 LoRa mesh, <code className="text-slate-200">.pcap</code> / nRF24 / HackRF / RTL-SDR waterfall analysis, and Ubertooth One BLE 5.0 sniffing.
+              Real-signal 3D ADS-B + Wi-Fi/BLE radar, <strong className="text-[#F8FAFC]">Unified Wi-Fi Monitor</strong> (Packets, EAPOL Handshakes &amp; Deauth Detector + Band/Channel Hopper), <code className="text-slate-200">/captures</code> Wireshark auto-export checkboxes, HackRF/RTL-SDR waterfalls, and Ubertooth One BLE 5.0 sniffing.
             </p>
           </div>
           <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">
             <p className="font-mono text-[11px] text-[#5EEAD4]">3. Tools &amp; CLI (GitHub Tools · Kali CLI · Drivers · Bug Bounty)</p>
             <p className="text-[#CBD5E1] leading-relaxed">
-              Sandboxed Bash/Python/Node terminal with 33 Kali/Parrot/Windows tools, SecLists Wordlists Vault, USB/Npcap driver probes, and Tassiegotchi wildcard scope + CVSS v3.1 Bug Bounty vault.
+              Sandboxed Bash/Python/Node IDE with <strong className="text-[#F8FAFC]">Plain-English AI Defensive Script Builder</strong>, SecLists Wordlists Vault, MT7921AU &amp; Npcap driver probes, and Tassiegotchi wildcard scope + CVSS v3.1 Bug Bounty vault.
             </p>
           </div>
           <div className="rounded-xl border border-[#24303D] bg-[#0B0F14] p-4 space-y-1.5">

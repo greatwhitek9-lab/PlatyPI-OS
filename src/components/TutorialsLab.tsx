@@ -122,15 +122,15 @@ const SETUP_CHECKLIST: WalkthroughStep[] = [
 ];
 
 const WINDOWS_INSTALL_STEPS = [
-  'Open Device & OS -> Pi 5 OS & APK -> Native Windows Desktop App.',
-  'Download PlatyPi-Windows-Native-Kit.zip (includes PlatyPi.exe chromeless launcher, Desktop Shortcut Creator, Electron/NSIS builder, and start-platypi-windows.bat).',
+  'Open Device & OS -> Pi 5 OS & APK -> Windows USB or Native Windows Desktop App.',
+  'Run RUN-PLATYPI-LIVE.bat from the Windows Writable USB Kit (or PlatyPi.exe) to start PlatyPi OS locally with host USB Wi-Fi & WebUSB adapter control (including MT7921AU Panda PAU0F / Alfa AWUS036AXML).',
   'Optional full backend on Windows: run Install-PlatyPi-Windows.ps1 to install dependencies and launch node server.ts on http://localhost:3000 (or connect PlatyPi.exe to your hosted/Pi 5 URL).',
-  'For packet capture and SDR/COM hardware on Windows: install Npcap + TShark/Wireshark, Zadig WinUSB (RTL-SDR/HackRF), and USB COM drivers (CP210x/CH340/FTDI) listed in Tools & CLI -> Drivers.',
+  'For packet capture and SDR/COM hardware on Windows: install Npcap + TShark/Wireshark, Zadig WinUSB (RTL-SDR/HackRF/MT7921AU WebUSB), and USB COM drivers (CP210x/CH340/FTDI) listed in Tools & CLI -> Drivers.',
 ];
 
 const PI5_INSTALL_STEPS = [
   'Open Device & OS -> Pi 5 OS & APK -> PlatyPi OS Boot & Flash Studio.',
-  'Click Download Boot & OS Bundle (PlatyPi-PiOS-Bootfs-Bundle.zip) — extracts the custom Linux ARM64 kiosk launcher, systemd service, hotspot/USB-C gadget scripts, and workspace backup.',
+  'Click Download Boot & OS Bundle (PlatyPi-PiOS-Bootfs-Bundle.zip) or build the standalone Pi 5 SSD image — includes custom Linux ARM64 kiosk launcher, systemd service, hotspot/USB-C gadget scripts, and MT7921AU / Kali-Parrot radio rules.',
   'Either flash the base Debian 12/13 ARM64 microSD/NVMe card with PlatyPi-Pi5-Imager.sh (Linux/macOS) or Raspberry Pi Imager (Windows), OR run the One-Shot Installer directly on a booted Pi 5 terminal.',
   'Reboot the Raspberry Pi 5 into fullscreen kiosk mode and connect over Wi-Fi Hotspot PlatyPi-5G (http://10.42.0.1:3000), USB-C Direct Ethernet (http://10.55.0.1:3000), or Ethernet LAN.',
 ];
@@ -144,12 +144,12 @@ const WORKSPACE_OVERVIEW = [
   {
     ws: 'Recon & RF',
     tabs: 'Radar Skymap · Captures · Audio & BLE · API Keys',
-    summary: 'Real-only Wi-Fi/BLE/SDR/ADS-B skymap radar, Discoveries vault (Hashcat .hc22000 & John), Koala BLE/Ubertooth audio monitor, and WiGLE/Wardrift keys.',
+    summary: 'Real-only Wi-Fi/BLE/SDR/ADS-B radar, Unified Wi-Fi Monitor (Packets, Handshakes & Deauth Detector + 2.4/5/6 GHz Hopper), /captures Wireshark auto-export checkboxes, and Ubertooth/BLE lab.',
   },
   {
     ws: 'Tools & CLI',
     tabs: 'GitHub Tools · Kali CLI · Drivers · Bug Bounty',
-    summary: 'Full Kali & Parrot wrapped tool hub (Ctrl+K), live host CLI shell, Linux/Windows driver readiness, and Tassie Bug Bounty CVSS triage.',
+    summary: 'Full Kali & Parrot wrapped tool hub (Ctrl+K), Kali CLI Plain-English AI Defensive Script Builder, MT7921AU Linux/Windows driver readiness, and Tassie Bug Bounty CVSS triage.',
   },
   {
     ws: 'Defense & Net',
@@ -837,6 +837,42 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
                 </button>
               </div>
             </article>
+          </div>
+
+          {/* Field Add-Ons: Unified Wi-Fi Monitor, /captures Auto-Export & Kali NL Defensive Scripts */}
+          <div className="rounded-2xl border border-[#24303D] bg-[#0B0F14] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-display font-bold text-[#F8FAFC]">
+                Field Add-Ons: Unified Wi-Fi Monitor, /captures Auto-Export &amp; Plain-English Audit Scripts
+              </h3>
+              <span className="text-[11px] font-mono text-[#5EEAD4]">
+                MT7921AU 6E · 2.4 / 5 / 6 GHz PSC · Defensive Policy Locked
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-[#CBD5E1] leading-relaxed">
+              <div className="rounded-xl border border-[#223040] bg-[#11161D] p-3.5 space-y-1.5">
+                <div className="font-mono text-[11px] text-[#5EEAD4]">1. Unified Wi-Fi Monitor</div>
+                <p className="text-[#9FB0C3]">
+                  Launch from the top bar (<strong className="text-white">Wi-Fi Monitor</strong>) to inspect live{' '}
+                  <strong className="text-white">Packets</strong>, track EAPOL M1–M4 <strong className="text-white">Handshakes</strong>, and monitor real-time{' '}
+                  <strong className="text-white">Deauth Detector</strong> alerts with automated <code className="font-mono">.pcap</code> snippet capture and multi-band Channel Hopping.
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#223040] bg-[#11161D] p-3.5 space-y-1.5">
+                <div className="font-mono text-[11px] text-[#5EEAD4]">2. /captures Wireshark Checkboxes</div>
+                <p className="text-[#9FB0C3]">
+                  Handshakes &amp; live captures automatically stage into <code className="font-mono">/captures</code>. Check{' '}
+                  <strong className="text-white">Wireshark Binary (.pcap)</strong>, <strong className="text-white">Filter (.txt)</strong>, <strong className="text-white">JSON</strong>, <strong className="text-white">CSV</strong>, <strong className="text-white">Markdown</strong>, or{' '}
+                  <strong className="text-white">Auto-export</strong> (Hashcat &amp; John exports disabled).
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#223040] bg-[#11161D] p-3.5 space-y-1.5">
+                <div className="font-mono text-[11px] text-[#5EEAD4]">3. Kali NL Defensive Script Builder</div>
+                <p className="text-[#9FB0C3]">
+                  In <strong className="text-white">Tools &amp; CLI &rarr; Kali CLI</strong>, describe a defensive audit task in plain English to generate and run read-only Bash, Python 3, or Node scripts inside <code className="font-mono">~/</code> while blocking offensive prompts.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
       )}

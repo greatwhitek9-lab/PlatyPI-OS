@@ -61,6 +61,7 @@ import type {
   KaliCliExecResult,
   SandboxFileEntry,
 } from '../utils/kaliSandboxServer';
+import { validateNaturalLanguageDefensiveGoal } from '../utils/nlSandboxCommandLogic';
 
 interface TerminalLogEntry {
   id: string;
@@ -210,6 +211,19 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
     stderr: string;
     exitCode: number;
     durationMs: number;
+  } | null>(null);
+
+  // Natural Language Defensive Script Generator + Sandbox Runner State
+  const [nlPrompt, setNlPrompt] = useState<string>('');
+  const [nlLanguage, setNlLanguage] = useState<CodeLanguageId>('python');
+  const [nlAutoRun, setNlAutoRun] = useState<boolean>(true);
+  const [nlGenerating, setNlGenerating] = useState<boolean>(false);
+  const [nlFeedback, setNlFeedback] = useState<{
+    tone: 'ok' | 'blocked' | 'error';
+    title: string;
+    message: string;
+    engineLabel?: string;
+    checklist?: string[];
   } | null>(null);
 
   // Cross-OS Security Tool Bridge State
@@ -824,6 +838,110 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
     }
   };
 
+  const handleSubmitNlScript = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (nlGenerating) return;
+    const check = validateNaturalLanguageDefensiveGoal(nlPrompt, nlLanguage);
+    if (!check.allowed) {
+      setNlFeedback({
+        tone: 'blocked',
+        title: 'Defensive Sandbox Policy',
+        message:
+          check.reason ||
+          'Offensive pentesting, exploitation, and password cracking requests are disabled.',
+      });
+      return;
+    }
+
+    setNlGenerating(true);
+    setNlFeedback(null);
+    setSaveMessage('');
+    try {
+      const res = await fetch('/api/terminal/nl-script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: check.cleanedPrompt,
+          language: nlLanguage,
+          sessionId,
+          autoRun: nlAutoRun,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.script) {
+        setNlFeedback({
+          tone: data?.blocked ? 'blocked' : 'error',
+          title: data?.blocked ? 'Defensive Sandbox Policy' : 'Generation Error',
+          message: data?.error || 'Could not generate defensive sandbox script.',
+        });
+        return;
+      }
+
+      const generated = data.script as {
+        title: string;
+        language: CodeLanguageId;
+        filename: string;
+        summary: string;
+        code: string;
+        safetyChecklist?: string[];
+        engineLabel?: string;
+      };
+
+      setLanguage(generated.language);
+      setFilename(generated.filename);
+      setCode(generated.code);
+      if (Array.isArray(data.files)) {
+        setFiles(data.files);
+      }
+      setSaveMessage(`Generated & saved ${data.savedPath || generated.filename}`);
+
+      if (data.execution) {
+        setCodeResult({
+          ok: Boolean(data.execution.ok),
+          language: data.execution.language || generated.language,
+          stdout: data.execution.stdout || '',
+          stderr: data.execution.stderr || '',
+          exitCode: typeof data.execution.exitCode === 'number' ? data.execution.exitCode : 0,
+          durationMs: typeof data.execution.durationMs === 'number' ? data.execution.durationMs : 0,
+        });
+        const cliInv =
+          generated.language === 'python'
+            ? 'python3'
+            : generated.language === 'javascript'
+            ? 'node'
+            : 'bash';
+        setTranscript((prev) => [
+          ...prev.slice(-80),
+          {
+            id: `${Date.now()}-nl`,
+            cwd: displayCwd,
+            command: `${cliInv} ~/${generated.filename}  # AI: ${generated.title}`,
+            stdout: data.execution.stdout || '',
+            stderr: data.execution.stderr || '',
+            exitCode: typeof data.execution.exitCode === 'number' ? data.execution.exitCode : 0,
+            durationMs: typeof data.execution.durationMs === 'number' ? data.execution.durationMs : 0,
+          },
+        ]);
+      }
+
+      setNlFeedback({
+        tone: 'ok',
+        title: generated.title,
+        message: generated.summary,
+        engineLabel: generated.engineLabel,
+        checklist: generated.safetyChecklist,
+      });
+    } catch (err: unknown) {
+      setNlFeedback({
+        tone: 'error',
+        title: 'Network Error',
+        message: err instanceof Error ? err.message : 'Unable to reach PlatyPi script service.',
+      });
+    } finally {
+      setNlGenerating(false);
+    }
+  };
+
   const handleCopyText = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -944,6 +1062,125 @@ export const KaliTerminalLab: React.FC<KaliTerminalLabProps> = ({
         {statusError && (
           <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
             {statusError}
+          </div>
+        )}
+      </section>
+
+      {/* Natural Language AI Defensive Script & Jailed Sandbox Runner */}
+      <section
+        data-testid="nl-command-box"
+        aria-label="Natural language defensive script builder"
+        className="rounded-xl border border-[#1E2631] bg-[#0B1017] p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#14B8A6]" aria-hidden="true" />
+            <h2 className="text-sm font-display font-bold text-[#F8FAFC]">
+              Plain-English AI Script Builder (Defensive Sandbox)
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-300">
+            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+            Jailed to ~/scripts · Offensive/Cracking Disabled
+          </span>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmitNlScript(e)} className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-2.5">
+            <div className="flex-1">
+              <label htmlFor="nl-defensive-prompt" className="sr-only">
+                Plain-English defensive diagnostic instruction
+              </label>
+              <input
+                id="nl-defensive-prompt"
+                data-testid="nl-command-input"
+                type="text"
+                value={nlPrompt}
+                onChange={(e) => setNlPrompt(e.target.value)}
+                placeholder="Describe a defensive audit in plain English (e.g., Audit ~/captures/sample_beacons.json and list weak encryption)..."
+                className="w-full px-3.5 py-2.5 text-xs font-mono rounded-lg border border-[#2A3748] bg-[#070B10] text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#14B8A6]"
+              />
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <select
+                value={nlLanguage}
+                onChange={(e) => setNlLanguage(e.target.value as CodeLanguageId)}
+                aria-label="Target sandbox scripting language"
+                data-testid="nl-language-select"
+                className="px-3 py-2.5 text-xs font-mono rounded-lg border border-[#2A3748] bg-[#0F151E] text-[#E2E8F0] focus:outline-none focus:border-[#14B8A6]"
+              >
+                <option value="python">Python 3 (.py)</option>
+                <option value="bash">Bash (.sh)</option>
+                <option value="javascript">Node.js (.js)</option>
+              </select>
+
+              <button
+                type="submit"
+                disabled={nlGenerating}
+                data-testid="nl-command-submit"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#041412] disabled:opacity-60 transition-colors whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                {nlGenerating
+                  ? 'Building...'
+                  : nlAutoRun
+                  ? 'Generate & Run in Sandbox'
+                  : 'Generate Script'}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-2 text-[#CBD5E1] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={nlAutoRun}
+                onChange={(e) => setNlAutoRun(e.target.checked)}
+                data-testid="nl-autorun-checkbox"
+                className="rounded border-[#334155] accent-[#14B8A6]"
+              />
+              <span>Auto-execute validated diagnostic script inside jailed Kali sandbox (~)</span>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                'Audit ~/captures beacons for weak Wi-Fi security',
+                'Check passphrase length hygiene in ~/wordlists',
+                'Compute SHA-256 hashes of files in ~/captures',
+              ].map((sampleGoal) => (
+                <button
+                  key={sampleGoal}
+                  type="button"
+                  onClick={() => setNlPrompt(sampleGoal)}
+                  className="px-2 py-1 text-[11px] font-mono rounded border border-[#243140] bg-[#111822] text-[#94A3B8] hover:text-white hover:border-[#14B8A6]/50 transition-colors"
+                >
+                  {sampleGoal}
+                </button>
+              ))}
+            </div>
+          </div>
+        </form>
+
+        {nlFeedback && (
+          <div
+            data-testid="nl-command-status"
+            role="status"
+            className={`rounded-lg border px-3.5 py-2.5 text-xs space-y-1 ${
+              nlFeedback.tone === 'ok'
+                ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                : nlFeedback.tone === 'blocked'
+                ? 'border-amber-500/45 bg-amber-950/35 text-amber-200'
+                : 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+              <span>{nlFeedback.title}</span>
+              {nlFeedback.engineLabel && (
+                <span className="font-mono text-[11px] opacity-80">{nlFeedback.engineLabel}</span>
+              )}
+            </div>
+            <p className="opacity-95 leading-relaxed">{nlFeedback.message}</p>
           </div>
         )}
       </section>

@@ -350,6 +350,25 @@ export function saveHardwareInventory(state: SavedHardwareInventoryState): void 
     updatedAt: new Date().toISOString(),
   };
   try {
+    const nextFingerprint = JSON.stringify({
+      enabledCategories: payload.enabledCategories,
+      ownedItemIds: payload.ownedItemIds,
+      customItems: payload.customItems,
+      notes: payload.notes ?? '',
+    });
+    const rawExisting = window.localStorage.getItem(PLATYPI_HARDWARE_INVENTORY_STORAGE_KEY);
+    if (rawExisting) {
+      const parsed = JSON.parse(rawExisting) as Partial<SavedHardwareInventoryState>;
+      const existingFingerprint = JSON.stringify({
+        enabledCategories: parsed.enabledCategories ?? {},
+        ownedItemIds: parsed.ownedItemIds ?? {},
+        customItems: parsed.customItems ?? [],
+        notes: parsed.notes ?? '',
+      });
+      if (existingFingerprint === nextFingerprint) {
+        return;
+      }
+    }
     window.localStorage.setItem(PLATYPI_HARDWARE_INVENTORY_STORAGE_KEY, JSON.stringify(payload));
     window.dispatchEvent(
       new CustomEvent(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, { detail: payload })

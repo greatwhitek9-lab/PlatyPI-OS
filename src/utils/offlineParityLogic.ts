@@ -37,6 +37,7 @@ export const OFFLINE_SHIMMED_ENDPOINTS = [
   '/api/host-link/info',
   '/api/watch/state',
   '/api/watch/qa',
+  '/api/gotchi/execute-tool',
 ] as const;
 
 export interface ApkParityMetadata {

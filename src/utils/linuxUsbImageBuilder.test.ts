@@ -118,6 +118,12 @@ test('Kit ZIP and Live/Install/Writer scripts support Kali & Parrot host overlay
   assert.match(liveSh, /--persistent/);
   assert.match(liveSh, /--ram/);
   assert.match(liveSh, /--check/);
+  assert.match(liveSh, /--no-root/);
+  assert.match(liveSh, /--elevated-attempt/);
+  assert.match(liveSh, /sudo -E/);
+  assert.match(liveSh, /PLATYPI_IW_PATH/);
+  assert.match(liveSh, /PLATYPI_IS_ADMIN/);
+  assert.match(liveSh, /\/usr\/sbin/);
   assert.match(liveSh, /DIST_INDEX="\$USB_ROOT\/platypi_system\/dist\/index\.html"/);
   assert.match(liveSh, /trap cleanup EXIT INT TERM/);
   assert.doesNotMatch(liveSh, /^exec node /m);
@@ -140,4 +146,19 @@ test('Kit ZIP and Live/Install/Writer scripts support Kali & Parrot host overlay
   assert.match(runner.content, /--live-persistent/);
   assert.match(runner.content, /--live/);
   assert.match(runner.content, /--install/);
+});
+
+test('generateLinuxLiveViewLauncherSh passes bash -n syntax check', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const liveSh = generateLinuxLiveViewLauncherSh(DEFAULT_LINUX_USB_CONFIG, '1.1.0');
+  const tmpFile = path.join(os.tmpdir(), `platypi-live-linux-${process.pid}.sh`);
+  fs.writeFileSync(tmpFile, liveSh, 'utf8');
+  try {
+    execFileSync('bash', ['-n', tmpFile], { stdio: 'pipe' });
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
 });

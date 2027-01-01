@@ -279,17 +279,30 @@ set "USB_ROOT=%~dp0"
 set "PORT=${config.appPort}"
 set "MODE=${config.defaultLaunchMode}"
 set "PERSIST=${defaultPersist}"
+set "NO_ADMIN=0"
+set "ELEVATED_ATTEMPT=0"
+set "MODE_FLAG="
 
-if /I "%~1"=="--persistent" (
-  set "MODE=live-persistent"
-  set "PERSIST=1"
+for %%A in (%*) do (
+  if /I "%%~A"=="--persistent" (
+    set "MODE=live-persistent"
+    set "PERSIST=1"
+    set "MODE_FLAG=--persistent"
+  )
+  if /I "%%~A"=="--temp" (
+    set "MODE=live-temp"
+    set "PERSIST=0"
+    set "MODE_FLAG=--temp"
+  )
+  if /I "%%~A"=="--install" set "MODE=install"
+  if /I "%%~A"=="--check" set "MODE=check"
+  if /I "%%~A"=="--no-admin" set "NO_ADMIN=1"
+  if /I "%%~A"=="--elevated-attempt" set "ELEVATED_ATTEMPT=1"
 )
-if /I "%~1"=="--temp" (
-  set "MODE=live-temp"
-  set "PERSIST=0"
-)
-if /I "%~1"=="--install" set "MODE=install"
-if /I "%~1"=="--check" set "MODE=check"
+
+set "PLATYPI_IS_ADMIN=0"
+net session >nul 2>&1
+if "!errorlevel!"=="0" set "PLATYPI_IS_ADMIN=1"
 
 if /I "!MODE!"=="install" (
   if not exist "!USB_ROOT!INSTALL-PLATYPI-WINDOWS.ps1" (
@@ -307,11 +320,51 @@ if /I "!MODE!"=="install" (
   exit /b !EXIT_CODE!
 )
 
+REM Request Administrator privileges for USB Wi-Fi mode switching (wlanhelper / Npcap)
+if "!PLATYPI_IS_ADMIN!"=="0" if /I not "!MODE!"=="check" if "!NO_ADMIN!"=="0" if "!ELEVATED_ATTEMPT!"=="0" (
+  echo [PlatyPi] Requesting Administrator rights for USB Wi-Fi adapter control...
+  set "RELAUNCH_ARGS=--elevated-attempt"
+  if defined MODE_FLAG set "RELAUNCH_ARGS=!MODE_FLAG! --elevated-attempt"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath '%~f0' -ArgumentList '!RELAUNCH_ARGS!' -WorkingDirectory '%~dp0' -Verb RunAs; exit 0 } catch { exit 1 }" >nul 2>&1
+  if "!errorlevel!"=="0" exit /b 0
+  echo [!] Administrator prompt was cancelled or unavailable.
+  echo     Continuing without elevation ^(Wi-Fi mode switching may be blocked^).
+  echo.
+)
+
+REM Locate Npcap kernel driver and wlanhelper.exe (incl. WOW64 Sysnative path)
+set "PLATYPI_NPCAP_INSTALLED=0"
+set "PLATYPI_WLANHELPER_PATH="
+if exist "%WINDIR%\\System32\\Npcap\\wpcap.dll" set "PLATYPI_NPCAP_INSTALLED=1"
+if exist "%WINDIR%\\Sysnative\\Npcap\\wpcap.dll" set "PLATYPI_NPCAP_INSTALLED=1"
+if exist "%ProgramFiles%\\Npcap\\wpcap.dll" set "PLATYPI_NPCAP_INSTALLED=1"
+if exist "%WINDIR%\\System32\\Npcap\\wlanhelper.exe" set "PLATYPI_WLANHELPER_PATH=%WINDIR%\\System32\\Npcap\\wlanhelper.exe"
+if not defined PLATYPI_WLANHELPER_PATH if exist "%WINDIR%\\Sysnative\\Npcap\\wlanhelper.exe" set "PLATYPI_WLANHELPER_PATH=%WINDIR%\\Sysnative\\Npcap\\wlanhelper.exe"
+if not defined PLATYPI_WLANHELPER_PATH if exist "%ProgramFiles%\\Npcap\\wlanhelper.exe" set "PLATYPI_WLANHELPER_PATH=%ProgramFiles%\\Npcap\\wlanhelper.exe"
+if not defined PLATYPI_WLANHELPER_PATH if exist "%ProgramFiles(x86)%\\Npcap\\wlanhelper.exe" set "PLATYPI_WLANHELPER_PATH=%ProgramFiles(x86)%\\Npcap\\wlanhelper.exe"
+if not defined PLATYPI_WLANHELPER_PATH (
+  for /f "delims=" %%W in ('where wlanhelper.exe 2^>nul') do (
+    if not defined PLATYPI_WLANHELPER_PATH set "PLATYPI_WLANHELPER_PATH=%%~fW"
+  )
+)
+
 echo ========================================================================
 echo   PlatyPi OS v${versionName} - Direct Windows USB Launch
 echo   USB Root : !USB_ROOT!
 echo   Mode     : !MODE!
 echo   URL      : http://127.0.0.1:!PORT!
+if "!PLATYPI_IS_ADMIN!"=="1" (
+  echo   Admin    : YES ^(USB Wi-Fi mode switching enabled^)
+) else (
+  echo   Admin    : NO ^(pass without --no-admin and accept UAC to switch modes^)
+)
+if defined PLATYPI_WLANHELPER_PATH (
+  echo   Npcap    : READY ^(!PLATYPI_WLANHELPER_PATH!^)
+) else if "!PLATYPI_NPCAP_INSTALLED!"=="1" (
+  echo   Npcap    : PARTIAL ^(wpcap.dll found; reinstall Npcap with 802.11 raw support for wlanhelper.exe^)
+) else (
+  echo   Npcap    : NOT FOUND ^(install Npcap for Monitor Mode / raw packet capture^)
+)
 echo ========================================================================
 echo.
 
@@ -348,6 +401,19 @@ if exist "!USB_ROOT!platypi_system\\dist\\index.html" (
 ) else (
   echo [!] Missing !USB_ROOT!platypi_system\\dist\\index.html
 )
+if "!PLATYPI_IS_ADMIN!"=="1" (
+  echo [OK] Running as Administrator
+) else (
+  echo [!] Standard user ^(double-click without --no-admin to elevate for Wi-Fi mode switching^)
+)
+if defined PLATYPI_WLANHELPER_PATH (
+  echo [OK] Npcap wlanhelper found: !PLATYPI_WLANHELPER_PATH!
+) else (
+  echo [!] Npcap wlanhelper.exe not found ^(install Npcap with 802.11 raw/monitor support^)
+)
+echo.
+echo Detected Windows Network Adapters:
+powershell -NoProfile -NonInteractive -Command "Get-NetAdapter | Select-Object Name, InterfaceDescription, Status, PnPDeviceID | Format-Table -AutoSize" 2>nul
 echo [OK] USB volume ready at !USB_ROOT!
 pause
 exit /b 0

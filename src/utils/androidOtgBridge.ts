@@ -64,8 +64,8 @@ export const SUPPORTED_OTG_FAMILIES: SupportedOtgFamily[] = [
   {
     id: 'wifi-adapters',
     label: 'USB Wi-Fi Adapters',
-    vendorIdsHex: ['0bda', '0cf3', '0e8d', '148f'],
-    examples: 'Realtek RTL8812AU/8813AU, Atheros AR9271, MediaTek MT7612U/MT7921AU, Ralink RT5370',
+    vendorIdsHex: ['0bda', '0cf3', '0e8d', '0846', '2357', '148f'],
+    examples: 'Realtek RTL8812AU/8813AU, Atheros AR9271, MediaTek MT7612U/MT7921AU (incl. Netgear 0846), TP-Link, Ralink RT5370',
     tier: 'wifi-otg-bridge-required',
     androidNote:
       'Detected & granted permission via USB OTG on Android. Raw 802.11 monitor mode & injection require a Termux/NetHunter/chroot kernel driver, Kali/Parrot Linux USB overlay, or Pi 5 host.',
@@ -117,7 +117,7 @@ export const SUPPORTED_OTG_FAMILIES: SupportedOtgFamily[] = [
   },
 ];
 
-const KNOWN_WIFI_VENDORS = new Set([0x0bda, 0x0cf3, 0x0e8d, 0x148f]);
+const KNOWN_WIFI_VENDORS = new Set([0x0bda, 0x0cf3, 0x0e8d, 0x0846, 0x2357, 0x148f]);
 const KNOWN_DIRECT_USB_VENDORS = new Set([0x1d50, 0x0451, 0x239a, 0x1915, 0x303a, 0x10c4, 0x1a86, 0x0403, 0x1546]);
 
 export function formatVidPidHex(vendorId: number, productId: number): string {

@@ -27,6 +27,7 @@ import {
   playSoundCue,
   shouldEmitRadarWarningPulse,
 } from '../utils/soundEffectsEngine';
+import { openDeauthMonitorWindow } from '../utils/deauthRealtimeEngine';
 
 interface WifiDeauthDetectorPanelProps {
   onCaptureCollected?: (capture: CaptureRecord, rewardKey: string) => number;
@@ -239,6 +240,15 @@ export const WifiDeauthDetectorPanel: React.FC<WifiDeauthDetectorPanelProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="deauth-open-realtime-btn"
+            onClick={() => openDeauthMonitorWindow()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-rose-500/50 bg-rose-950/40 hover:bg-rose-900/55 text-rose-200 transition-colors whitespace-nowrap"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-300" aria-hidden="true" />
+            Real-Time Monitor (.pcap)
+          </button>
           <button
             type="button"
             data-testid="deauth-toggle-sim"

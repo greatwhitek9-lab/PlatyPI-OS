@@ -28,8 +28,10 @@ import {
 } from '../utils/gotchiSquadEngine';
 import {
   extractLiveTargetsFromText,
+  resolveHexStrikeEndpointUrl,
   type GotchiLiveToolExecutionResult,
 } from '../utils/gotchiLiveExecutor';
+import { loadStoredOnlineServerOrigin } from '../utils/hybridConnectivityEngine';
 
 interface GotchiSquadOpsPanelProps {
   profile: CompanionProfile;
@@ -192,20 +194,50 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
 
     setRunningLiveSquad(true);
     setLiveSquadResults([]);
+    const winBase =
+      typeof window !== 'undefined'
+        ? (window as unknown as { __PLATYPI_ONLINE_BASE_URL__?: string }).__PLATYPI_ONLINE_BASE_URL__
+        : '';
+    const activeBaseUrl = (winBase || loadStoredOnlineServerOrigin() || '').trim() || null;
+    const endpoint = resolveHexStrikeEndpointUrl('/api/gotchi/execute-tool', activeBaseUrl);
     try {
       const collected: GotchiLiveToolExecutionResult[] = [];
       for (const item of checks.slice(0, 3)) {
         try {
-          const resp = await fetch('/api/gotchi/execute-tool', {
+          const resp = await fetch(endpoint.url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: endpoint.isCrossOrigin ? 'omit' : 'same-origin',
             body: JSON.stringify(item),
           });
           const data = (await resp.json().catch(() => null)) as {
+            ok?: boolean;
+            offline?: boolean;
+            error?: string;
             result?: GotchiLiveToolExecutionResult;
           } | null;
           if (data?.result) {
             collected.push(data.result);
+          } else {
+            const phoneOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+            const errMsg =
+              data?.error ||
+              (data?.offline && phoneOnline
+                ? `Connected to Wi-Fi/cell, but no PlatyPi host server answered at ${endpoint.url}. Link your PC/Pi 5 or set a Server URL.`
+                : `Live runner returned HTTP ${resp.status} without a result (${endpoint.url}).`);
+            collected.push({
+              ok: false,
+              mode: 'error',
+              kind: item.kind,
+              toolName: item.toolName,
+              mcpCommand: item.mcpCommand,
+              target: item.target,
+              exitCode: resp.status || 1,
+              latencyMs: 0,
+              executedAt: new Date().toISOString(),
+              stdout: errMsg,
+              summary: errMsg.slice(0, 140),
+            });
           }
         } catch {
           collected.push({
@@ -218,7 +250,7 @@ export const GotchiSquadOpsPanel: React.FC<GotchiSquadOpsPanelProps> = ({
             exitCode: 1,
             latencyMs: 0,
             executedAt: new Date().toISOString(),
-            stdout: 'Could not reach live backend /api/gotchi/execute-tool.',
+            stdout: `Could not reach live backend ${endpoint.url}.`,
             summary: 'Live backend unreachable.',
           });
         }

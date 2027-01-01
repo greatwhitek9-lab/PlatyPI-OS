@@ -33,10 +33,26 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 | **Koalagotchi** | Original | Bluetooth BLE GATT, IoT Radio & Acoustic Security | Acoustic Apprentice → Drop-Bear Bass Colossus → Neon Resonant Seraph | BlueZ (`bluetoothctl` / `btmon`), **Ubertooth One (`1D50:6002`)**, Heltec T114 v2, Wireshark BLE/HCI, PipeWire | Eucalyptus Mint Leaf |
 | **Gatorgotchi** | Original | Blue Team SOC, SIEM Detection & Endpoint Hardening | Privacy Watchman → Saltie Sovereign Titan → Aegis Singularity Kaiju | Sysmon & Sigma Rules, Zeek & Suricata IDS, Wazuh / OSQuery, Arpwatch & Switch DAI | Outback Bush Jerky |
 | **Dingogotchi** | **Specialist** | OSINT, External Recon & Threat Intelligence | Outback Recon Pup → Red-Dust Satellite Fenrir → Solaris Panopticon Fenrir | Amass & Subfinder, Shodan / Censys & RDAP, theHarvester & Maltego, BloodHound *(Authorized AD)* | Red-Dust Biltong Strips |
-| **Echidnagotchi** | **Specialist** | Ethical Hacking, Web AppSec & Authorized Pentesting | Quill-Probe Auditor → Quill-Storm Bastion Behemoth → Aether Zero-Day Sovereign | Burp Suite & OWASP ZAP, John the Ripper & Hashcat *(Authorized Audits)*, Nmap, `jwt_tool` & `ffuf` | Violet Termite Truffles |
+| **Echidnagotchi** | **Specialist** | Ethical Hacking, Web AppSec & Defensive Auditing | Quill-Probe Auditor → Quill-Storm Bastion Behemoth → Aether Zero-Day Sovereign | Burp Suite & OWASP ZAP, `tshark` Packet Dissection, Nmap *(Authorized Lab)*, `jwt_tool` & `ffuf` | Violet Termite Truffles |
 | **Wombatgotchi** | **Specialist** | Hardware, Firmware Reversing & DFIR Forensics | Burrow Bench Tech → Iron-Burrow Obsidian Titan → Bedrock Monolith Sovereign | Binwalk & Firmware Strings, Ghidra & Radare2, Volatility 3 & Autopsy, YARA / Syft / Grype | Ironbark Root Biscuits |
 | **Tassiegotchi** | **Specialist** | Bug Bounty Hunter & Responsible Disclosure Collector | Scope Tracker → Tasmanian Storm Titan → Hall-of-Fame Legend | Wildcard Safe-Harbor Scope Validator, FIRST CVSS v3.1 Scoring, CWE Triage & Disclosure Markdown | Cradle Mountain Berry Jerky |
-| **CassoGotchi** | **Specialist** | Network Engineering & Infrastructure Pentest Specialist | Rainforest Route Scout → Daintree Citadel Titan → Core Backbone Sovereign | Subnet & 802.1Q VLAN ACL Audits, BGP/ASN Perimeter Recon, **OpenWrt / Pi 5 Rogue AP** (`hostapd` / `dnsmasq`) | Daintree Silicon Berries |
+| **CassoGotchi** | **Specialist** | Network Engineering & Infrastructure Audit Specialist | Rainforest Route Scout → Daintree Citadel Titan → Core Backbone Sovereign | Subnet & 802.1Q VLAN ACL Audits, BGP/ASN Perimeter Recon, **OpenWrt / Pi 5 Lab AP** (`hostapd` / `dnsmasq`) | Daintree Silicon Berries |
+
+---
+
+## Recent Add-Ons & Key Platform Upgrades
+
+- **Streamlined Boot & Top Header Navigation:**
+  - Fast-enter **Cyberpunk Boot Splash** (`?autostart=1` support) leading into a unified 6-workspace top bar (`Cockpit`, `Recon & RF`, `Tools & CLI`, `Defense & Net`, `Akademia`, `Device & OS`) with a 1-click **`Wi-Fi Monitor`** launch button, **`Pi 5` Host Link**, **`Hardware`** Manager, **`Tools`** quick utilities popover, and **`Save USB`**.
+- **Unified Wi-Fi Monitor (`Packets` · `Handshakes` · `Deauth Detector`) + Band & Channel Hopper:**
+  - Combines live packet capture (`tshark`/Npcap + `.pcap`/`.pcapng` import), real EAPOL M1–M4 **Handshake** session tracking, and a real-time **Wi-Fi Deauth Detector** (`0x0C`/`0x0A` burst evaluation, automated alert logging to `/api/deauth/alerts`, `.pcap` snippet capture, JSON/CSV export, and 1-click `Inspect` jump) inside one synchronized dialog.
+  - Built-in **Band & Channel Hopper** (`2.4 GHz`, `5 GHz`, `6 GHz PSC`, Tri-Band scan cycles, or Locked Channel) tunes attached adapters via `POST /api/packets/channel`.
+- **True Wi-Fi 6E `MT7921AU` Mode Switching & Multi-OS Hardware Control:**
+  - Accurate kernel state detection and mode switching (**Monitor**, **Regular/Managed**, **Promiscuous**) for **Panda PAU0F AXE3000 / Alfa AWUS036AXML (`0e8d:7961`)** and companion USB radios across Windows (`RUN-PLATYPI-LIVE.bat`), Kali/Parrot images, Raspberry Pi 5 OS, and Android APK (`PlatyPi.apk`).
+- **`/captures` Folder Auto-Capture & Wireshark Export Checkboxes:**
+  - Handshakes and live monitor captures automatically route into `/captures/handshakes` and `/captures/wifi`. Persistent export checkboxes support **Wireshark Binary Capture (`.pcap`)**, **Wireshark Filter (`.txt`)**, **Structured JSON (`.json`)**, **CSV Table (`.csv`)**, **Study Report (`.md`)**, and **Auto-export on capture / handshake**.
+- **Plain-English AI Defensive Script Builder (`Kali CLI`):**
+  - Generate and optionally execute **read-only defensive diagnostic and audit scripts** (Bash, Python 3, or Node.js) inside the jailed `platypi-kali-sandbox` (`~/`) from plain-English prompts via the **Gemini Interactions API** (`POST /api/terminal/nl-script`, with offline deterministic fallback). Strictly blocks offensive, deauth, exploitation, or cracking requests.
 
 ---
 
@@ -56,25 +72,14 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 
 ---
 
-## Workspace Labs (17 Specialized Tabs)
+## Workspace Labs (6 Core Workspaces · 20 Specialized Views)
 
-1. **Cockpit** — Interactive 3D Gotchi stage (all 8 companions), Bond & Cyber IQ Studio, Squad Ops, Monthly CTF Arena, direct companion AI chat, Actionable Field Operations, Modular Gear & Cyber-Style, and Theme/Layout Engine.
-2. **Tools** — Full **PlatyPi All-Tools & Accessibility Directory** (`Ctrl+K`) linking all utilities and keyboard shortcuts.
-3. **Radar** — Interactive 3D Three.js airspace & RF skymap fusing live 1090 MHz ADS-B flights, orbital satellites, continuous Wi-Fi/BLE/GPS sensor fusion, **Heltec Mesh Node T114 v2** Meshtastic LoRa telemetry, and **Passive Wardrive Mode** featuring **Biscuit & Biscuit Pro** (`303A:1001/0002/80C2`, `CP210x`, `CH9102`) Web Serial + Host Serial bridge (`/api/live/biscuit/*`, `/dev/platypi-biscuit`) and MicroSD WiGLE `.csv`/`.log` ingestion.
-4. **Captures** — Receive-only RF & packet inspection workbench: **nRF24L01+ & Sub-GHz CC1101** live spectrum waterfall, **Wi-Fi Deauth Frame Detector**, **External USB Wi-Fi Adapter & Wireshark/Npcap `.pcap` Inspector**, and **HackRF / RTL-SDR Wideband Probe**.
-5. **Audio & BLE** — **Great Scott Gadgets Ubertooth One (`1D50:6002`)** BLE channel follower/promiscuous sniffer, BT Classic LAP survey & 2.4 GHz spectrum sweep (WebUSB + `/api/live/ubertooth/*`), Bluetooth SIG GATT UUID/hex decoder, HCI diagnostics, and WebAudio stereo calibration.
-6. **Defense** — **OSINT Command Center** (DNS, SPF/DKIM/DMARC, RDAP/WHOIS/ASN, CT logs), **Deep Research Agent**, personal unknown-tracker safety checks, and Wi-Fi/Bluetooth/Endpoint/Privacy hardening checklists.
-7. **Bug Bounty** — **Tassiegotchi** safe-harbor wildcard scope validator, prompt-driven autonomous & guided hunt workflows, FIRST CVSS v3.1 scorer, and Markdown Disclosures Vault.
-8. **PvP Arena** — **6v6 Private Lab LAN Cyber Battle Arena** across isolated RFC1918 subnets.
-9. **Kali CLI** — Real sandboxed **Bash / Python 3 / Node.js** shell and IDE, **SecLists & Wordlists Vault** (`rockyou.txt`, `common.txt`, `fasttrack.txt`, `directory-list-2.3-small.txt`, `subdomains-top1million-5000.txt`, `jwt-secrets.txt`, `wifipass.txt` + **Custom Wordlist Forge** staging directly into `~/wordlists/`), and **33 Cross-OS Kali / Parrot / Windows Tools** with Gotchi Assist & Fully Gotchi launches.
-10. **OpenWrt AP** — **CassoGotchi** Raspberry Pi 5 / OpenWrt Pineapple-style Rogue AP (`hostapd`, `dnsmasq`, Karma probe auditing) configuration & defensive audit workbench.
-11. **Tor** — Onion routing / TransProxy diagnostics and circuit verification lab.
-12. **Drivers** — Host-aware hardware VID/PID & OS driver catalog (Alfa/Panda/TP-Link Wi-Fi, **Ubertooth One**, **Biscuit & Biscuit Pro**, **Heltec T114 v2**, HackRF One, RTL-SDR, Proxmark3).
-13. **Scripts** — Hybrid Local (`llama.cpp` via `platypi_router.py`) + Cloud Gemini assistant, Command Conversion Table (PowerShell ↔ Bash/Termux ↔ Wireshark), Dry-Run Sandbox, and AI Token Wallet.
-14. **API Keys** — Manage WiGLE, Wardrift, and optional Gemini/research keys with masked previews and `.env` export.
-15. **Pi 5 OS *(Flagship)*** — Dedicated **Raspberry Pi 5 Standalone OS Builder** (`PlatyPi-Pi5-Imager.sh` & `PlatyPi-Pi4-Pi5-SD-Kit.zip` with pinned **Kali** & **Parrot** repos, `PlatyPi-5G` AP `10.42.0.1:3000`, USB-C gadget `10.55.0.1:3000`, **Touch Display 2** kiosk scaling, and SHA-256 verification).
-16. **Control** — RSA-SHA256 Signed Release Integrity (`releases/release-manifest.json`), Atomic Update snapshots, Granular Permissions, Safe Mode, and Support Diagnostics.
-17. **Guide** — Step-by-step setup guides for **Raspberry Pi 5 OS**, **Android Companion (`PlatyPi.apk` standalone + Pi 5 SSH Link)**, Windows, macOS, Kali, and Parrot.
+1. **Cockpit (`Overview`, `Hardware Gear`, `Scripts`)** — Interactive 3D Gotchi stage (all 8 companions), Bond & Cyber IQ Studio, Squad Ops, Theme/Layout engine, owned radio gear matrix, Hybrid Local (`llama.cpp`) + Cloud Gemini script alchemist, Command Conversion Table, and AI Token Wallet.
+2. **Recon & RF (`Radar Skymap`, `Captures`, `Audio & BLE`, `API Keys`)** — Real-signal 3D airspace & RF skymap (1090 MHz ADS-B, satellites, **Biscuit & Biscuit Pro** ESP32/ESP32-S3 wardriving, **Heltec Mesh Node T114 v2** LoRa mesh); **`/captures`** workbench with **Unified Wi-Fi Monitor**, **HackRF / RTL-SDR** wideband probe, **nRF24L01+ & CC1101** spectrum, and **Wireshark/JSON/CSV/MD** auto-export checkboxes; **Ubertooth One (`1D50:6002`)** BLE lab; and WiGLE/Wardrift API Keys vault.
+3. **Tools & CLI (`GitHub Tools`, `Kali CLI`, `Drivers`, `Bug Bounty`)** — Curated GitHub security repository explorer; sandboxed **Bash / Python 3 / Node.js** IDE with **Plain-English AI Defensive Script Builder**, **SecLists Wordlists Vault** (`~/wordlists/`), and **33 Cross-OS Tools**; host USB/kernel **Drivers** probe (including Wi-Fi 6E `MT7921AU`); and **Tassiegotchi** safe-harbor scope & CVSS v3.1 Bug Bounty vault.
+4. **Defense & Net (`Defense Lab`, `OpenWrt AP`, `Tor`)** — Passive **OSINT Command Center** (DNS, SPF/DKIM/DMARC, RDAP/WHOIS/ASN, CT logs), **Deep Research Agent**, personal unknown-tracker safety checks, hardening checklists, **CassoGotchi** OpenWrt/Pi 5 AP auditor (`hostapd` / `dnsmasq`), and Tor TransProxy diagnostics.
+5. **Akademia (`Training Hub`, `Versus Arena`, `Tutorials`)** — OSINT Academy, cert drills, Monthly CTF Arena, consent-gated 2-Player Wireless Sandbox, **1v1–6v6 WebSocket & AI Bot Cyber Range**, and interactive network topology tutorials.
+6. **Device & OS (`Pi 5 OS & APK`, `Control Center`, `User Guide`)** — Flagship **Raspberry Pi 5 OS** SSD builder, **Windows & Kali/Parrot** writable USB overlays (`RUN-PLATYPI-LIVE.bat`/`.sh`), universal **Android APK (`PlatyPi.apk`)**, **Control Center** SHA-256 verification, and interactive + downloadable PDF **User Manual (`public/PlatyPi-OS-1.1-User-Manual.pdf`)**.
 
 ---
 
@@ -86,7 +91,7 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 | :--- | :--- | :--- | :--- |
 | **Flagship Raspberry Pi 5 OS** | Raspberry Pi 5 / Pi 4 (64-bit arm64) | `releases/PlatyPi-PiOS.run` | `releases/PlatyPi-Pi4-Pi5-SD-Kit.zip` & `PlatyPi-Pi5-Imager.sh` |
 | **Android Companion** | Android 10–16 Phones & Tablets | `releases/PlatyPi.apk` (~17.1 MB offline APK) | `releases/PlatyPi-Android-APK-Kit.zip` (+ `bash PlatyPi-Termux.sh`) |
-| **PlatyPi OS for Windows** | Windows 11 / Windows 10 (x64) | `releases/PlatyPi.exe` | `Launch-PlatyPi.bat` (`%LOCALAPPDATA%\PlatyPi`) |
+| **PlatyPi OS for Windows** | Windows 11 / Windows 10 (x64) | `releases/PlatyPi.exe` & `RUN-PLATYPI-LIVE.bat` | `Launch-PlatyPi.bat` (`%LOCALAPPDATA%\PlatyPi`) |
 | **PlatyPi OS for Mac** | macOS (Apple Silicon M1–M4 & Intel) | `releases/PlatyPi-macOS.command` | `Launch-PlatyPi.sh` (`~/Library/Application Support/PlatyPi`) |
 | **PlatyPi OS for Kali Linux** | Kali Linux (x64 & arm64) | `releases/PlatyPi-Kali.run` | `Launch-PlatyPi.sh` (`~/.local/share/PlatyPi`) |
 | **PlatyPi OS for Parrot OS** | Parrot OS Security / Home | `releases/PlatyPi-Parrot.run` | `Launch-PlatyPi.sh` (`~/.local/share/PlatyPi`) |
@@ -98,27 +103,29 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 
 All live RF, serial, USB, and wardriving modules strictly report real connected hardware and never fabricate synthetic scans:
 
+- **Wi-Fi 6E / Monitor USB Adapters:** **Panda PAU0F AXE3000 & Alfa AWUS036AXML (`MT7921AU`, `0e8d:7961`)**, Alfa (`AWUS036ACH` / `AWUS036ACM` / `AWUS036NHA`), TP-Link `TL-WN722N` — WebUSB pairing + host kernel mode switching (**Monitor**, **Regular**, **Promiscuous**), `2.4 / 5 / 6 GHz PSC` channel hopping, and `tshark`/Npcap live capture.
 - **Ubertooth One (`1D50:6002`):** WebUSB + host `ubertooth-util` / `ubertooth-btle` / `ubertooth-rx` / `ubertooth-specan` integration (`/api/live/ubertooth/*`).
 - **Biscuit & Biscuit Pro Wardrivers (ESP32 / ESP32-S3):** USB VID/PID filters (`303A:1001/0002/80C2`, `10C4:EA60`, `1A86:55D4/7523`), Web Serial 115200 baud, Linux/Pi 5 `/dev/platypi-biscuit` & Windows `COM*` host bridge (`/api/live/biscuit/*`), NMEA GNSS + WiGLE CSV v1.4 parser.
 - **Heltec Mesh Node T114 v2 (`nRF52840 + SX1262 + L76K GNSS`):** USB-C Serial, BLE NUS telemetry, Meshtastic packet relay, and WebUF2 firmware flasher.
-- **External USB Wi-Fi / SDR:** Alfa (`AWUS036ACH` / `AWUS036ACM` / `AWUS036NHA`), Panda `PAU0F`, TP-Link `TL-WN722N`, HackRF One, RTL-SDR Blog V4, and `tshark`/Npcap capture pipelines.
+- **Wideband SDR:** HackRF One (`1 MHz–6 GHz`) & RTL-SDR Blog V3/V4 (`500 kHz–1.766 GHz`) via WebUSB or `hackrf_sweep` / `rtl_power`.
 
 ---
 
-## Local Development, Release Build & Verification
+## Local Development, PDF Manual, Release Build & Verification
 
 ```bash
-npm install                         # Install project dependencies
-npm run dev                         # Express + Vite server on http://localhost:3000
-npm run lint                        # TypeScript strict check (tsc --noEmit)
-npx tsx --test src/utils/*.test.ts  # Runs full 336+ unit test suite across all engines
-npm run build                       # Builds ./dist/ AND regenerates signed ./releases/* & PlatyPi.apk
+npm install                              # Install project dependencies
+npm run dev                              # Express + Vite server on http://localhost:3000
+npm run lint                             # TypeScript strict check (tsc --noEmit)
+npx tsx scripts/build-user-manual-pdf.ts # Regenerate public/PlatyPi-OS-1.1-User-Manual.pdf
+npx tsx --test src/utils/*.test.ts       # Run engine unit test suites
+npm run build                            # Builds ./dist/ AND regenerates signed ./releases/* & PlatyPi.apk
 ```
 
-Optional: copy `.env.example` to `.env` and set `GEMINI_API_KEY` (server-side proxy only) for cloud Gemini features. All offline tools, RF capture parsers, Kali CLI sandbox, SecLists Wordlists Vault, Biscuit/Ubertooth drivers, and defense checklists work locally without an API key.
+Optional: copy `.env.example` to `.env` and set `GEMINI_API_KEY` (server-side proxy only) for cloud Gemini features (including the Plain-English Defensive Script Builder in Kali CLI, which also includes a deterministic offline fallback). All RF capture parsers, Unified Wi-Fi Monitor, `/captures` Wireshark exports, Kali CLI sandbox, SecLists Wordlists Vault, Biscuit/Ubertooth/MT7921AU drivers, and defense checklists work locally without an API key.
 
 ---
 
 ## Safety Boundary
 
-PlatyPi OS is strictly **defensive, receive-only, and educational**. RF analyzers operate in passive inspection mode with zero jamming or replay transmission. Exports output educational analysis formats (`tshark` display filters, WiGLE v1.4 CSV, Wardrift JSON, Markdown disclosures, and read-only audit checklists), and Kali/Script execution runs inside jailed workspace bounds.
+PlatyPi OS is strictly **defensive, receive-only, and educational**. RF analyzers operate in passive inspection mode with zero deauth/jamming transmission or replay injection. The `/captures` workbench exports strictly defensive formats (**Wireshark `.pcap`**, **Wireshark display filter `.txt`**, **JSON**, **CSV**, and **Markdown** study reports); **Hashcat (`.hc22000`) and John the Ripper credential-cracking exports are disabled**. The Kali CLI sandbox and AI Script Builder block offensive pentesting or exploitation generation and execute validated read-only audit scripts inside jailed workspace bounds.

@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bluetooth,
   Check,
@@ -17,6 +18,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Usb,
@@ -45,9 +47,14 @@ import {
   type HardwareAutoSetupResult,
   type HardwareTaskModeId,
 } from '../utils/hardwareAutoSetupEngine';
-import { setHardwareManagerOpen } from '../utils/hardwareManagerLogic';
+import {
+  buildWebUsbFallbackSetupResult,
+  setHardwareManagerOpen,
+} from '../utils/hardwareManagerLogic';
 import { HardwareAutoSetupCard } from './HardwareAutoSetupCard';
 import { downloadTextFile } from '../utils/browserDownload';
+import { openPacketViewerWindow } from '../utils/packetViewerEngine';
+import { openDeauthMonitorWindow } from '../utils/deauthRealtimeEngine';
 
 interface WebUsbDeviceLite {
   vendorId: number;
@@ -123,22 +130,39 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
   const [recentlyPluggedId, setRecentlyPluggedId] = useState<string | null>(null);
   const [isScanningBus, setIsScanningBus] = useState<boolean>(false);
 
+  const getInventoryFingerprint = (state: SavedHardwareInventoryState) =>
+    JSON.stringify({
+      enabledCategories: state.enabledCategories,
+      ownedItemIds: state.ownedItemIds,
+      customItems: state.customItems ?? [],
+      notes: state.notes ?? '',
+    });
+
+  const lastInvFingerprintRef = useRef<string>(getInventoryFingerprint(inventoryState));
+
   useEffect(() => {
+    const nextFp = getInventoryFingerprint(inventoryState);
+    if (nextFp === lastInvFingerprintRef.current) return;
+    lastInvFingerprintRef.current = nextFp;
     saveHardwareInventory(inventoryState);
   }, [inventoryState]);
 
   useEffect(() => {
     const handleInv = (e: Event) => {
       const custom = e as CustomEvent<SavedHardwareInventoryState>;
-      if (custom.detail) {
-        setInventoryState(custom.detail);
-      }
+      if (!custom.detail) return;
+      const incomingFp = getInventoryFingerprint(custom.detail);
+      if (incomingFp === lastInvFingerprintRef.current) return;
+      lastInvFingerprintRef.current = incomingFp;
+      setInventoryState(custom.detail);
     };
     const handleSetup = (e: Event) => {
       const custom = e as CustomEvent<Record<string, HardwareAutoSetupResult>>;
-      if (custom.detail) {
-        setSetupStatuses(custom.detail);
-      }
+      if (!custom.detail) return;
+      const incoming = custom.detail;
+      setSetupStatuses((prev) =>
+        JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+      );
     };
     window.addEventListener(PLATYPI_HARDWARE_INVENTORY_CHANGED_EVENT, handleInv);
     window.addEventListener(PLATYPI_HARDWARE_SETUP_CHANGED_EVENT, handleSetup);
@@ -177,14 +201,21 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
 
   const runAutoSetupForItem = async (
     item: HardwareItemDefinition,
-    opts?: { requestedMode?: HardwareTaskModeId; confirmedDriverInstall?: boolean }
+    opts?: {
+      requestedMode?: HardwareTaskModeId;
+      confirmedDriverInstall?: boolean;
+      executeModeSwitch?: boolean;
+    }
   ) => {
     const profile = resolveSetupProfileForItem(item);
+    const shouldSwitch = opts?.executeModeSwitch !== false;
     setLoadingSetupIds((prev) => ({ ...prev, [item.id]: true }));
     setStatusMessage(
       opts?.confirmedDriverInstall
         ? `Installing missing driver for ${item.chipset} and applying ${opts.requestedMode ?? profile.defaultMode}...`
-        : `Scanning host OS for ${item.chipset} and checking driver/mode status...`
+        : shouldSwitch
+        ? `Switching ${item.chipset} into ${opts?.requestedMode ?? profile.defaultMode} mode...`
+        : `Scanning host OS for ${item.chipset} and checking current adapter mode...`
     );
 
     try {
@@ -197,17 +228,20 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
           chipset: item.chipset,
           category: item.category,
           requestedMode: opts?.requestedMode ?? profile.defaultMode,
-          executeModeSwitch: true,
+          executeModeSwitch: shouldSwitch,
           confirmedDriverInstall: Boolean(opts?.confirmedDriverInstall),
         }),
       });
-      const data = (await resp.json()) as HardwareAutoSetupResult;
-      if (data && typeof data.itemId === 'string') {
-        setSetupStatuses((prev) => ({ ...prev, [item.id]: data }));
-        saveHardwareSetupStatus(data);
-        setStatusMessage(data.message);
+      const data = (await resp.json()) as Partial<HardwareAutoSetupResult> & { error?: string };
+      if (resp.ok && data && typeof data.itemId === 'string') {
+        const result = data as HardwareAutoSetupResult;
+        setSetupStatuses((prev) => ({ ...prev, [item.id]: result }));
+        saveHardwareSetupStatus(result);
+        setStatusMessage(result.message);
       } else {
-        setStatusMessage(`Device not found — unable to verify ${item.chipset} on the host OS.`);
+        setStatusMessage(
+          data?.error || `Device not found — unable to verify ${item.chipset} on the host OS.`
+        );
       }
     } catch {
       const fallback: HardwareAutoSetupResult = {
@@ -305,55 +339,101 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
   const handleWebUsbMatched = (item: HardwareItemDefinition, deviceLabel: string, matched: boolean) => {
     const profile = resolveSetupProfileForItem(item);
     const existing = setupStatuses[item.id];
-    const updated: HardwareAutoSetupResult = {
-      ...(existing ?? {
-        ok: true,
-        itemId: item.id,
-        displayName: item.name,
-        chipset: item.chipset,
-        category: item.category,
-        targetMode: profile.defaultMode,
-        targetModeLabel: profile.availableModes[0]?.label ?? 'Ready',
-        modeApplied: false,
-        needsElevation: true,
-        driverStatus: 'unknown' as const,
-        needsDriverConfirmation: false,
-        driverInstallPlan: null,
-        hostPlatform: 'browser',
-        hostSupportsDirectUsb: true,
-        isElevated: false,
-        setupScriptFilename: `platypi-setup-${item.id}.sh`,
-        setupScriptContent: '',
-        modeCommandPreview: profile.availableModes[0]?.cliPreview ?? '',
-      }),
-      state: matched ? 'needs-privilege' : 'not-detected',
-      detected: matched,
-      detectedVia: matched ? 'webusb' : 'none',
-      matchedDeviceLine: matched ? deviceLabel : null,
-      message: matched
-        ? `Device found via WebUSB: ${deviceLabel}. Browser access cannot change OS modes directly — run the setup script with sudo on your host.`
-        : `Device not found — ${deviceLabel} does not match ${item.chipset}.`,
-      steps: [
-        {
-          id: 'detect',
-          label: 'Hardware Detection (WebUSB)',
-          status: matched ? 'ok' : 'error',
-          detail: matched
-            ? `Device found via WebUSB: ${deviceLabel}.`
-            : `Device not found: selected USB device did not match ${item.chipset}.`,
-        },
-        ...(existing?.steps.filter((s) => s.id !== 'detect') ?? []),
-      ],
-      checkedAt: new Date().toISOString(),
-    };
-
-    if (matched) {
-      handleAutoDetectedHardware(item, deviceLabel, updated);
-    } else {
+    if (!matched) {
+      const updated: HardwareAutoSetupResult = {
+        ...(existing ?? {
+          ok: true,
+          itemId: item.id,
+          displayName: item.name,
+          chipset: item.chipset,
+          category: item.category,
+          targetMode: profile.defaultMode,
+          targetModeLabel: profile.availableModes[0]?.label ?? 'Ready',
+          modeApplied: false,
+          needsElevation: true,
+          driverStatus: 'unknown' as const,
+          needsDriverConfirmation: false,
+          driverInstallPlan: null,
+          hostPlatform: 'browser',
+          hostSupportsDirectUsb: true,
+          isElevated: false,
+          setupScriptFilename: `platypi-setup-${item.id}.sh`,
+          setupScriptContent: '',
+          modeCommandPreview: profile.availableModes[0]?.cliPreview ?? '',
+        }),
+        state: 'not-detected',
+        detected: false,
+        detectedVia: 'none',
+        matchedDeviceLine: null,
+        message: `Device not found — ${deviceLabel} does not match ${item.chipset}.`,
+        steps: [
+          {
+            id: 'detect',
+            label: 'Hardware Detection (WebUSB)',
+            status: 'error',
+            detail: `Device not found: selected USB device did not match ${item.chipset}.`,
+          },
+          ...(existing?.steps.filter((s) => s.id !== 'detect') ?? []),
+        ],
+        checkedAt: new Date().toISOString(),
+      };
       setSetupStatuses((prev) => ({ ...prev, [item.id]: updated }));
       saveHardwareSetupStatus(updated);
       setStatusMessage(updated.message);
+      return;
     }
+
+    const vidPidMatch = /([0-9a-f]{4}:[0-9a-f]{4})/i.exec(deviceLabel);
+    const vidPid = vidPidMatch ? vidPidMatch[1].toLowerCase() : null;
+
+    setLoadingSetupIds((prev) => ({ ...prev, [item.id]: true }));
+    void (async () => {
+      let hostResult: HardwareAutoSetupResult | null = null;
+      let hostProbeOutcome: 'unreachable' | 'not-on-host-bus' = 'unreachable';
+      let hostPlatform: string | null = null;
+
+      try {
+        const resp = await fetch('/api/hardware/auto-setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            itemId: item.id,
+            name: item.name,
+            chipset: item.chipset,
+            category: item.category,
+            requestedMode:
+              item.category === 'wifi' ? existing?.targetMode ?? 'managed' : profile.defaultMode,
+            executeModeSwitch: false,
+            confirmedDriverInstall: false,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as Partial<HardwareAutoSetupResult>;
+          hostPlatform = typeof data.hostPlatform === 'string' ? data.hostPlatform : null;
+          if (data && typeof data.itemId === 'string' && data.detected) {
+            hostResult = data as HardwareAutoSetupResult;
+          } else {
+            hostProbeOutcome = 'not-on-host-bus';
+          }
+        }
+      } catch {
+        hostProbeOutcome = 'unreachable';
+      } finally {
+        setLoadingSetupIds((prev) => ({ ...prev, [item.id]: false }));
+      }
+
+      const finalResult =
+        hostResult ??
+        buildWebUsbFallbackSetupResult({
+          item,
+          deviceLabel,
+          vidPid,
+          hostProbeOutcome,
+          hostPlatform,
+          existing: existing ?? null,
+        });
+      handleAutoDetectedHardware(item, deviceLabel, finalResult);
+    })();
   };
 
   const runHardwareBusScan = useCallback(
@@ -367,7 +447,6 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
           for (const resItem of attached) {
             const item = findItemById(resItem.itemId);
             if (item) {
-              setSetupStatuses((prev) => ({ ...prev, [item.id]: resItem }));
               saveHardwareSetupStatus(resItem);
               if (!inventoryState.ownedItemIds[item.id]) {
                 handleAutoDetectedHardware(item, resItem.matchedDeviceLine ?? 'OS Bus', resItem);
@@ -767,6 +846,42 @@ export const HardwareInventoryLab: React.FC<HardwareInventoryLabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="hw-open-packet-viewer-btn"
+              onClick={() => {
+                const activeWifi = Object.values(setupStatuses).find(
+                  (s) => s.detected && s.category === 'wifi'
+                );
+                openPacketViewerWindow({
+                  interfaceName: activeWifi?.interfaceName ?? null,
+                  adapterLabel: activeWifi?.displayName ?? null,
+                  currentMode: activeWifi?.currentMode ?? null,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-500/40 bg-amber-950/35 text-amber-200 hover:bg-amber-900/45 transition-colors whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              <span>Wi-Fi Monitor (.pcap)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="hw-open-deauth-monitor-btn"
+              onClick={() => {
+                const activeWifi = Object.values(setupStatuses).find(
+                  (s) => s.detected && s.category === 'wifi'
+                );
+                openDeauthMonitorWindow({
+                  interfaceName: activeWifi?.interfaceName ?? null,
+                  adapterLabel: activeWifi?.displayName ?? null,
+                  currentMode: activeWifi?.currentMode ?? null,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-rose-500/40 bg-rose-950/35 text-rose-200 hover:bg-rose-900/45 transition-colors whitespace-nowrap"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-rose-300" aria-hidden="true" />
+              <span>Deauth View</span>
+            </button>
             <button
               type="button"
               data-testid="hw-open-manager-btn"

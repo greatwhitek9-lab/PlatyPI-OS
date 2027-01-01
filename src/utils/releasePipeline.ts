@@ -855,7 +855,7 @@ function buildOfflineWebViewShimJs(
   }
 
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
-  function handleOfflineApi(url, init) {
+  function handleOfflineApi(url, init, proxyFailureDetail) {
       if (url.indexOf('/api/health') === 0) {
         var phoneOnline = isPhoneOnline();
         return jsonResp({
@@ -1637,7 +1637,197 @@ function buildOfflineWebViewShimJs(
           )
         );
       }
-      return jsonResp({ ok: false, offline: true, error: 'Offline APK mode: connect to Wi-Fi/cell with a server URL or link to Pi 5 for live host actions.' }, 200);
+      if (url.indexOf('/api/gotchi/execute-tool') === 0) {
+        return handleGotchiExecuteToolLocal(init, false, proxyFailureDetail);
+      }
+      var onlNow = isPhoneOnline();
+      var fallbackOrigin = getActiveOnlineOrigin();
+      var fallbackMsg = onlNow
+        ? ('Connected to Wi-Fi/cell, but no reachable PlatyPi host server answered'
+            + (fallbackOrigin ? (' at ' + fallbackOrigin) : '')
+            + (proxyFailureDetail ? (' (' + proxyFailureDetail + ')') : '')
+            + '. Link a Pi 5 / Windows PC / Linux server or enter your Server URL in Link / Cloud Sync.')
+        : 'Offline APK mode: connect to Wi-Fi/cell with a server URL or link to Pi 5 for live host actions.';
+      return jsonResp({ ok: false, offline: !onlNow, online: onlNow, error: fallbackMsg }, 200);
+  }
+
+  function classifyGotchiToolKindLocal(toolName, mcpCommand, category) {
+    var combined = (String(toolName || '') + ' ' + String(mcpCommand || '') + ' ' + String(category || '')).toLowerCase();
+    if (/http|header|csp|hsts|cors|curl|burp|zap|nikto|httpx|whatweb|nuclei|wpscan|security\\.txt|web|bounty|owasp|api/.test(combined)) return 'http-posture';
+    if (/dns|rdap|whois|dmarc|spf|dkim|amass|subfinder|harvester|shodan|censys|osint|recon|crt\\.sh|asn|subdomain/.test(combined)) return 'dns-rdap';
+    if (/subnet|cidr|vlan|topology|ipcalc|routing|netcalc/.test(combined)) return 'cidr-topology';
+    if (/wifi|wi-fi|wlan|ble|bluetooth|bluez|btmon|ubertooth|sdr|hackrf|rtl_433|kismet|aircrack|wireless|rf|sub-ghz|lora|biscuit|meshtastic/.test(combined)) return 'host-wireless';
+    if (/wireshark|tshark|tcpdump|pcap|suricata|zeek|packet/.test(combined)) return 'host-packet';
+    return 'binary-check';
+  }
+
+  function parseGotchiToolBody(init) {
+    var body = {};
+    try {
+      if (init && typeof init.body === 'string') body = JSON.parse(init.body || '{}') || {};
+    } catch (e) {}
+    var toolName = (typeof body.toolName === 'string' && body.toolName.trim()) ? body.toolName.trim().slice(0, 120) : 'Gotchi Live Check';
+    var mcpCommand = typeof body.mcpCommand === 'string' ? body.mcpCommand.trim().slice(0, 120) : '';
+    var category = typeof body.category === 'string' ? body.category.trim().slice(0, 48) : '';
+    var target = typeof body.target === 'string' ? body.target.trim().slice(0, 512) : '';
+    var reqKind = typeof body.kind === 'string' ? body.kind.trim() : '';
+    var allowed = { 'http-posture': 1, 'dns-rdap': 1, 'cidr-topology': 1, 'host-wireless': 1, 'host-packet': 1, 'binary-check': 1 };
+    var kind = allowed[reqKind] ? reqKind : classifyGotchiToolKindLocal(toolName, mcpCommand, category);
+    return { toolName: toolName, mcpCommand: mcpCommand, category: category, target: target, kind: kind };
+  }
+
+  function runLocalCidrTool(parsed, startedAt) {
+    var targetStr = String(parsed.target || '192.168.1.0/24').trim();
+    var m = targetStr.match(/^(\\d{1,3}(?:\\.\\d{1,3}){3})(?:\\/(\\d{1,2}))?$/);
+    if (!m) {
+      return jsonResp({
+        ok: false,
+        result: {
+          ok: false, mode: 'error', kind: parsed.kind, toolName: parsed.toolName, mcpCommand: parsed.mcpCommand,
+          target: parsed.target, exitCode: 1, latencyMs: Math.max(1, Date.now() - startedAt), executedAt: new Date().toISOString(),
+          stdout: 'Invalid CIDR target "' + targetStr + '". Enter an IPv4 CIDR like 192.168.1.0/24.',
+          summary: 'Invalid IPv4 CIDR.'
+        }
+      });
+    }
+    var parts = m[1].split('.').map(Number);
+    var prefix = m[2] !== undefined ? Number(m[2]) : 24;
+    if (parts.some(function(n) { return isNaN(n) || n < 0 || n > 255; }) || prefix < 0 || prefix > 32) {
+      return jsonResp({
+        ok: false,
+        result: {
+          ok: false, mode: 'error', kind: parsed.kind, toolName: parsed.toolName, mcpCommand: parsed.mcpCommand,
+          target: parsed.target, exitCode: 1, latencyMs: Math.max(1, Date.now() - startedAt), executedAt: new Date().toISOString(),
+          stdout: 'Invalid IPv4 address or CIDR prefix "' + targetStr + '".',
+          summary: 'Invalid IPv4 address or prefix.'
+        }
+      });
+    }
+    var ipU = (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0);
+    var maskU = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+    var netU = (ipU & maskU) >>> 0;
+    var bcastU = (netU | ((~maskU) >>> 0)) >>> 0;
+    var toIp = function(u) { return [(u >>> 24) & 255, (u >>> 16) & 255, (u >>> 8) & 255, u & 255].join('.'); };
+    var total = Math.pow(2, 32 - prefix);
+    var usable = prefix === 32 ? 1 : (prefix === 31 ? 2 : Math.max(0, total - 2));
+    var firstU = prefix >= 31 ? netU : ((netU + 1) >>> 0);
+    var lastU = prefix >= 31 ? bcastU : ((bcastU - 1) >>> 0);
+    var cidr = toIp(netU) + '/' + prefix;
+    return jsonResp({
+      ok: true,
+      result: {
+        ok: true, mode: 'live', kind: parsed.kind, toolName: parsed.toolName, mcpCommand: parsed.mcpCommand,
+        target: parsed.target, exitCode: 0, latencyMs: Math.max(1, Date.now() - startedAt), executedAt: new Date().toISOString(),
+        stdout: [
+          '[LIVE ON-DEVICE CIDR CALC] ' + cidr,
+          'Netmask:           ' + toIp(maskU) + ' (/' + prefix + ')',
+          'Network Address:   ' + toIp(netU),
+          'Broadcast Address: ' + toIp(bcastU),
+          'Usable Range:      ' + toIp(firstU) + ' - ' + toIp(lastU),
+          'Total Addresses:   ' + total.toLocaleString(),
+          'Usable Hosts:      ' + usable.toLocaleString()
+        ].join('\\n'),
+        summary: cidr + ': ' + usable.toLocaleString() + ' usable hosts (' + toIp(firstU) + ' - ' + toIp(lastU) + ').'
+      }
+    });
+  }
+
+  function handleGotchiExecuteToolLocal(init, tryOnlineDns, failureDetail) {
+    var startedAt = Date.now();
+    var parsed = parseGotchiToolBody(init);
+    var onl = isPhoneOnline();
+    if (parsed.kind === 'cidr-topology') {
+      return runLocalCidrTool(parsed, startedAt);
+    }
+    if (tryOnlineDns && onl && origFetch && parsed.kind === 'dns-rdap') {
+      var host = String(parsed.target || '').trim().replace(/^https?:\\/\\//i, '').split('/')[0].split(':')[0].toLowerCase();
+      if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9-]+)+$/.test(host) && !/\\.(local|internal)$/.test(host)) {
+        var queries = [
+          { name: host, type: 'A' },
+          { name: host, type: 'AAAA' },
+          { name: host, type: 'NS' },
+          { name: host, type: 'MX' },
+          { name: host, type: 'TXT' },
+          { name: '_dmarc.' + host, type: 'TXT' }
+        ];
+        return Promise.all(queries.map(function(q) {
+          return fetchWithTimeout('https://dns.google/resolve?name=' + encodeURIComponent(q.name) + '&type=' + q.type, { credentials: 'omit' }, 5000)
+            .then(function(r) { return r && r.ok ? r.json() : null; })
+            .then(function(j) { return { key: q.name.indexOf('_dmarc.') === 0 ? 'DMARC' : q.type, answers: (j && Array.isArray(j.Answer)) ? j.Answer : [] }; })
+            .catch(function() { return { key: q.name.indexOf('_dmarc.') === 0 ? 'DMARC' : q.type, answers: [] }; });
+        })).then(function(resList) {
+          var map = { A: [], AAAA: [], NS: [], MX: [], TXT: [], DMARC: [] };
+          resList.forEach(function(item) {
+            map[item.key] = item.answers.map(function(a) { return String(a.data || '').replace(/^"|"$/g, ''); }).filter(Boolean);
+          });
+          var spf = map.TXT.find(function(t) { return t.toLowerCase().indexOf('v=spf1') === 0; }) || null;
+          var dmarc = map.DMARC.find(function(t) { return t.toLowerCase().indexOf('v=dmarc1') === 0; }) || null;
+          var total = map.A.length + map.AAAA.length + map.NS.length + map.MX.length + map.TXT.length + (dmarc ? 1 : 0);
+          return jsonResp({
+            ok: total > 0,
+            result: {
+              ok: total > 0,
+              mode: total > 0 ? 'live' : 'unavailable',
+              kind: parsed.kind,
+              toolName: parsed.toolName,
+              mcpCommand: parsed.mcpCommand,
+              target: parsed.target,
+              exitCode: total > 0 ? 0 : 1,
+              latencyMs: Math.max(1, Date.now() - startedAt),
+              executedAt: new Date().toISOString(),
+              stdout: [
+                '[LIVE PHONE DNS-OVER-HTTPS RECON] ' + host,
+                'Source:       dns.google (direct over phone Wi-Fi/cell — no host PC required)',
+                'A Records:    ' + (map.A.length ? map.A.join(', ') : '(none)'),
+                'AAAA Records: ' + (map.AAAA.length ? map.AAAA.join(', ') : '(none)'),
+                'NS Records:   ' + (map.NS.length ? map.NS.join(', ') : '(none)'),
+                'MX Records:   ' + (map.MX.length ? map.MX.join(', ') : '(none)'),
+                'SPF Policy:   ' + (spf || '(missing)'),
+                'DMARC Policy: ' + (dmarc || '(missing)')
+              ].join('\\n'),
+              summary: total > 0
+                ? ('Live phone DNS-over-HTTPS resolved ' + map.A.length + ' A, ' + map.MX.length + ' MX, ' + map.NS.length + ' NS records for ' + host + '.')
+                : ('No public DNS records returned for ' + host + '.')
+            }
+          });
+        }).catch(function() {
+          return handleGotchiExecuteToolLocal(init, false, 'dns.google unreachable');
+        });
+      }
+    }
+    var originUsed = getActiveOnlineOrigin();
+    var reasonLine = onl
+      ? ('Phone is online (Wi-Fi/cell), but no PlatyPi backend server answered'
+          + (originUsed ? (' at ' + originUsed) : '')
+          + (failureDetail ? (' (' + failureDetail + ')') : '')
+          + '.')
+      : 'Phone is currently offline (no Wi-Fi or mobile data).';
+    var guidance = parsed.kind === 'http-posture'
+      ? 'Passive HTTP header inspection requires a reachable PlatyPi server (Android WebView cannot read cross-origin response headers directly due to CORS).'
+      : parsed.kind === 'dns-rdap'
+        ? 'Enter a valid public domain name (e.g. example.com) to run live DNS-over-HTTPS directly on your phone.'
+        : 'Host CLI, binary, and wireless/RF actions require a reachable PlatyPi server on your Windows PC, Linux rig, or Raspberry Pi 5 (set its LAN URL like http://192.168.1.x:3000 in the HexStrike Endpoint field or Link Manager).';
+    return jsonResp({
+      ok: false,
+      offline: !onl,
+      online: onl,
+      result: {
+        ok: false,
+        mode: 'unavailable',
+        kind: parsed.kind,
+        toolName: parsed.toolName,
+        mcpCommand: parsed.mcpCommand,
+        target: parsed.target,
+        exitCode: null,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        executedAt: new Date().toISOString(),
+        stdout: [reasonLine, '', guidance, 'Zero simulated output was produced.'].join('\\n'),
+        summary: onl
+          ? ('Wi-Fi/cell active, host server unreachable' + (failureDetail ? (' (' + failureDetail + ')') : '') + ' — set a reachable PC/Pi 5 Server URL.')
+          : 'Offline — connect to Wi-Fi/cell or link a Pi 5 / PC host.',
+        unavailableReason: reasonLine
+      }
+    });
   }
 
   function fetchWithTimeout(targetUrl, opts, ms) {
@@ -1651,11 +1841,14 @@ function buildOfflineWebViewShimJs(
     return origFetch(targetUrl, opts || {});
   }
 
-  function tryStandaloneOnlineApi(url, init) {
+  function tryStandaloneOnlineApi(url, init, proxyFailureDetail) {
     if (!isPhoneOnline() || !origFetch) return null;
     try {
       var parsedApi = new URL(url, 'https://platypi.local');
       var pathname = parsedApi.pathname || '';
+      if (pathname === '/api/gotchi/execute-tool') {
+        return handleGotchiExecuteToolLocal(init, true, proxyFailureDetail);
+      }
       if (pathname === '/api/live/airspace' || pathname === '/api/live/global-airspace') {
         var lat = parseFloat(parsedApi.searchParams.get('lat') || '37.7749');
         var lon = parseFloat(parsedApi.searchParams.get('lon') || '-122.4194');
@@ -1851,10 +2044,10 @@ function buildOfflineWebViewShimJs(
     }
     if (typeof url === 'string' && (isLocalApi || url.indexOf('/api/') === 0)) {
       var onlineOrigin = getActiveOnlineOrigin();
-      var runStandaloneFallback = function() {
-        var direct = tryStandaloneOnlineApi(url, init);
+      var runStandaloneFallback = function(proxyFailureDetail) {
+        var direct = tryStandaloneOnlineApi(url, init, proxyFailureDetail);
         if (direct) return direct;
-        return handleOfflineApi(url, init);
+        return handleOfflineApi(url, init, proxyFailureDetail);
       };
       if (onlineOrigin && origFetch && url.indexOf('/api/pi5-os/ssh-probe') !== 0) {
         var proxyInit = Object.assign({}, init || {}, { credentials: 'omit' });
@@ -1862,12 +2055,18 @@ function buildOfflineWebViewShimJs(
           var ct = '';
           try { ct = String(resp.headers.get('content-type') || ''); } catch (e) {}
           if (resp && resp.ok && ct.indexOf('text/html') === -1) return resp;
-          return runStandaloneFallback();
-        }).catch(function() {
-          return runStandaloneFallback();
+          // Preserve real JSON error payloads from a reachable server (except 404, which falls back to standalone)
+          if (resp && resp.status && resp.status !== 404 && ct.indexOf('application/json') !== -1) {
+            return resp;
+          }
+          var failTag = !resp ? 'no response' : (ct.indexOf('text/html') !== -1 ? 'auth/HTML response' : ('HTTP ' + resp.status));
+          return runStandaloneFallback(failTag);
+        }).catch(function(err) {
+          var msg = (err && err.name === 'AbortError') ? 'timed out' : 'server unreachable / CORS';
+          return runStandaloneFallback(msg);
         });
       }
-      return runStandaloneFallback();
+      return runStandaloneFallback(onlineOrigin ? 'proxy unavailable' : 'no server URL');
     }
     return origFetch ? origFetch(input, init) : Promise.reject(new Error('Fetch unavailable'));
   };

@@ -184,6 +184,8 @@ cat > android/app/src/main/res/xml/device_filter.xml << 'EOF'
   <usb-device vendor-id="3034" />
   <usb-device vendor-id="3315" />
   <usb-device vendor-id="3725" />
+  <usb-device vendor-id="2118" />
+  <usb-device vendor-id="9047" />
   <usb-device vendor-id="5263" />
   <usb-device vendor-id="9114" />
   <usb-device vendor-id="6421" />
@@ -266,6 +268,8 @@ echo   ^<usb-device vendor-id="7504" product-id="52245" /^>
 echo   ^<usb-device vendor-id="3034" /^>
 echo   ^<usb-device vendor-id="3315" /^>
 echo   ^<usb-device vendor-id="3725" /^>
+echo   ^<usb-device vendor-id="2118" /^>
+echo   ^<usb-device vendor-id="9047" /^>
 echo   ^<usb-device vendor-id="5263" /^>
 echo   ^<usb-device vendor-id="9114" /^>
 echo   ^<usb-device vendor-id="6421" /^>
@@ -342,7 +346,7 @@ jobs:
           fi
           npx cap sync android
           mkdir -p android/app/src/main/res/xml
-          printf '%s\\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '  <usb-device class="8" />' '  <usb-device vendor-id="7504" product-id="24578" />' '  <usb-device vendor-id="7504" product-id="24579" />' '  <usb-device vendor-id="7504" product-id="24713" />' '  <usb-device vendor-id="7504" product-id="52245" />' '  <usb-device vendor-id="3034" />' '  <usb-device vendor-id="3315" />' '  <usb-device vendor-id="3725" />' '  <usb-device vendor-id="5263" />' '  <usb-device vendor-id="9114" />' '  <usb-device vendor-id="6421" />' '  <usb-device vendor-id="12346" />' '  <usb-device vendor-id="4292" />' '  <usb-device vendor-id="6790" />' '  <usb-device vendor-id="1027" />' '  <usb-device vendor-id="5446" />' '</resources>' > android/app/src/main/res/xml/device_filter.xml
+          printf '%s\\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '  <usb-device class="8" />' '  <usb-device vendor-id="7504" product-id="24578" />' '  <usb-device vendor-id="7504" product-id="24579" />' '  <usb-device vendor-id="7504" product-id="24713" />' '  <usb-device vendor-id="7504" product-id="52245" />' '  <usb-device vendor-id="3034" />' '  <usb-device vendor-id="3315" />' '  <usb-device vendor-id="3725" />' '  <usb-device vendor-id="2118" />' '  <usb-device vendor-id="9047" />' '  <usb-device vendor-id="5263" />' '  <usb-device vendor-id="9114" />' '  <usb-device vendor-id="6421" />' '  <usb-device vendor-id="12346" />' '  <usb-device vendor-id="4292" />' '  <usb-device vendor-id="6790" />' '  <usb-device vendor-id="1027" />' '  <usb-device vendor-id="5446" />' '</resources>' > android/app/src/main/res/xml/device_filter.xml
           node -e 'const fs=require("fs"),p="android/app/src/main/AndroidManifest.xml";if(fs.existsSync(p)){let x=fs.readFileSync(p,"utf8");if(!x.includes("android.hardware.usb.host")){x=x.replace("<application","    <uses-feature android:name=\\"android.hardware.usb.host\\" android:required=\\"false\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_WIFI_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.CHANGE_NETWORK_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.CHANGE_WIFI_STATE\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_COARSE_LOCATION\\" />\\n    <uses-permission android:name=\\"android.permission.ACCESS_FINE_LOCATION\\" />\\n    <uses-permission android:name=\\"android.permission.BLUETOOTH_SCAN\\" />\\n    <uses-permission android:name=\\"android.permission.BLUETOOTH_CONNECT\\" />\\n    <uses-permission android:name=\\"android.permission.READ_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"32\\" />\\n    <uses-permission android:name=\\"android.permission.WRITE_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"28\\" />\\n\\n    <application");}if(!x.includes("USB_DEVICE_ATTACHED")){x=x.replace("</activity>","            <intent-filter>\\n                <action android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" />\\n            </intent-filter>\\n            <meta-data android:name=\\"android.hardware.usb.action.USB_DEVICE_ATTACHED\\" android:resource=\\"@xml/device_filter\\" />\\n        </activity>");}fs.writeFileSync(p,x,"utf8");}'
 
       - name: Assemble signed debug APK
@@ -465,6 +469,20 @@ if ! is_bin_runnable node; then
   apt-get update 2>&1 | tail -n 6 || true
   echo "    Run: apt-get update && apt-get dist-upgrade -y && apt-get install -y --reinstall libicu libc++ nodejs-lts"
   exit 1
+fi
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$TERMUX_PREFIX/bin:$PATH"
+for IW_CAND in "$TERMUX_PREFIX/bin/iw" /usr/sbin/iw /sbin/iw /usr/bin/iw; do
+  if [ -x "$IW_CAND" ]; then
+    export PLATYPI_IW_PATH="$IW_CAND"
+    break
+  fi
+done
+if [ "$(id -u)" -eq 0 ]; then
+  export PLATYPI_IS_ADMIN=1
+  echo "[PlatyPi Android Termux] Root active — USB Wi-Fi mode switching enabled."
+else
+  echo "[PlatyPi Android Termux] Standard Termux mode — connect a Pi 5 or Kali/Parrot host (or use root/NetHunter) for raw 802.11 mode switching."
 fi
 
 echo "[PlatyPi Android Termux] Starting local backend on http://127.0.0.1:3000 ..."

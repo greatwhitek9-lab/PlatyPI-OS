@@ -86,9 +86,12 @@ export interface CaptureRecord {
   framePreview: string;
   wiresharkFilter: string;
   educationalNotes: string;
+  rawPcapBase64?: string;
+  handshakeCount?: number;
 }
 
 export interface ExportFormatSelection {
+  wiresharkPcap?: boolean;
   wiresharkFilter: boolean;
   jsonLog: boolean;
   csvTable: boolean;

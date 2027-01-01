@@ -84,6 +84,16 @@ test('Windows kit ZIP and launchers expose Live View, Temp mode, Install, and Un
   assert.match(bat, /ProgramFiles\(x86\).*\\nodejs\\node\.exe/);
   // Must pause on non-zero exit so errors remain readable
   assert.match(bat, /if not "!EXIT_CODE!"=="0"/);
+  // Must self-elevate for USB Wi-Fi mode switching (with --no-admin opt-out and loop guard)
+  assert.match(bat, /net session >nul 2>&1/);
+  assert.match(bat, /Start-Process.*-Verb RunAs/);
+  assert.match(bat, /--no-admin/);
+  assert.match(bat, /--elevated-attempt/);
+  assert.match(bat, /PLATYPI_IS_ADMIN/);
+  // Must locate Npcap wlanhelper.exe (incl. WOW64 Sysnative) and export path to portable-server.mjs
+  assert.match(bat, /PLATYPI_WLANHELPER_PATH/);
+  assert.match(bat, /Sysnative\\Npcap\\wlanhelper\.exe/);
+  assert.match(bat, /Get-NetAdapter/);
 
   // Default live-temp mode must initialize PERSIST=0 even if enablePersistence is true
   const tempBat = generateWindowsLiveLauncherBat(

@@ -10,9 +10,13 @@ import {
   buildHardwareModeSetupScript,
   HARDWARE_SETUP_PROFILES,
   matchProfileInBusLines,
+  matchWindowsNetAdapterForProfile,
   parseHciconfigOutput,
   parseIwDevOutput,
+  parseWlanHelperModeOutput,
   resolveSetupProfileForItem,
+  shouldAcceptHardwareSetupUpdate,
+  type HardwareAutoSetupResult,
 } from './hardwareAutoSetupEngine.ts';
 import { HARDWARE_INVENTORY_CATEGORIES } from './hardwareInventoryEngine.ts';
 
@@ -195,3 +199,147 @@ test('sdr-pandwarf profile matches CC1111 USB IDs and defaults to passive Sub-1 
   assert.equal(fallback.driverId, 'pandwarf-cc1111');
 });
 
+test('parseWlanHelperModeOutput strictly parses real modes and ignores error text mentioning monitor', () => {
+  assert.equal(parseWlanHelperModeOutput('monitor\r\n'), 'monitor');
+  assert.equal(parseWlanHelperModeOutput('Current mode: monitor'), 'monitor');
+  assert.equal(parseWlanHelperModeOutput('managed'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('master'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('extsta'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('station'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('mode: managed'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('Current mode = station'), 'managed');
+  assert.equal(parseWlanHelperModeOutput('promiscuous'), 'promiscuous');
+  assert.equal(parseWlanHelperModeOutput('networkmonitor'), 'promiscuous');
+  assert.equal(parseWlanHelperModeOutput('mode: networkmonitor'), 'promiscuous');
+  assert.equal(parseWlanHelperModeOutput('\r\nNpcap WLAN Helper\r\nmonitor\r\n'), 'monitor');
+  assert.equal(parseWlanHelperModeOutput('Error: monitor mode is not supported by driver'), null);
+  assert.equal(parseWlanHelperModeOutput('Failed to set monitor mode: Access denied'), null);
+  assert.equal(parseWlanHelperModeOutput(''), null);
+});
+
+test('matchWindowsNetAdapterForProfile binds by PnPDeviceID VID:PID, RZ608 hints, and USB Wi-Fi fallback without MT7612U collision', () => {
+  const profile = resolveSetupProfileForItem('wifi-mt7921au');
+
+  // Must not falsely match MT7612U on USB bus line
+  const mt7612Miss = matchProfileInBusLines(
+    profile,
+    ['Bus 001 Device 009: ID 0e8d:7612 MediaTek Inc. MT7612U 802.11ac'],
+    []
+  );
+  assert.equal(mt7612Miss.detected, false);
+
+  // Exact PnPDeviceID VID:PID match even with generic Windows adapter name
+  const byVidPid = matchWindowsNetAdapterForProfile(
+    [
+      {
+        Name: 'Wi-Fi',
+        InterfaceDescription: 'Intel(R) Wi-Fi 6 AX201 160MHz',
+        PnPDeviceID: 'PCI\\VEN_8086&DEV_06F0\\3&11583659&0&A3',
+      },
+      {
+        Name: 'Wi-Fi 2',
+        InterfaceDescription: 'Generic Wireless LAN USB Adapter',
+        PnPDeviceID: 'USB\\VID_0E8D&PID_7961\\000000000',
+      },
+    ],
+    profile.usbIds,
+    profile.usbMatchHints,
+    true
+  );
+  assert.equal(byVidPid?.Name, 'Wi-Fi 2');
+
+  // RZ608 label match via hints when PnPDeviceID is missing
+  const byHint = matchWindowsNetAdapterForProfile(
+    [
+      { Name: 'Ethernet', InterfaceDescription: 'Realtek PCIe GbE Family Controller' },
+      { Name: 'Wi-Fi 3', InterfaceDescription: 'RZ608 Wi-Fi 6E 80MHz' },
+    ],
+    profile.usbIds,
+    profile.usbMatchHints,
+    false
+  );
+  assert.equal(byHint?.Name, 'Wi-Fi 3');
+
+  // Single USB Wi-Fi fallback when bus already confirmed detection
+  const byUsbFallback = matchWindowsNetAdapterForProfile(
+    [
+      {
+        Name: 'Wi-Fi',
+        InterfaceDescription: 'Built-in PCIe Wireless',
+        PnPDeviceID: 'PCI\\VEN_8086&DEV_2725\\0',
+      },
+      {
+        Name: 'Wi-Fi 2',
+        InterfaceDescription: '802.11ax USB Adapter',
+        PnPDeviceID: 'USB\\VID_1234&PID_5678\\1',
+      },
+    ],
+    profile.usbIds,
+    profile.usbMatchHints,
+    true
+  );
+  assert.equal(byUsbFallback?.Name, 'Wi-Fi 2');
+
+  // Returns null when bus not detected and neither VID:PID nor hints match
+  const noMatch = matchWindowsNetAdapterForProfile(
+    [
+      {
+        Name: 'Wi-Fi',
+        InterfaceDescription: 'Intel(R) Wi-Fi 6 AX201 160MHz',
+        PnPDeviceID: 'PCI\\VEN_8086&DEV_06F0\\0',
+      },
+    ],
+    profile.usbIds,
+    profile.usbMatchHints,
+    false
+  );
+  assert.equal(noMatch, null);
+});
+
+test('shouldAcceptHardwareSetupUpdate rejects stale background scan responses', () => {
+  const base: HardwareAutoSetupResult = {
+    ok: true,
+    itemId: 'wifi-mt7921au',
+    displayName: 'Panda PAU0F',
+    chipset: 'MT7921AU',
+    category: 'wifi',
+    state: 'detected-ready',
+    detected: true,
+    detectedVia: 'iw',
+    matchedDeviceLine: 'wlan1',
+    interfaceName: 'wlan1',
+    currentMode: 'managed',
+    targetMode: 'managed',
+    targetModeLabel: 'Regular',
+    modeApplied: true,
+    needsElevation: false,
+    driverStatus: 'installed',
+    needsDriverConfirmation: false,
+    driverInstallPlan: null,
+    hostPlatform: 'linux',
+    hostSupportsDirectUsb: true,
+    isElevated: true,
+    message: 'Verified wlan1 in managed mode.',
+    steps: [],
+    setupScriptFilename: 'setup.sh',
+    setupScriptContent: '',
+    modeCommandPreview: '',
+    checkedAt: '2026-12-31T10:00:10.000Z',
+  };
+  assert.equal(
+    shouldAcceptHardwareSetupUpdate(base, {
+      ...base,
+      currentMode: 'monitor',
+      checkedAt: '2026-12-31T10:00:05.000Z',
+    }),
+    false
+  );
+  assert.equal(
+    shouldAcceptHardwareSetupUpdate(base, {
+      ...base,
+      currentMode: 'promiscuous',
+      checkedAt: '2026-12-31T10:00:15.000Z',
+    }),
+    true
+  );
+});

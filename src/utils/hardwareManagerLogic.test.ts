@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildHardwareManagerItems,
+  buildWebUsbFallbackSetupResult,
   classifyWebUsbDevice,
   getHardwareManagerSnapshot,
   mergeDetectedAdaptersIntoInventory,
@@ -191,4 +192,111 @@ test('buildHardwareManagerItems places physically connected adapters first with 
   assert.ok(promiscOpt);
   assert.equal(promiscOpt.available, true);
   assert.equal(promiscOpt.shortLabel, 'Promiscuous');
+  assert.equal(promiscOpt.isActive, false);
+});
+
+test('buildHardwareManagerItems never highlights a mode button when currentMode is null or down', () => {
+  const inv = createEmptyHardwareInventory();
+  inv.enabledCategories['wifi'] = true;
+  inv.ownedItemIds['wifi-rtl8812au'] = true;
+
+  // No scan result yet (currentMode is null)
+  const noStatusEntries = buildHardwareManagerItems(inv, {}, 'linux');
+  const unknownItem = noStatusEntries.find((e) => e.item.id === 'wifi-rtl8812au');
+  assert.ok(unknownItem);
+  assert.equal(unknownItem.currentMode, null);
+  assert.equal(
+    unknownItem.modeOptions.some((m) => m.isActive),
+    false
+  );
+
+  // Requested monitor, but adapter actually stayed in managed mode
+  const mismatchStatuses: Record<string, HardwareAutoSetupResult> = {
+    'wifi-rtl8812au': {
+      ok: true,
+      itemId: 'wifi-rtl8812au',
+      displayName: 'Alfa AWUS036ACH',
+      chipset: 'RTL8812AU',
+      category: 'wifi',
+      state: 'needs-privilege',
+      detected: true,
+      detectedVia: 'iw',
+      matchedDeviceLine: 'wlan1 (phy1, managed)',
+      interfaceName: 'wlan1',
+      currentMode: 'managed',
+      targetMode: 'monitor',
+      targetModeLabel: 'Monitor',
+      modeApplied: false,
+      needsElevation: true,
+      driverStatus: 'installed',
+      needsDriverConfirmation: false,
+      driverInstallPlan: null,
+      hostPlatform: 'linux',
+      hostSupportsDirectUsb: true,
+      isElevated: false,
+      message: 'Root required',
+      steps: [],
+      setupScriptFilename: 'setup.sh',
+      setupScriptContent: '',
+      modeCommandPreview: '',
+      checkedAt: new Date().toISOString(),
+    },
+  };
+
+  const mismatchEntries = buildHardwareManagerItems(inv, mismatchStatuses, 'linux');
+  const mismatchItem = mismatchEntries.find((e) => e.item.id === 'wifi-rtl8812au');
+  assert.ok(mismatchItem);
+  assert.equal(mismatchItem.modeOptions.find((m) => m.id === 'monitor')?.isActive, false);
+  assert.equal(mismatchItem.modeOptions.find((m) => m.id === 'managed')?.isActive, true);
+  assert.equal(mismatchItem.modeOptions.find((m) => m.id === 'promiscuous')?.isActive, false);
+
+  // Adapter down => zero mode buttons highlighted
+  mismatchStatuses['wifi-rtl8812au'] = {
+    ...mismatchStatuses['wifi-rtl8812au'],
+    currentMode: 'down',
+  };
+  const downEntries = buildHardwareManagerItems(inv, mismatchStatuses, 'win32');
+  const downItem = downEntries.find((e) => e.item.id === 'wifi-rtl8812au');
+  assert.ok(downItem);
+  assert.equal(
+    downItem.modeOptions.some((m) => m.isActive),
+    false
+  );
+});
+
+test('buildWebUsbFallbackSetupResult generates real setup script and honest host-probe messages', () => {
+  const mt7921Item: HardwareItemDefinition = {
+    id: 'wifi-mt7921au',
+    name: 'Panda PAU0F AXE3000 / Alfa AWUS036AXML (Wi-Fi 6E MT7921AU)',
+    chipset: 'MT7921AU',
+    category: 'wifi',
+    description: 'Tri-band Wi-Fi 6E USB adapter',
+    recommendedLabTab: 'radar',
+    recommendedLabLabel: 'Radar Skymap',
+  };
+
+  const remoteMismatch = buildWebUsbFallbackSetupResult({
+    item: mt7921Item,
+    deviceLabel: 'MediaTek Wi-Fi 6E',
+    vidPid: '0e8d:7961',
+    hostProbeOutcome: 'not-on-host-bus',
+    hostPlatform: 'linux',
+  });
+  assert.equal(remoteMismatch.detected, true);
+  assert.equal(remoteMismatch.detectedVia, 'webusb');
+  assert.equal(remoteMismatch.currentMode, null);
+  assert.equal(remoteMismatch.interfaceName, null);
+  assert.match(remoteMismatch.message, /did not detect it on its USB bus/i);
+  assert.match(remoteMismatch.message, /0e8d:7961/);
+  assert.match(remoteMismatch.setupScriptContent, /iw dev "\$IFACE" set type/);
+  assert.doesNotMatch(remoteMismatch.setupScriptContent, /# WebUSB paired setup script/);
+
+  const offlineBridge = buildWebUsbFallbackSetupResult({
+    item: mt7921Item,
+    deviceLabel: 'MediaTek Wi-Fi 6E',
+    vidPid: '0e8d:7961',
+    hostProbeOutcome: 'unreachable',
+  });
+  assert.match(offlineBridge.message, /Host bridge unreachable/i);
+  assert.match(offlineBridge.steps[1]?.detail ?? '', /\/api\/hardware\/auto-setup/);
 });

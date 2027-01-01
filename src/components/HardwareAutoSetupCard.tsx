@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   Copy,
@@ -25,12 +26,17 @@ import {
 } from '../utils/hardwareAutoSetupEngine';
 import type { HardwareItemDefinition } from '../utils/hardwareInventoryEngine';
 import { downloadTextFile } from '../utils/browserDownload';
+import { openPacketViewerWindow } from '../utils/packetViewerEngine';
 
 interface HardwareAutoSetupCardProps {
   item: HardwareItemDefinition;
   result: HardwareAutoSetupResult | null;
   isLoading: boolean;
-  onRunSetup: (opts: { requestedMode?: HardwareTaskModeId; confirmedDriverInstall?: boolean }) => void;
+  onRunSetup: (opts: {
+    requestedMode?: HardwareTaskModeId;
+    confirmedDriverInstall?: boolean;
+    executeModeSwitch?: boolean;
+  }) => void;
   onWebUsbMatched: (deviceLabel: string, matched: boolean) => void;
   onReferToDrivers?: (driverId?: string) => void;
 }
@@ -160,7 +166,8 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
     };
   })();
 
-  const activeModeId = result?.targetMode ?? profile.defaultMode;
+  const requestedModeId = result?.targetMode ?? profile.defaultMode;
+  const normalizedCurrentMode = result?.currentMode?.trim().toLowerCase() ?? '';
   const showDriverConfirm =
     Boolean(result?.needsDriverConfirmation) &&
     Boolean(result?.driverInstallPlan) &&
@@ -189,7 +196,7 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
             onClick={() => {
               setDismissedDriverPrompt(false);
               setWebUsbMessage('');
-              onRunSetup({ requestedMode: activeModeId });
+              onRunSetup({ requestedMode: requestedModeId, executeModeSwitch: false });
             }}
             className="min-h-[36px] px-2.5 py-1 rounded-md bg-[#121A24] border border-[#2A384A] text-[11px] font-semibold text-slate-200 hover:border-cyan-400/60 hover:text-white inline-flex items-center gap-1.5 disabled:opacity-50"
           >
@@ -232,12 +239,31 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
       {/* Target Task Mode Selector */}
       {profile.availableModes.length > 1 && (
         <div className="space-y-1">
-          <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wide">
-            Task Mode
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wide">
+              Task Mode
+            </span>
+            <span className="text-[10px] font-mono text-cyan-300/90">
+              {normalizedCurrentMode
+                ? `Active: ${result?.currentMode}`
+                : result?.detected
+                ? 'Active: unknown'
+                : 'Not connected'}
+            </span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {profile.availableModes.map((modeOpt) => {
-              const selected = activeModeId === modeOpt.id;
+              const isActive = Boolean(
+                normalizedCurrentMode &&
+                  (normalizedCurrentMode === modeOpt.id ||
+                    (modeOpt.id === 'managed' && normalizedCurrentMode === 'regular'))
+              );
+              const isPendingTarget =
+                !isActive &&
+                Boolean(result?.detected) &&
+                result?.modeApplied === false &&
+                Boolean(result?.steps?.some((s) => s.id === 'mode' && (s.status === 'error' || s.status === 'warn'))) &&
+                requestedModeId === modeOpt.id;
               const availability = isModeAvailableForProfile(
                 profile,
                 modeOpt.id,
@@ -248,8 +274,9 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
                   key={modeOpt.id}
                   type="button"
                   data-testid={`hw-mode-btn-${item.id}-${modeOpt.id}`}
+                  aria-pressed={isActive}
                   disabled={isLoading || !availability.available}
-                  onClick={() => onRunSetup({ requestedMode: modeOpt.id })}
+                  onClick={() => onRunSetup({ requestedMode: modeOpt.id, executeModeSwitch: true })}
                   title={
                     availability.available
                       ? modeOpt.description
@@ -258,8 +285,10 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
                   className={`min-h-[36px] px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
                     !availability.available
                       ? 'bg-[#0A0E14] border-[#1D2530] text-slate-600 cursor-not-allowed line-through'
-                      : selected
-                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                      : isActive
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : isPendingTarget
+                      ? 'bg-amber-500/15 border-amber-400/60 border-dashed text-amber-200'
                       : 'bg-[#0E141C] border-[#24303F] text-slate-400 hover:text-white'
                   }`}
                 >
@@ -310,8 +339,9 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
               disabled={isLoading}
               onClick={() =>
                 onRunSetup({
-                  requestedMode: activeModeId,
+                  requestedMode: requestedModeId,
                   confirmedDriverInstall: true,
+                  executeModeSwitch: true,
                 })
               }
               className="min-h-[40px] px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold transition-colors disabled:opacity-50"
@@ -408,6 +438,24 @@ export const HardwareAutoSetupCard: React.FC<HardwareAutoSetupCardProps> = ({
             <Download className="w-3 h-3" aria-hidden="true" />
             <span>Setup Script (.sh)</span>
           </button>
+
+          {item.category === 'wifi' && (
+            <button
+              type="button"
+              data-testid={`hw-open-packets-btn-${item.id}`}
+              onClick={() =>
+                openPacketViewerWindow({
+                  interfaceName: result.interfaceName,
+                  adapterLabel: item.name,
+                  currentMode: result.currentMode,
+                })
+              }
+              className="min-h-[36px] px-2.5 py-1 rounded-md bg-emerald-950/40 border border-emerald-500/40 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50 hover:border-emerald-400/60 inline-flex items-center gap-1.5"
+            >
+              <Activity className="w-3 h-3 text-emerald-300" aria-hidden="true" />
+              <span>Packets (.pcap)</span>
+            </button>
+          )}
 
           {result.interfaceName && (
             <span className="ml-auto font-mono text-[10px] text-teal-300 inline-flex items-center gap-1">
