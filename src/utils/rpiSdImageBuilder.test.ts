@@ -80,6 +80,7 @@ test('SD card builder & overlay scripts and kit entries package Pi Touch Display
   assert.match(imgBuilder, /kpartx -av/);
   assert.match(imgBuilder, /FSCK_RC/);
   assert.match(imgBuilder, /--memlimit-compress=75%/);
+  assert.match(imgBuilder, /basename "\$OUT_XZ"/);
   assert.match(imgBuilder, /chmod -R a\+rX "\$OUT_DIR"/);
 
   const overlayPs1 = buildRpiSdOverlayPs1('v3.2.0');

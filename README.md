@@ -1,8 +1,29 @@
-# PlatyPi OS 1.1 — Flagship Raspberry Pi 5 OS, Offline Android APK, RF Sensor Fusion & 8-Gotchi Cyber Workspace
+<p align="center">
+  <img src="public/pwa-512x512.png" alt="PlatyPiOS! logo" width="300">
+</p>
+
+<h1 align="center">PlatyPiOS!</h1>
+
+### Flagship Raspberry Pi 5 OS · Offline Android APK · RF Sensor Fusion · 8 Aussie Cyber Companions
 
 > **Current Release Track:** `PlatyPi OS 1.1: Reliable Offline Edition` (`v1.1.0`) · **Build Pipeline:** `npm run build` (`vite build && tsx scripts/build-release-files.ts`) → `./dist/` + `./releases/` · **Architecture:** React 19 + TypeScript + Express + Zero-Dependency Portable Node (`portable-server.mjs`)
 
 **PlatyPi OS** is a strictly defensive, receive-only, and educational cybersecurity companion workspace led by the **Flagship Raspberry Pi 5 OS** and the **100% local offline Android Companion (`PlatyPi.apk`)**, featuring **eight evolving Aussie cyber companions** (**Platygotchi**, **Koalagotchi**, **Gatorgotchi**, **Dingogotchi**, **Echidnagotchi**, **Wombatgotchi**, **Tassiegotchi**, and **CassoGotchi**), persistent companion bonding and multi-Gotchi squad ops, monthly CTFs with Evolution Points, live RF/spectrum inspection (**Ubertooth One `1D50:6002`**, **Biscuit & Biscuit Pro ESP32/ESP32-S3 Wardrivers**, **Heltec Mesh Node T114 v2**, **nRF24L01+**, **Sub-GHz CC1101**, **Wireshark/Npcap**, **HackRF/RTL-SDR**), **Kali CLI & SecLists Wordlists Vault (`rockyou.txt`)**, **OpenWrt AP Rogue-Audit Workbench**, **Bug Bounty Disclosure Vault**, **6v6 PvP Security Arena**, and Hybrid Local + Cloud AI.
+
+## Meet the Gotchis
+
+<table>
+  <tr>
+    <td align="center"><strong>Dingogotchi</strong><br><img src="src/assets/images/dingogotchi_base_3d_1796746486635.jpg" alt="Dingogotchi scout" width="150"> <img src="src/assets/images/dingogotchi_kaiju_3d_1796746481594.jpg" alt="Dingogotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+    <td align="center"><strong>Echidnagotchi</strong><br><img src="src/assets/images/echidnagotchi_base_3d_1796746486933.jpg" alt="Echidnagotchi scout" width="150"> <img src="src/assets/images/echidnagotchi_kaiju_3d_1796746483280.jpg" alt="Echidnagotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+    <td align="center"><strong>Gatorgotchi</strong><br><img src="src/assets/images/gatorgotchi_base_3d_1796415897501.jpg" alt="Gatorgotchi scout" width="150"> <img src="src/assets/images/gatorgotchi_kaiju_3d_1796416765091.jpg" alt="Gatorgotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Koalagotchi</strong><br><img src="src/assets/images/koalagotchi_base_3d_1796415896165.jpg" alt="Koalagotchi scout" width="150"> <img src="src/assets/images/koalagotchi_kaiju_3d_1796416764457.jpg" alt="Koalagotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+    <td align="center"><strong>Platygotchi</strong><br><img src="src/assets/images/platygotchi_base_3d_1796415892530.jpg" alt="Platygotchi scout" width="150"> <img src="src/assets/images/platygotchi_kaiju_3d_1796416762423.jpg" alt="Platygotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+    <td align="center"><strong>Wombatgotchi</strong><br><img src="src/assets/images/wombatgotchi_base_3d_1796746488957.jpg" alt="Wombatgotchi scout" width="150"> <img src="src/assets/images/wombatgotchi_kaiju_3d_1796746484537.jpg" alt="Wombatgotchi Kaiju" width="150"><br><sub>Scout · Kaiju</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -79,7 +100,7 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 3. **Tools & CLI (`GitHub Tools`, `Kali CLI`, `Drivers`, `Bug Bounty`)** — Curated GitHub security repository explorer; sandboxed **Bash / Python 3 / Node.js** IDE with **Plain-English AI Defensive Script Builder**, **SecLists Wordlists Vault** (`~/wordlists/`), and **33 Cross-OS Tools**; host USB/kernel **Drivers** probe (including Wi-Fi 6E `MT7921AU`); and **Tassiegotchi** safe-harbor scope & CVSS v3.1 Bug Bounty vault.
 4. **Defense & Net (`Defense Lab`, `OpenWrt AP`, `Tor`)** — Passive **OSINT Command Center** (DNS, SPF/DKIM/DMARC, RDAP/WHOIS/ASN, CT logs), **Deep Research Agent**, personal unknown-tracker safety checks, hardening checklists, **CassoGotchi** OpenWrt/Pi 5 AP auditor (`hostapd` / `dnsmasq`), and Tor TransProxy diagnostics.
 5. **Akademia (`Training Hub`, `Versus Arena`, `Tutorials`)** — OSINT Academy, cert drills, Monthly CTF Arena, consent-gated 2-Player Wireless Sandbox, **1v1–6v6 WebSocket & AI Bot Cyber Range**, and interactive network topology tutorials.
-6. **Device & OS (`Pi 5 OS & APK`, `Control Center`, `User Guide`)** — Flagship **Raspberry Pi 5 OS** SSD builder, **Windows & Kali/Parrot** writable USB overlays (`RUN-PLATYPI-LIVE.bat`/`.sh`), universal **Android APK (`PlatyPi.apk`)**, **Control Center** SHA-256 verification, and interactive + downloadable PDF **User Manual (`public/PlatyPi-OS-1.1-User-Manual.pdf`)**.
+6. **Device & OS (`Pi 5 OS & APK`, `Latest Downloads`, `Control Center`, `User Guide`)** — Flagship **Raspberry Pi 5 OS** SSD builder, **Windows & Kali/Parrot** writable USB overlays (`RUN-PLATYPI-LIVE.bat`/`.sh`), universal **Android APK (`PlatyPi.apk`)**, newest release downloads, **Control Center** SHA-256 verification, and interactive + downloadable PDF **User Manual (`public/PlatyPi-OS-1.1-User-Manual.pdf`)**.
 
 ---
 
@@ -96,6 +117,31 @@ Every companion progresses across **6 Evolution Stages** (from Stage 1 starter t
 | **PlatyPi OS for Kali Linux** | Kali Linux (x64 & arm64) | `releases/PlatyPi-Kali.run` | `Launch-PlatyPi.sh` (`~/.local/share/PlatyPi`) |
 | **PlatyPi OS for Parrot OS** | Parrot OS Security / Home | `releases/PlatyPi-Parrot.run` | `Launch-PlatyPi.sh` (`~/.local/share/PlatyPi`) |
 | **All-in-One USB Kit** | Cross-platform offline portable drive | `releases/PlatyPi-USB.zip` | Extract to USB root (`platypi_system/` + `portable-server.mjs`) |
+
+## Download, Flash & Install
+
+The **Device & OS → Latest Downloads** tab lists every downloadable file attached to the latest published release. You can also browse the [GitHub releases page](https://github.com/greatwhitek9-lab/PlatyPI-OS/releases) and download the file for your device:
+
+- **Raspberry Pi 4 / 5:** `PlatyPi-OS-RPi4-RPi5-arm64.img.xz` is the bootable SD-card image. `PlatyPi-Pi4-Pi5-SD-Kit.zip` contains the image-building and provisioning tools.
+- **Android:** `PlatyPi.apk` is the offline phone/tablet app. `PlatyPi-Android-APK-Kit.zip` contains the Android installation kit.
+- **Other launchers:** The release includes `PlatyPi-PiOS.run` and the signed release manifest.
+
+### Flash and boot the Raspberry Pi image
+
+1. Download `PlatyPi-OS-RPi4-RPi5-arm64.img.xz` and `SHA256SUMS.txt` from the same release. Verify the download from the directory containing both files with `sha256sum -c SHA256SUMS.txt`.
+2. Insert a microSD card (8 GB minimum; 16 GB or larger recommended). **Flashing erases the entire card**, so back up anything on it first.
+3. Open Raspberry Pi Imager, choose **Use custom**, select the `.img.xz` file, select the microSD card, and start writing. You can also use balenaEtcher and select the compressed image directly.
+4. Safely eject the card, insert it into the Pi 4 or Pi 5, connect a display and keyboard (or Ethernet), then power on. Complete any first-boot prompts and launch PlatyPi OS from the booted system.
+
+To make a customized image instead, download and extract `PlatyPi-Pi4-Pi5-SD-Kit.zip`, then follow its included build instructions. The **Pi 5 OS & APK** tab also provides the in-app SSD-image builder.
+
+### Install the Android APK
+
+1. Download `PlatyPi.apk` to the Android device.
+2. Open the APK from Downloads. If Android asks, allow installs from that file manager or browser, then confirm **Install**.
+3. Open PlatyPi from the app launcher. Android may let you turn off the temporary “install unknown apps” permission again afterward.
+
+Tagged Raspberry Pi image builds publish the image, checksum, APK, and installation kits as release assets. Before a tag is published, use the [Raspberry Pi image workflow](https://github.com/greatwhitek9-lab/PlatyPI-OS/actions/workflows/build-rpi-sd-image.yml) and download its latest successful run artifact.
 
 ---
 
