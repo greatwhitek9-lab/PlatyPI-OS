@@ -4,6 +4,8 @@
 
 <h1 align="center">PlatyPiOS!</h1>
 
+> **For authorized use only.** Use PlatyPiOS only on systems, networks, devices, and radio environments you own or are explicitly authorized to assess.
+
 ### Flagship Raspberry Pi 5 OS · Offline Android APK · RF Sensor Fusion · 8 Aussie Cyber Companions
 
 > **Current Release Track:** `PlatyPi OS 1.1: Reliable Offline Edition` (`v1.1.0`) · **Build Pipeline:** `npm run build` (`vite build && tsx scripts/build-release-files.ts`) → `./dist/` + `./releases/` · **Architecture:** React 19 + TypeScript + Express + Zero-Dependency Portable Node (`portable-server.mjs`)
@@ -39,7 +41,8 @@
 | `portable-server.mjs` | Zero-dependency standalone Node server packaged inside `PlatyPi-USB.zip` and single-file OS launchers (`PlatyPi.exe`, `.run`, `.command`, `.sh`) |
 | `platypi_router.py` | Local Python hybrid AI router bridging `llama.cpp` (`:8080`) / Ollama (`:11434`) with cloud Gemini fallback |
 | `scripts/build-release-files.ts` | Release build entry executed by `npm run build`; compiles deterministic SHA-256 signed bundles into `releases/` |
-| `releases/` | Synchronized release outputs: `PlatyPi.apk`, `PlatyPi.exe`, `PlatyPi-macOS.command`, `PlatyPi-Kali.run`, `PlatyPi-Parrot.run`, `PlatyPi-PiOS.run`, `PlatyPi-Termux.sh`, `PlatyPi-USB.zip`, `PlatyPi-Pi4-Pi5-SD-Kit.zip`, `PlatyPi-Android-APK-Kit.zip`, `platypi-rpi-imager.json`, and `release-manifest.json` |
+| `scripts/build-release-usb-images.ts` | Builds the dual Kali/Parrot writable USB overlay image, the Windows writable USB image, and their SHA-256 list into `releases/` |
+| `releases/` | Release outputs include `PlatyPi.apk`, `PlatyPi.exe`, platform launchers and kits, `PlatyPi-OS-Writable-USB-amd64-arm64.img.gz` (Kali/Parrot overlay), `PlatyPi-OS-Windows-Writable-USB.img.gz`, `PlatyPi-Platform-USB-Images-SHA256SUMS.txt`, `platypi-rpi-imager.json`, and `release-manifest.json` |
 | `.github/workflows/build-rpi-sd-image.yml` | GitHub Actions workflow building `npm run build` and bootable ARM64 `PlatyPi-OS-RPi4-RPi5-arm64.img.xz` SD images on pushes to `main`/`master` or `v*` tags |
 
 ---
@@ -159,11 +162,14 @@ All live RF, serial, USB, and wardriving modules strictly report real connected 
 
 ## Local Development, PDF Manual, Release Build & Verification
 
+For the in-depth operator guide, see the [PlatyPiOS Wiki](https://github.com/greatwhitek9-lab/PlatyPI-OS/wiki).
+
 ```bash
 npm install                              # Install project dependencies
 npm run dev                              # Express + Vite server on http://localhost:3000
 npm run lint                             # TypeScript strict check (tsc --noEmit)
 npx tsx scripts/build-user-manual-pdf.ts # Regenerate public/PlatyPi-OS-1.1-User-Manual.pdf
+npx tsx scripts/build-release-usb-images.ts # Build Kali/Parrot + Windows USB images after npm run build
 npx tsx --test src/utils/*.test.ts       # Run engine unit test suites
 npm run build                            # Builds ./dist/ AND regenerates signed ./releases/* & PlatyPi.apk
 ```
