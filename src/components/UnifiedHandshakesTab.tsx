@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Download, Eye, KeyRound, ShieldCheck } from 'lucide-react';
+import { Download, Eye, FolderPlus, KeyRound, ShieldCheck } from 'lucide-react';
 import {
   buildPcapBytes,
   type DecodedPacket,
@@ -18,6 +18,7 @@ interface UnifiedHandshakesTabProps {
   eapolFrameCount: number;
   onInspectHandshake: (hs: HandshakeSessionSummary) => void;
   onExportPcap: (bytes: Uint8Array, filename: string, frameCount: number) => void;
+  onSaveHandshakeToCaptures?: (bytes: Uint8Array, filename: string, hs: HandshakeSessionSummary, frameCount: number) => void;
 }
 
 export const UnifiedHandshakesTab: React.FC<UnifiedHandshakesTabProps> = ({
@@ -27,10 +28,13 @@ export const UnifiedHandshakesTab: React.FC<UnifiedHandshakesTabProps> = ({
   eapolFrameCount,
   onInspectHandshake,
   onExportPcap,
+  onSaveHandshakeToCaptures,
 }) => {
   const pairwiseReadyCount = handshakes.filter((h) => h.hasPairwiseMinimum).length;
 
-  const handleExportSessionPcap = (hs: HandshakeSessionSummary) => {
+  const collectSessionPcap = (
+    hs: HandshakeSessionSummary
+  ): { bytes: Uint8Array; filename: string; frameCount: number } | null => {
     const eapolSet = new Set(hs.frameNumbers);
     const bssidLower = hs.bssid.toLowerCase();
     const collected: DecodedPacket[] = [];
@@ -53,13 +57,30 @@ export const UnifiedHandshakesTab: React.FC<UnifiedHandshakesTabProps> = ({
       }
     }
 
-    if (collected.length === 0) return;
+    if (collected.length === 0) return null;
     collected.sort((a, b) => a.timestampSec - b.timestampSec);
     const bytes = buildPcapBytes(collected, collected[0]?.linkType);
     const safeName = (hs.ssid || hs.bssid || 'handshake')
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .slice(0, 32);
-    onExportPcap(bytes, `platypi-hs-${safeName}.pcap`, collected.length);
+    return {
+      bytes,
+      filename: `handshake_${safeName}.pcap`,
+      frameCount: collected.length,
+    };
+  };
+
+  const handleExportSessionPcap = (hs: HandshakeSessionSummary) => {
+    const res = collectSessionPcap(hs);
+    if (!res) return;
+    onExportPcap(res.bytes, res.filename.replace(/^handshake_/, 'platypi-hs-'), res.frameCount);
+  };
+
+  const handleSaveSessionToCaptures = (hs: HandshakeSessionSummary) => {
+    if (!onSaveHandshakeToCaptures) return;
+    const res = collectSessionPcap(hs);
+    if (!res) return;
+    onSaveHandshakeToCaptures(res.bytes, res.filename, hs, res.frameCount);
   };
 
   return (
@@ -184,6 +205,18 @@ export const UnifiedHandshakesTab: React.FC<UnifiedHandshakesTabProps> = ({
                       <Download className="w-3 h-3" aria-hidden="true" />
                       <span>Export .pcap</span>
                     </button>
+                    {onSaveHandshakeToCaptures && (
+                      <button
+                        type="button"
+                        disabled={!hasRaw}
+                        data-testid={`hs-save-captures-btn-${hs.bssid}`}
+                        onClick={() => handleSaveSessionToCaptures(hs)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E65C2E]/60 bg-[#E65C2E]/20 hover:bg-[#E65C2E]/35 disabled:opacity-40 text-orange-200 text-[11px] font-sans font-semibold"
+                      >
+                        <FolderPlus className="w-3 h-3" aria-hidden="true" />
+                        <span>Save to /captures</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

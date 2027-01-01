@@ -31,6 +31,7 @@ import {
 import { downloadTextFile } from '../utils/browserDownload';
 import { T114Uf2WebFlasherPanel } from './T114Uf2WebFlasherPanel';
 import { AndroidOtgHardwarePanel } from './AndroidOtgHardwarePanel';
+import { WifiInterfaceModeTogglePanel } from './WifiInterfaceModeTogglePanel';
 
 export interface DriverManagerLabProps {
   onOpenBleAudioTab?: () => void;
@@ -941,6 +942,9 @@ export const DriverManagerLab: React.FC<DriverManagerLabProps> = ({
           )}
         </aside>
       </div>
+
+      {/* Dedicated Wi-Fi Adapter Managed <-> Monitor Mode Toggle */}
+      <WifiInterfaceModeTogglePanel />
 
       {/* Android Standalone Online + USB-C OTG Hardware Adapter Panel */}
       <AndroidOtgHardwarePanel

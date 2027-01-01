@@ -18,6 +18,7 @@ import {
   Palette,
   Power,
   Radio,
+  Settings2,
   ShieldAlert,
   SlidersHorizontal,
   TabletSmartphone,
@@ -98,6 +99,19 @@ const ScreenFitControlModal = lazyWithRetry(
   () => import('./components/ScreenFitControlModal').then((m) => ({ default: m.ScreenFitControlModal })),
   { exportName: 'ScreenFitControlModal' }
 );
+const CaptureExportSettingsModal = lazyWithRetry(
+  () => import('./components/CaptureExportSettingsModal').then((m) => ({ default: m.CaptureExportSettingsModal })),
+  { exportName: 'CaptureExportSettingsModal' }
+);
+import {
+  type CapturesFolderExportPrefs,
+  encodeUint8ArrayToBase64,
+  loadCapturesExportPrefs,
+  normalizeCapturesExportPrefs,
+  resolvePcapBytesForCapture,
+  saveCapturesExportPrefs,
+} from './utils/capturesFolderEngine';
+import type { CapturesFolderStats } from './utils/capturesStoreServer';
 import { CyberBootSplashLock, type BootGateStage } from './components/CyberBootSplashLock';
 import {
   clearPersistentWorkspaceMemory,
@@ -122,6 +136,12 @@ import {
   getSubTabsForWorkspace,
   getWorkspaceForTab,
 } from './utils/workspaceNavigation';
+import { CategoryHubSwitcher } from './components/CategoryHubSwitcher';
+import { GlobalSearchCommandBar } from './components/GlobalSearchCommandBar';
+import {
+  deriveDefenseEventFromCapture,
+  routeCaptureToGotchiSquad,
+} from './utils/gotchiCaptureRewardEngine';
 import {
   buildOrderedProbeCandidates,
   buildPi5SshCommand,
@@ -558,6 +578,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [hubSwitcherOpen, setHubSwitcherOpen] = useState(false);
   const [headerUtilitiesOpen, setHeaderUtilitiesOpen] = useState(false);
   const headerUtilitiesRef = useRef<HTMLDivElement | null>(null);
 
@@ -742,6 +763,17 @@ export default function App() {
     loadScreenFitPreferences()
   );
   const [screenFitModalOpen, setScreenFitModalOpen] = useState(false);
+  const [captureSettingsModalOpen, setCaptureSettingsModalOpen] = useState(false);
+  const [capturesExportPrefs, setCapturesExportPrefs] = useState<CapturesFolderExportPrefs>(() =>
+    loadCapturesExportPrefs()
+  );
+  const capturesExportPrefsRef = useRef<CapturesFolderExportPrefs>(capturesExportPrefs);
+  capturesExportPrefsRef.current = capturesExportPrefs;
+  const [capturesFolderStats, setCapturesFolderStats] = useState<CapturesFolderStats | null>(null);
+  const [capturesFolderPath, setCapturesFolderPath] = useState<string>('./captures');
+  const [capturesReexportingAll, setCapturesReexportingAll] = useState(false);
+  const [capturesSettingsStatus, setCapturesSettingsStatus] = useState('');
+  const [capturesSyncNonce, setCapturesSyncNonce] = useState(0);
   const [pi5PhoneDisplayOpen, setPi5PhoneDisplayOpen] = useState(false);
   const [pi5LiveTakeover, setPi5LiveTakeover] = useState<{
     url: string;
@@ -1016,6 +1048,23 @@ export default function App() {
       })
       .catch(() => {
         // Non-blocking fallback until next AI query
+      });
+
+    fetch('/api/captures')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.ok) {
+          if (data.settings) {
+            const synced = normalizeCapturesExportPrefs(data.settings);
+            setCapturesExportPrefs(synced);
+            saveCapturesExportPrefs(synced);
+          }
+          if (data.stats) setCapturesFolderStats(data.stats);
+          if (typeof data.folderPath === 'string') setCapturesFolderPath(data.folderPath);
+        }
+      })
+      .catch(() => {
+        // Non-blocking when offline
       });
   }, []);
 
@@ -2428,18 +2477,123 @@ export default function App() {
     setRecentLog(`Equipped upgraded ${slot} module on ${mod.profile.name}.`);
   };
 
+  const persistCaptureToBackendFolder = useCallback(async (capture: CaptureRecord) => {
+    try {
+      const prefs = capturesExportPrefsRef.current;
+      const b64 =
+        capture.rawPcapBase64 && capture.rawPcapBase64.trim().length > 0
+          ? capture.rawPcapBase64
+          : encodeUint8ArrayToBase64(resolvePcapBytesForCapture(capture).bytes);
+      const resp = await fetch('/api/captures/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: capture.filename,
+          pcapBase64: b64,
+          protocol: capture.protocol,
+          dataKind: capture.dataKind,
+          frequency: capture.frequency,
+          summary: capture.summary,
+          sourceLabel: capture.sourceLabel,
+          handshakeCount: capture.handshakeCount,
+          ssid: capture.ssid,
+          bssid: capture.bssid,
+          channel: capture.channel,
+          rssiDbm: capture.rssiDbm,
+          autoExportOnCapture: prefs.autoExportOnCapture,
+          formats: prefs.formats,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data?.stats) setCapturesFolderStats(data.stats);
+        setCapturesSyncNonce((n) => n + 1);
+      }
+    } catch {
+      // Offline / sandbox non-blocking
+    }
+  }, []);
+
+  const handleUpdateCapturesExportPrefs = useCallback(
+    (updater: (prev: CapturesFolderExportPrefs) => CapturesFolderExportPrefs) => {
+      setCapturesExportPrefs((prev) => {
+        const next = normalizeCapturesExportPrefs(updater(prev));
+        saveCapturesExportPrefs(next);
+        void fetch('/api/captures/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            autoExportOnCapture: next.autoExportOnCapture,
+            formats: next.formats,
+          }),
+        }).catch(() => undefined);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleApplyAndReexportAllCaptures = useCallback(async () => {
+    setCapturesReexportingAll(true);
+    setCapturesSettingsStatus('');
+    try {
+      const prefs = capturesExportPrefsRef.current;
+      const resp = await fetch('/api/captures/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          autoExportOnCapture: prefs.autoExportOnCapture,
+          formats: prefs.formats,
+          applyToExisting: true,
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.ok) {
+        if (data.stats) setCapturesFolderStats(data.stats);
+        setCapturesSyncNonce((n) => n + 1);
+        setCapturesSettingsStatus(
+          `Saved settings and simultaneously exported checked formats for ${data.reexportedCount ?? 0} existing capture(s) inside ${capturesFolderPath}.`
+        );
+      } else {
+        setCapturesSettingsStatus(data?.error || 'Could not apply settings on backend.');
+      }
+    } catch {
+      setCapturesSettingsStatus('Backend /api/captures/settings unreachable.');
+    } finally {
+      setCapturesReexportingAll(false);
+    }
+  }, [capturesFolderPath]);
+
   const handleAddSampleCapture = useCallback(
     (capture: CaptureRecord, templateKey: string): number => {
       setCaptures((prev) => [capture, ...prev]);
-      return awardGuardedLabXp(
-        'platygotchi',
-        `capture:${templateKey}`,
-        15,
-        'one-time',
-        `Logged ${capture.filename} to ${capture.folder} (+15 XP one-time discovery).`
-      );
+      void persistCaptureToBackendFolder(capture);
+
+      // Route XP to the matching specialist + assist Gotchi based on capture domain
+      const routing = routeCaptureToGotchiSquad(capture);
+      let totalAwarded = 0;
+      routing.awards.forEach((award, idx) => {
+        totalAwarded += awardGuardedLabXp(
+          award.companionId,
+          `capture:${templateKey}:${award.companionId}`,
+          award.xp,
+          'one-time',
+          idx === 0 ? routing.summaryText : award.reason
+        );
+      });
+
+      // Automatically surface passive defensive advisories for real risk indicators
+      const autoDefenseEvent = deriveDefenseEventFromCapture(capture);
+      if (autoDefenseEvent) {
+        setEvents((prev) => {
+          if (prev.some((e) => e.id === autoDefenseEvent.id)) return prev;
+          return [autoDefenseEvent, ...prev].slice(0, 60);
+        });
+      }
+
+      return totalAwarded;
     },
-    [rewardedKeys, cooldowns]
+    [rewardedKeys, cooldowns, persistCaptureToBackendFolder]
   );
 
   // Persist Continuous Wi-Fi ON/OFF toggle, armed captive commands & collected records
@@ -2525,6 +2679,7 @@ export default function App() {
           filename: `continuous_wifi_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.cap`,
           folder: '/captures/wifi',
           protocol: 'Wi-Fi',
+          dataKind: 'wireless-data',
           timestamp: stamp,
           summary: `Continuous scan collected ${merged.newlyDiscovered.length} new Wi-Fi AP(s) (${captiveNew} open/captive)`,
           sizeBytes: Math.max(512, merged.newlyDiscovered.length * 420),
@@ -2534,8 +2689,11 @@ export default function App() {
           wiresharkFilter: 'http.response.code == 302 || dns.qry.name contains "captive" || wlan.fc.type == 0',
           educationalNotes:
             'Collected automatically by PlatyPi Continuous Passive Wi-Fi & Captive-Portal Scanner (stays ON until turned off).',
+          ssid: merged.newlyDiscovered[0]?.ssid,
+          bssid: merged.newlyDiscovered[0]?.bssid,
         };
         setCaptures((prev) => [autoCapture, ...prev]);
+        void persistCaptureToBackendFolder(autoCapture);
       }
 
       const pulseNowMs = Date.now();
@@ -3924,6 +4082,14 @@ export default function App() {
             })}
           </nav>
 
+          {/* Global Search & Command Bar */}
+          <div className="hidden md:block">
+            <GlobalSearchCommandBar
+              onNavigate={(tab) => setActiveTab(tab)}
+              onOpenPacketViewer={() => openPacketViewerWindow({ initialView: 'packets' })}
+            />
+          </div>
+
           {/* Zone 3: Streamlined primary controls + Quick Utilities popover on desktop */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -4082,6 +4248,24 @@ export default function App() {
                     </span>
                     <span className="font-mono text-[11px] text-[#5EEAD4]">
                       {Math.round(effectiveScale * 100)}%
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="header-capture-settings-btn"
+                    onClick={() => {
+                      setCaptureSettingsModalOpen(true);
+                      setHeaderUtilitiesOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-[#141E2B]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Settings2 className="w-3.5 h-3.5 text-[#E65C2E]" aria-hidden="true" />
+                      <span>Capture Export Settings</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5EEAD4]">
+                      /captures
                     </span>
                   </button>
 
@@ -4308,6 +4492,18 @@ export default function App() {
                 >
                   <LayoutGrid className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
                   <span>Fit: {Math.round(effectiveScale * 100)}%</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-capture-settings-btn"
+                  onClick={() => {
+                    setCaptureSettingsModalOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-[#24303D] bg-[#0B0F14] text-xs font-semibold text-slate-200 inline-flex items-center gap-2"
+                >
+                  <Settings2 className="w-3.5 h-3.5 text-[#E65C2E] shrink-0" aria-hidden="true" />
+                  <span>Export Settings</span>
                 </button>
                 <button
                   type="button"
@@ -4715,9 +4911,20 @@ export default function App() {
                     );
                   })}
                 </div>
-                <span className="hidden md:inline text-[11px] font-mono text-[var(--cp-muted)] whitespace-nowrap shrink-0 pr-1">
-                  {activeWorkspace.label}
-                </span>
+                <div className="flex items-center gap-2 shrink-0 pr-1">
+                  <span className="hidden md:inline text-[11px] font-mono text-[var(--cp-muted)] whitespace-nowrap">
+                    {activeWorkspace.label}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="open-category-hubs-btn"
+                    onClick={() => setHubSwitcherOpen(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-lg border border-[var(--cp-border)] bg-[var(--cp-surface)] text-xs font-semibold text-[#E2E8F0] hover:border-[var(--cp-accent)] hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-[var(--cp-secondary)]" aria-hidden="true" />
+                    <span>Hubs</span>
+                  </button>
+                </div>
               </nav>
             );
           })()}
@@ -4873,6 +5080,10 @@ export default function App() {
                 onManualContinuousSweep={() => void runLiveWifiSweep({ autoOpen: true })}
                 onClearContinuousCollected={handleClearContinuousCollected}
                 onSaveContinuousToCaptures={handleSaveContinuousToCaptures}
+                capturesExportPrefs={capturesExportPrefs}
+                onUpdateCapturesExportPrefs={handleUpdateCapturesExportPrefs}
+                onOpenCaptureSettings={() => setCaptureSettingsModalOpen(true)}
+                capturesSyncNonce={capturesSyncNonce}
               />
             )}
 
@@ -5395,6 +5606,31 @@ export default function App() {
               }}
             />
           )}
+          {captureSettingsModalOpen && (
+            <CaptureExportSettingsModal
+              open={captureSettingsModalOpen}
+              onClose={() => setCaptureSettingsModalOpen(false)}
+              autoExportOnCapture={capturesExportPrefs.autoExportOnCapture}
+              onToggleAutoExport={(checked) =>
+                handleUpdateCapturesExportPrefs((prev) => ({
+                  ...prev,
+                  autoExportOnCapture: checked,
+                }))
+              }
+              formats={capturesExportPrefs.formats}
+              onUpdateFormats={(updater) =>
+                handleUpdateCapturesExportPrefs((prev) => ({
+                  ...prev,
+                  formats: updater(prev.formats),
+                }))
+              }
+              onApplyAndReexportAll={handleApplyAndReexportAllCaptures}
+              reexporting={capturesReexportingAll}
+              folderPath={capturesFolderPath}
+              folderStats={capturesFolderStats}
+              statusMessage={capturesSettingsStatus}
+            />
+          )}
         </Suspense>
       </TabErrorBoundary>
       <OfflineIndicator />
@@ -5405,6 +5641,14 @@ export default function App() {
         onNavigateToDrivers={() => setActiveTab('drivers')}
       />
       <PacketViewerWindow onSaveToCapturesFolder={handleAddSampleCapture} />
+      <CategoryHubSwitcher
+        open={hubSwitcherOpen}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onClose={() => setHubSwitcherOpen(false)}
+        openAlertsCount={events.filter((e) => !e.resolved).length}
+        capturesCount={captures.length}
+      />
       {(isTouchModeActive || a11yPrefs.largeTouch) && (
         <TabErrorBoundary tabLabel="Touch Control Dock">
           <TouchControlDock

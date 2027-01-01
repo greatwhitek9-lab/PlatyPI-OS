@@ -199,34 +199,37 @@
   transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Species-distinct Tamagotchi / Pokemon idle animations (compositor-only) */
+/* Species-distinct Tamagotchi / Pokemon idle animations (compositor-only, strictly uniform scale — zero stretching) */
 @keyframes gotchiIdlePlaty {
   0%, 100% {
-    transform: translateY(0px) scale(1);
+    transform: translateY(0px) rotate(0deg) scale(1);
   }
-  35% {
-    transform: translateY(-7px) rotate(-1.2deg) scale(1.018);
+  30% {
+    transform: translateY(-3px) rotate(-2.5deg) scale(1.02);
   }
-  70% {
-    transform: translateY(-2px) rotate(1deg) scale(1.008);
+  65% {
+    transform: translateY(1px) rotate(2.2deg) scale(0.99);
   }
 }
 
 @keyframes gotchiIdleKoala {
   0%, 100% {
-    transform: translateY(0px) rotate(0deg) scale(1);
+    transform: translateY(0px) rotate(-1.8deg) scale(1);
   }
   50% {
-    transform: translateY(-5px) rotate(1.8deg) scale(1.02);
+    transform: translateY(-3px) rotate(2.6deg) scale(1.022);
   }
 }
 
 @keyframes gotchiIdleGator {
   0%, 100% {
-    transform: translateY(0px) scale(1, 1);
+    transform: translateY(0px) scale(1);
   }
-  50% {
-    transform: translateY(-4px) scale(1.024, 0.99);
+  45% {
+    transform: translateY(-3px) rotate(1.8deg) scale(1.024);
+  }
+  75% {
+    transform: translateY(1px) rotate(-1.2deg) scale(0.992);
   }
 }
 
@@ -234,11 +237,14 @@
   0%, 100% {
     transform: translateY(0px) rotate(0deg) scale(1);
   }
-  40% {
-    transform: translateY(-6px) rotate(-1.4deg) scale(1.02);
+  25% {
+    transform: translateY(-3.5px) rotate(-2.8deg) scale(1.028);
   }
-  75% {
-    transform: translateY(-3px) rotate(1.1deg) scale(1.01);
+  55% {
+    transform: translateY(1px) rotate(2.4deg) scale(0.992);
+  }
+  80% {
+    transform: translateY(-2px) rotate(-1.5deg) scale(1.018);
   }
 }
 
@@ -246,33 +252,96 @@
   0%, 100% {
     transform: translateY(0px) scale(1);
   }
-  50% {
-    transform: translateY(-5px) scale(1.026, 0.985);
+  45% {
+    transform: translateY(-3px) rotate(-1.6deg) scale(1.022);
+  }
+  75% {
+    transform: translateY(1px) rotate(1.6deg) scale(0.994);
   }
 }
 
 @keyframes gotchiIdleWombat {
   0%, 100% {
-    transform: translateY(0px) rotate(0deg) scale(1);
+    transform: translateY(0px) rotate(-1.5deg) scale(1);
   }
   50% {
-    transform: translateY(-3px) rotate(-0.8deg) scale(1.02, 0.992);
+    transform: translateY(-2.5px) rotate(2deg) scale(1.02);
   }
 }
 
-/* Action reactions */
+@keyframes gotchiPortraitBob {
+  0%, 100% {
+    transform: scale(1.06) translate(0px, 0px);
+  }
+  33% {
+    transform: scale(1.08) translate(-1.5px, -1.5px);
+  }
+  66% {
+    transform: scale(1.07) translate(1.5px, 1px);
+  }
+}
+
+.animate-gotchi-portrait-bob {
+  animation: gotchiPortraitBob 2.8s ease-in-out infinite;
+}
+
+/* Action reactions (strictly uniform scale — zero aspect ratio warping) */
+@keyframes gotchiWalkSaunter {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translate(2.5px, -2.5px) rotate(3deg) scale(1.02);
+  }
+  50% {
+    transform: translate(0px, 0.5px) rotate(0deg) scale(1);
+  }
+  75% {
+    transform: translate(-2.5px, -2.5px) rotate(-3deg) scale(1.02);
+  }
+}
+
+@keyframes gotchiRoarPulse {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+    filter: brightness(1);
+  }
+  20% {
+    transform: translateY(2px) rotate(2.5deg) scale(0.97);
+  }
+  48% {
+    transform: translateY(-4px) rotate(-4deg) scale(1.08);
+    filter: brightness(1.24);
+  }
+  75% {
+    transform: translateY(-2px) rotate(-2deg) scale(1.05);
+    filter: brightness(1.12);
+  }
+}
+
+@keyframes gotchiYawnStretch {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+    filter: brightness(1);
+  }
+  45% {
+    transform: translateY(-2.5px) rotate(-3deg) scale(1.03);
+    filter: brightness(0.94);
+  }
+}
+
 @keyframes gotchiFeedBounce {
   0%, 100% {
     transform: translateY(0) scale(1);
   }
   25% {
-    transform: translateY(-15px) scale(1.055, 0.96);
+    transform: translateY(-10px) scale(1.045);
   }
   55% {
-    transform: translateY(2px) scale(0.97, 1.04);
+    transform: translateY(1.5px) scale(0.98);
   }
   80% {
-    transform: translateY(-9px) scale(1.03);
+    transform: translateY(-6px) scale(1.025);
   }
 }
 
@@ -281,13 +350,13 @@
     transform: translateY(0) rotate(0deg) scale(1);
   }
   25% {
-    transform: translateY(-17px) rotate(-4deg) scale(1.06);
+    transform: translateY(-12px) rotate(-3.5deg) scale(1.045);
   }
   50% {
-    transform: translateY(0) rotate(3deg) scale(0.98);
+    transform: translateY(0) rotate(2.8deg) scale(0.985);
   }
   75% {
-    transform: translateY(-12px) rotate(-2deg) scale(1.04);
+    transform: translateY(-8px) rotate(-2deg) scale(1.03);
   }
 }
 
@@ -297,7 +366,7 @@
     filter: brightness(0.95);
   }
   50% {
-    transform: scale(0.972) translateY(4px);
+    transform: scale(0.975) translateY(3px);
     filter: brightness(0.84);
   }
 }
@@ -308,11 +377,11 @@
     filter: brightness(1);
   }
   30% {
-    transform: scale(1.08) translateY(-11px);
+    transform: scale(1.06) translateY(-8px);
     filter: brightness(1.22);
   }
   65% {
-    transform: scale(1.03) translateY(-4px);
+    transform: scale(1.025) translateY(-3px);
     filter: brightness(1.1);
   }
   100% {
@@ -323,11 +392,11 @@
 
 @keyframes gotchiEvolveBurst {
   0% {
-    transform: scale(0.94);
+    transform: scale(0.95);
     filter: brightness(1);
   }
   45% {
-    transform: scale(1.1);
+    transform: scale(1.08);
     filter: brightness(1.9) contrast(1.18);
   }
   100% {
@@ -341,7 +410,7 @@
     transform: scale(1);
   }
   50% {
-    transform: scale(1.032);
+    transform: scale(1.026);
   }
 }
 
@@ -371,6 +440,35 @@
 
 .animate-gotchi-idle-tassiegotchi {
   animation: gotchiIdleDingo 3.1s ease-in-out infinite;
+}
+
+.animate-gotchi-idle-cassogotchi {
+  animation: gotchiIdlePlaty 3.2s ease-in-out infinite;
+}
+
+@keyframes gotchiOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-gotchi-orbit-ring {
+  animation: gotchiOrbitSpin 9s linear infinite;
+}
+
+.animate-gotchi-walk {
+  animation: gotchiWalkSaunter 0.85s ease-in-out infinite;
+}
+
+.animate-gotchi-roar {
+  animation: gotchiRoarPulse 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-gotchi-yawn {
+  animation: gotchiYawnStretch 1.8s ease-in-out;
 }
 
 .animate-gotchi-feed {
@@ -715,7 +813,25 @@ html[data-text-scale='xlarge'] {
   .animate-cyber-shake,
   .animate-cyber-rain,
   .animate-holo-pulse,
-  .animate-arcade-eq {
+  .animate-arcade-eq,
+  .animate-gotchi-idle-platygotchi,
+  .animate-gotchi-idle-koalagotchi,
+  .animate-gotchi-idle-gatorgotchi,
+  .animate-gotchi-idle-dingogotchi,
+  .animate-gotchi-idle-echidnagotchi,
+  .animate-gotchi-idle-wombatgotchi,
+  .animate-gotchi-idle-tassiegotchi,
+  .animate-gotchi-idle-cassogotchi,
+  .animate-gotchi-orbit-ring,
+  .animate-gotchi-portrait-bob,
+  .animate-gotchi-walk,
+  .animate-gotchi-roar,
+  .animate-gotchi-yawn,
+  .animate-gotchi-feed,
+  .animate-gotchi-play,
+  .animate-gotchi-rest,
+  .animate-gotchi-skill,
+  .animate-gotchi-evolve {
     animation: none !important;
   }
 }
@@ -725,6 +841,82 @@ html[data-text-scale='xlarge'] {
 [data-reduced-motion='on'] .animate-cyber-shake,
 [data-reduced-motion='on'] .animate-cyber-rain,
 [data-reduced-motion='on'] .animate-holo-pulse,
-[data-reduced-motion='on'] .animate-arcade-eq {
+[data-reduced-motion='on'] .animate-arcade-eq,
+[data-reduced-motion='on'] .animate-gotchi-idle-platygotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-koalagotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-gatorgotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-dingogotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-echidnagotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-wombatgotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-tassiegotchi,
+[data-reduced-motion='on'] .animate-gotchi-idle-cassogotchi,
+[data-reduced-motion='on'] .animate-gotchi-orbit-ring,
+[data-reduced-motion='on'] .animate-gotchi-portrait-bob,
+[data-reduced-motion='on'] .animate-gotchi-walk,
+[data-reduced-motion='on'] .animate-gotchi-roar,
+[data-reduced-motion='on'] .animate-gotchi-yawn,
+[data-reduced-motion='on'] .animate-gotchi-feed,
+[data-reduced-motion='on'] .animate-gotchi-play,
+[data-reduced-motion='on'] .animate-gotchi-rest,
+[data-reduced-motion='on'] .animate-gotchi-skill,
+[data-reduced-motion='on'] .animate-gotchi-evolve,
+[data-reduced-motion='on'] .animate-evo-panel-enter,
+[data-reduced-motion='on'] .animate-evo-banner-enter,
+[data-reduced-motion='on'] .animate-evo-stage-ring {
   animation: none !important;
+}
+
+@keyframes evoPanelEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes evoBannerEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes evoStageRingSweep {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.animate-evo-panel-enter {
+  animation: evoPanelEnter 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-evo-banner-enter {
+  animation: evoBannerEnter 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-evo-stage-ring {
+  animation: evoStageRingSweep 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-evo-panel-enter,
+  .animate-evo-banner-enter,
+  .animate-evo-stage-ring {
+    animation: none !important;
+  }
 }

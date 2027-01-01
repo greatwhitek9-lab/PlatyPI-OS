@@ -190,15 +190,60 @@ export const DynamicGotchiAvatar: React.FC<DynamicGotchiAvatarProps> = ({
           />
         </svg>
 
+        {selected && profileId !== 'eco' && (
+          <svg
+            width={ringBox + 6}
+            height={ringBox + 6}
+            viewBox={`0 0 ${ringBox + 6} ${ringBox + 6}`}
+            className="absolute -inset-[3px] pointer-events-none animate-gotchi-orbit-ring"
+            aria-hidden="true"
+          >
+            <circle
+              cx={(ringBox + 6) / 2}
+              cy={(ringBox + 6) / 2}
+              r={radius + 3}
+              fill="none"
+              stroke={avatarState.ringColor}
+              strokeOpacity="0.52"
+              strokeWidth="1.25"
+              strokeDasharray="6 10"
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+
         <div
-          className="rounded-full overflow-hidden bg-[#090D12] border border-[#1E293B] relative"
+          className={`rounded-full overflow-hidden bg-[#090D12] border relative ${
+            selected ? 'border-white/30' : 'border-[#1E293B]'
+          } ${
+            profileId === 'eco'
+              ? ''
+              : action === 'walk'
+              ? 'animate-gotchi-walk'
+              : action === 'roar'
+              ? 'animate-gotchi-roar'
+              : action === 'yawn'
+              ? 'animate-gotchi-yawn'
+              : action === 'feed'
+              ? 'animate-gotchi-feed'
+              : action === 'play'
+              ? 'animate-gotchi-play'
+              : action === 'rest'
+              ? 'animate-gotchi-rest'
+              : action === 'skill'
+              ? 'animate-gotchi-skill'
+              : action === 'evolve'
+              ? 'animate-gotchi-evolve'
+              : `animate-gotchi-idle-${companionId === 'netgotchi' ? 'cassogotchi' : companionId}`
+          }`}
           style={{
             width: ringBox - 9,
             height: ringBox - 9,
-            animation:
-              profileId === 'eco'
-                ? undefined
-                : `gotchiAvatarBreath ${avatarState.breathDurationSec}s ease-in-out infinite`,
+            boxShadow: selected ? `0 0 12px ${avatarState.ringColor}45` : undefined,
+            animationDuration:
+              profileId !== 'eco' && action === 'idle'
+                ? `${Math.max(2.1, Math.min(3.4, avatarState.breathDurationSec * 0.85)).toFixed(2)}s`
+                : undefined,
           }}
         >
           {!imgFailed ? (
@@ -207,12 +252,13 @@ export const DynamicGotchiAvatar: React.FC<DynamicGotchiAvatarProps> = ({
               alt={`${name} Stage ${stage} avatar — ${avatarState.expressionLabel}`}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="w-full h-full object-cover"
-              style={
-                imageFilter && imageFilter !== 'none'
-                  ? { filter: imageFilter }
-                  : undefined
-              }
+              className={`w-full h-full object-cover ${
+                profileId === 'eco' ? '' : 'animate-gotchi-portrait-bob'
+              }`}
+              style={{
+                ...(imageFilter && imageFilter !== 'none' ? { filter: imageFilter } : {}),
+                transformOrigin: '50% 62%',
+              }}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-[#111827] text-slate-400">

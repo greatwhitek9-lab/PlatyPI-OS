@@ -3635,7 +3635,87 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       const SAFE_IFACE_RE = /^[a-zA-Z0-9_-]{2,20}$/;
       const SAFE_WIN_IFACE_RE = /^[a-zA-Z0-9 _()-]{1,64}$/;
-      const SAFE_WIN_GUID_RE = /^\{[0-9a-fA-F-]{36}\}$/;
+      const SAFE_WIN_BARE_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+      const normalizeWlanGuid = (raw) => {
+        const trimmed = String(raw ?? '').trim().replace(/^\{+|\}+$/g, '').trim();
+        return SAFE_WIN_BARE_GUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+      };
+      const parseNetshInterfaces = (stdout) => {
+        const text = String(stdout ?? '');
+        if (!text.trim()) return [];
+        const out = [];
+        let name = '';
+        let desc = '';
+        let guid = null;
+        const flush = () => {
+          if (name && guid) out.push({ name, guid, description: desc });
+          name = '';
+          desc = '';
+          guid = null;
+        };
+        for (const rawLine of text.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line) {
+            flush();
+            continue;
+          }
+          const nm = /^name\s*:\s*(.+)$/i.exec(line);
+          if (nm) {
+            if (name && guid) flush();
+            name = nm[1].trim();
+            continue;
+          }
+          const dm = /^description\s*:\s*(.+)$/i.exec(line);
+          if (dm) {
+            desc = dm[1].trim();
+            continue;
+          }
+          const gm = /^guid\s*:\s*(\{?[0-9a-fA-F-]{36}\}?)$/i.exec(line);
+          if (gm) {
+            guid = normalizeWlanGuid(gm[1]);
+          }
+        }
+        flush();
+        return out;
+      };
+      const isWlanHelperFailure = (stdout, stderr) => {
+        const combined = `${stderr ?? ''} ${stdout ?? ''}`.trim().toLowerCase();
+        if (!combined) return false;
+        return /myguidfromstring|error\s*:|error\s*code\s*=|not\s+supported|unsupported|access\s+is\s+denied|\bfailure\b|\bfailed\b|\bunknown\s+mode\b|\busage\s*:/i.test(combined);
+      };
+      const buildWlanTargets = (adapterName, adapterGuid) => {
+        const targets = [];
+        const pushUnique = (val) => {
+          if (val && !targets.includes(val)) targets.push(val);
+        };
+        pushUnique(normalizeWlanGuid(adapterGuid));
+        pushUnique(normalizeWlanGuid(adapterName));
+        const trimmedName = String(adapterName ?? '').trim();
+        if (trimmedName && !normalizeWlanGuid(trimmedName) && SAFE_WIN_IFACE_RE.test(trimmedName)) {
+          pushUnique(trimmedName);
+        }
+        return targets;
+      };
+      const formatWinMonitorFail = ({ interfaceName, afterMode, adapterGuid, chipset, detail, isElevated }) => {
+        const cleanedDetail = String(detail ?? '').trim().slice(0, 180);
+        const bareGuid = normalizeWlanGuid(adapterGuid);
+        const targetLabel = bareGuid ? `"${interfaceName}" (${bareGuid})` : `"${interfaceName}"`;
+        const lower = cleanedDetail.toLowerCase();
+        if (!isElevated || /error\s*code\s*=\s*5\b|access\s+is\s+denied|\bdenied\b|\badmin\b|\bpriv/.test(lower)) {
+          return `Administrator rights required to switch ${targetLabel} into monitor mode (${cleanedDetail || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`;
+        }
+        if (/myguidfromstring/.test(lower)) {
+          return `Npcap wlanhelper.exe could not resolve a valid WLAN GUID for ${targetLabel} (${cleanedDetail}). Check "netsh wlan show interfaces" to confirm the adapter is enabled in WLAN AutoConfig and retry.`;
+        }
+        if (/error\s*code\s*=\s*50\b|not\s+supported|not\s+accepted|unsupported/.test(lower)) {
+          const isMt7921 = /mt7921|7961|pau0f|awus036axml/i.test(String(chipset ?? ''));
+          const bypassNote = isMt7921
+            ? ' Tools like wifit3 switch MT7921AU/PAU0F on Windows by bypassing Windows NDIS with WinUSB + userspace PyUSB — Npcap wlanhelper.exe cannot override the vendor NDIS driver. Use WinUSB/PyUSB, WSL2 usbipd-win, or boot PlatyPi Kali/Parrot/Pi 5 for native mt7921u monitor mode.'
+            : ' Ensure Npcap was installed with raw 802.11 support, or use WinUSB/WSL2 usbipd-win/Linux for native monitor mode.';
+          return `Windows NDIS driver for ${targetLabel} rejected monitor mode (${cleanedDetail || 'error code = 50: not supported'}).${bypassNote}`;
+        }
+        return `Windows driver for ${targetLabel} stayed in ${afterMode || 'unknown'} mode (${cleanedDetail || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WinUSB/WSL2 usbipd-win'}).`;
+      };
       const SAFE_HCI_RE = /^hci\d{1,2}$/;
       const ALLOWED_MODES = new Set([
         'monitor', 'managed', 'promiscuous', 'hci-up', 'passive-ble',
@@ -3872,27 +3952,61 @@ const server = http.createServer(async (req, res) => {
         return null;
       };
 
+      const resolveWinBareGuid = async (adapterName, adapterGuid, adapterDesc) => {
+        const direct = normalizeWlanGuid(adapterGuid);
+        if (direct) return direct;
+        const fromName = normalizeWlanGuid(adapterName);
+        if (fromName) return fromName;
+        if (!isWin) return null;
+        const netshRes = await runHwCmd('netsh', ['wlan', 'show', 'interfaces'], 3000);
+        if (!netshRes.ok) return null;
+        const list = parseNetshInterfaces(netshRes.stdout);
+        const nameLower = String(adapterName ?? '').trim().toLowerCase();
+        const descLower = String(adapterDesc ?? '').trim().toLowerCase();
+        const exact = list.find((item) => item.name.trim().toLowerCase() === nameLower);
+        if (exact) return exact.guid;
+        if (descLower) {
+          const byDesc = list.find((item) => item.description.trim().toLowerCase() === descLower);
+          if (byDesc) return byDesc.guid;
+        }
+        return null;
+      };
+
       const runWlanHelper = async (helperPath, adapterName, adapterGuid, args, timeoutMs = 3500) => {
-        const targets = [];
-        if (adapterGuid && SAFE_WIN_GUID_RE.test(adapterGuid)) targets.push(adapterGuid);
-        if (SAFE_WIN_IFACE_RE.test(adapterName) && !targets.includes(adapterName)) targets.push(adapterName);
-        let lastRes = { ok: false, stdout: '', stderr: '' };
+        const targets = buildWlanTargets(adapterName, adapterGuid);
+        let bestErr = { ok: false, stdout: '', stderr: '', targetUsed: targets[0] ?? null };
+        let sawDriverResponse = false;
         for (const target of targets) {
           const res = await runHwCmd(helperPath, [target, ...args], timeoutMs);
-          lastRes = res;
-          if (res.ok && (args[0] !== 'mode' || args.length > 1 || parseWlanHelperModeStrict(res.stdout))) {
-            return res;
+          const failedText = isWlanHelperFailure(res.stdout, res.stderr);
+          const isModeQuery = args[0] === 'mode' && args.length === 1;
+          const validMode = !isModeQuery || Boolean(parseWlanHelperModeStrict(res.stdout));
+          if (res.ok && !failedText && validMode) {
+            return { ...res, targetUsed: target };
+          }
+          const combined = `${res.stderr || ''} ${res.stdout || ''}`;
+          const isGuidErr = /myguidfromstring/i.test(combined);
+          const isDriverErr = !isGuidErr && /error\s*code\s*=|not\s+supported|access\s+is\s+denied/i.test(combined);
+          if (isDriverErr) {
+            bestErr = { ...res, ok: false, targetUsed: target };
+            sawDriverResponse = true;
+          } else if (!sawDriverResponse) {
+            bestErr = { ...res, ok: false, targetUsed: target };
           }
         }
-        return lastRes;
+        return bestErr;
       };
 
       const readWindowsWifiMode = async (adapterName, fallbackStatus, knownAdapters) => {
         const helperPath = await findWlanHelper();
         const adapters = Array.isArray(knownAdapters) ? knownAdapters : await readWindowsNetAdapters();
         const matched = adapters.find((a) => a.Name === adapterName);
-        const adapterGuid = matched && typeof matched.InterfaceGuid === 'string' ? matched.InterfaceGuid : null;
-        if (helperPath && (SAFE_WIN_IFACE_RE.test(adapterName) || (adapterGuid && SAFE_WIN_GUID_RE.test(adapterGuid)))) {
+        const adapterGuid = await resolveWinBareGuid(
+          adapterName,
+          matched && typeof matched.InterfaceGuid === 'string' ? matched.InterfaceGuid : null,
+          matched && typeof matched.InterfaceDescription === 'string' ? matched.InterfaceDescription : null
+        );
+        if (helperPath && (SAFE_WIN_IFACE_RE.test(adapterName) || Boolean(adapterGuid))) {
           const modeRes = await runWlanHelper(helperPath, adapterName, adapterGuid, ['mode'], 3000);
           if (modeRes.ok) {
             const parsedMode = parseWlanHelperModeStrict(modeRes.stdout);
@@ -4219,11 +4333,17 @@ const server = http.createServer(async (req, res) => {
                 currentMode = after.mode;
                 modeApplied = after.mode === 'monitor';
                 if (!modeApplied) {
-                  const privBlocked = /access|denied|admin|priv/i.test(swRes.stderr + swRes.stdout);
+                  const rawDetail = `${swRes.stderr || ''} ${swRes.stdout || ''}`.trim();
+                  const privBlocked = /error\s*code\s*=\s*5\b|access|denied|admin|priv/i.test(rawDetail);
                   needsElevation = !isElevated || privBlocked;
-                  modeErrorDetail = isElevated
-                    ? `Windows driver for "${interfaceName}" stayed in ${after.mode || 'unknown'} mode (${(swRes.stderr || swRes.stdout).trim().slice(0, 140) || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WSL2 usbipd-win'}).`
-                    : `Administrator rights required to switch "${interfaceName}" into monitor mode (${(swRes.stderr || swRes.stdout).trim().slice(0, 140) || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`;
+                  modeErrorDetail = formatWinMonitorFail({
+                    interfaceName,
+                    afterMode: after.mode,
+                    adapterGuid: winGuid,
+                    chipset: itemSpec.chipset,
+                    detail: rawDetail,
+                    isElevated,
+                  });
                 }
                 steps.push({
                   id: 'mode',
@@ -4429,8 +4549,8 @@ const server = http.createServer(async (req, res) => {
               message: `Device found — ${a.Name} currently in ${winInfo.mode} mode.`,
               steps: [{ id: 'detect', label: 'Hardware Detection', status: 'ok', detail: `Detected Windows adapter "${a.Name}" (${winInfo.mode}).` }],
               setupScriptFilename: `platypi-setup-${dynId}.ps1`,
-              setupScriptContent: `# ${a.InterfaceDescription || a.Name}\nwlanhelper "${a.Name}" mode monitor\n`,
-              modeCommandPreview: `wlanhelper "${a.Name}" mode monitor`,
+              setupScriptContent: `# ${a.InterfaceDescription || a.Name}\nwlanhelper ${winInfo.adapterGuid || `"${a.Name}"`} mode monitor\n`,
+              modeCommandPreview: `wlanhelper ${winInfo.adapterGuid || `"${a.Name}"`} mode monitor`,
               checkedAt: new Date().toISOString(),
               isUnlistedExternal: true,
             });
@@ -5004,15 +5124,78 @@ const server = http.createServer(async (req, res) => {
           if (!isElevated) {
             return { ok: false, statusCode: 403, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${interfaceId}" channel ${channel}`, needsElevation: true, message: 'Administrator privileges are required to tune Wi-Fi channels on Windows. Relaunch via RUN-PLATYPI-LIVE.bat as Administrator.' };
           }
-          const guidMatch = /(\{[0-9a-fA-F-]{36}\})/.exec(interfaceId);
-          const cleanedName = guidMatch ? guidMatch[1] : interfaceId;
-          try {
-            await execFileAsync(helper, [cleanedName, 'channel', String(channel)], { timeout: 3500, shell: false, windowsHide: true });
-            return { ok: true, statusCode: 200, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${cleanedName}" channel ${channel}`, needsElevation: false, message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).` };
-          } catch (winErr) {
-            const detailWin = String(winErr?.stderr || winErr?.stdout || '').trim().slice(0, 180);
-            return { ok: false, statusCode: 409, interfaceId, channel, band, frequencyMhz, command: `wlanhelper "${cleanedName}" channel ${channel}`, needsElevation: false, message: detailWin || `Windows driver on ${interfaceId} rejected channel ${channel}.` };
+          const bareGuidRe = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+          const stripGuid = (raw) => {
+            const t = String(raw || '').trim().replace(/^\{+|\}+$/g, '').trim();
+            return bareGuidRe.test(t) ? t.toLowerCase() : null;
+          };
+          const embeddedMatch = /(\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?)/.exec(interfaceId);
+          let bareGuid = stripGuid(embeddedMatch ? embeddedMatch[1] : null);
+          if (!bareGuid) {
+            try {
+              const { stdout: psOut } = await execFileAsync(
+                'powershell.exe',
+                ['-NoProfile', '-NonInteractive', '-Command', 'Get-NetAdapter | Select-Object Name, InterfaceGuid | ConvertTo-Json -Compress'],
+                { timeout: 3500, shell: false, windowsHide: true }
+              );
+              const parsed = JSON.parse(String(psOut || '').trim() || '[]');
+              const list = Array.isArray(parsed) ? parsed : [parsed];
+              const match = list.find((a) => String(a?.Name || '').trim().toLowerCase() === interfaceId.trim().toLowerCase());
+              bareGuid = stripGuid(match?.InterfaceGuid);
+            } catch {
+              // Fall back to netsh below
+            }
           }
+          if (!bareGuid) {
+            try {
+              const { stdout: netshOut } = await execFileAsync('netsh', ['wlan', 'show', 'interfaces'], { timeout: 3000, shell: false, windowsHide: true });
+              let curName = '';
+              for (const rawLine of String(netshOut || '').split(/\r?\n/)) {
+                const line = rawLine.trim();
+                const nm = /^name\s*:\s*(.+)$/i.exec(line);
+                if (nm) curName = nm[1].trim();
+                const gm = /^guid\s*:\s*(\{?[0-9a-fA-F-]{36}\}?)$/i.exec(line);
+                if (gm && curName.toLowerCase() === interfaceId.trim().toLowerCase()) {
+                  bareGuid = stripGuid(gm[1]);
+                  break;
+                }
+              }
+            } catch {
+              // Keep friendly name fallback
+            }
+          }
+          const targets = [];
+          if (bareGuid) targets.push(bareGuid);
+          if (!targets.includes(interfaceId)) targets.push(interfaceId);
+          let bestErr = '';
+          let sawDriverErr = false;
+          for (const tgt of targets) {
+            try {
+              const { stdout, stderr } = await execFileAsync(helper, [tgt, 'channel', String(channel)], { timeout: 3500, shell: false, windowsHide: true });
+              const combined = `${stderr || ''} ${stdout || ''}`.trim();
+              if (!/myguidfromstring|error\s*:|error\s*code\s*=|not\s+supported|access\s+is\s+denied|\bfailure\b|\bfailed\b/i.test(combined)) {
+                return { ok: true, statusCode: 200, interfaceId, channel, band, frequencyMhz, command: `wlanhelper ${tgt} channel ${channel}`, needsElevation: false, message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).` };
+              }
+              const isDriverErr = !/myguidfromstring/i.test(combined) && /error\s*code\s*=|not\s+supported|access\s+is\s+denied/i.test(combined);
+              if (isDriverErr) {
+                bestErr = combined.slice(0, 180);
+                sawDriverErr = true;
+              } else if (!sawDriverErr) {
+                bestErr = combined.slice(0, 180);
+              }
+            } catch (winErr) {
+              const combined = String(winErr?.stderr || winErr?.stdout || '').trim();
+              const isDriverErr = !/myguidfromstring/i.test(combined) && /error\s*code\s*=|not\s+supported|access\s+is\s+denied/i.test(combined);
+              if (isDriverErr) {
+                bestErr = combined.slice(0, 180);
+                sawDriverErr = true;
+              } else if (!sawDriverErr) {
+                bestErr = combined.slice(0, 180);
+              }
+            }
+          }
+          const displayTgt = bareGuid || interfaceId;
+          return { ok: false, statusCode: 409, interfaceId, channel, band, frequencyMhz, command: `wlanhelper ${displayTgt} channel ${channel}`, needsElevation: false, message: bestErr || `Windows driver on ${interfaceId} rejected channel ${channel}.` };
         }
 
         return { ok: false, statusCode: 501, interfaceId, channel, band, frequencyMhz, command: null, needsElevation: false, message: `Channel tuning is only supported on Linux or Windows hosts (${process.platform}).` };

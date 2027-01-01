@@ -73,6 +73,8 @@ export interface CompanionProfile {
   evolutionStages: EvolutionStageInfo[];
 }
 
+export type CaptureDataKind = 'packets' | 'handshakes' | 'wireless-data';
+
 export interface CaptureRecord {
   id: string;
   filename: string;
@@ -88,11 +90,20 @@ export interface CaptureRecord {
   educationalNotes: string;
   rawPcapBase64?: string;
   handshakeCount?: number;
+  dataKind?: CaptureDataKind;
+  ssid?: string;
+  bssid?: string;
+  channel?: number;
+  rssiDbm?: number;
 }
 
 export interface ExportFormatSelection {
   wiresharkPcap?: boolean;
+  pcapng?: boolean;
+  aircrackCap?: boolean;
   wiresharkFilter: boolean;
+  kismetNetxml?: boolean;
+  wigleCsv?: boolean;
   jsonLog: boolean;
   csvTable: boolean;
   studyReport: boolean;

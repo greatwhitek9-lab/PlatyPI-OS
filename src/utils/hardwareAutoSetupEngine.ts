@@ -1105,6 +1105,147 @@ export function parseWlanHelperModeOutput(stdout: string | null | undefined): 'm
   return null;
 }
 
+export const SAFE_WIN_IFACE_REGEX = /^[a-zA-Z0-9 _()-]{1,64}$/;
+export const SAFE_WIN_BARE_GUID_REGEX =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
+ * Strips curly braces (`{...}` or accidental `{{...}}`) from a Windows interface GUID.
+ * Npcap's WlanHelper.cpp wraps the CLI GUID argument in `{` + arg + `}` internally
+ * before calling `myGUIDFromString`, so passing `{guid}` creates `{{guid}}` and fails
+ * with `Error: SetWlanOperationMode::myGUIDFromString error Failure`.
+ */
+export function normalizeWlanHelperGuid(raw: string | null | undefined): string | null {
+  const trimmed = String(raw ?? '').trim().replace(/^\{+|\}+$/g, '').trim();
+  if (!SAFE_WIN_BARE_GUID_REGEX.test(trimmed)) return null;
+  return trimmed.toLowerCase();
+}
+
+/**
+ * Parses `netsh wlan show interfaces` stdout to extract adapter name, description,
+ * and bare GUID (no braces) as a fallback when PowerShell `InterfaceGuid` is missing.
+ */
+export function parseNetshWlanInterfaces(
+  stdout: string | null | undefined
+): Array<{ name: string; guid: string; description: string }> {
+  const text = String(stdout ?? '');
+  if (!text.trim()) return [];
+  const results: Array<{ name: string; guid: string; description: string }> = [];
+  let currentName = '';
+  let currentDesc = '';
+  let currentGuid: string | null = null;
+
+  const flush = () => {
+    if (currentName && currentGuid) {
+      results.push({ name: currentName, guid: currentGuid, description: currentDesc });
+    }
+    currentName = '';
+    currentDesc = '';
+    currentGuid = null;
+  };
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      flush();
+      continue;
+    }
+    const nameMatch = /^name\s*:\s*(.+)$/i.exec(line);
+    if (nameMatch) {
+      if (currentName && currentGuid) flush();
+      currentName = nameMatch[1].trim();
+      continue;
+    }
+    const descMatch = /^description\s*:\s*(.+)$/i.exec(line);
+    if (descMatch) {
+      currentDesc = descMatch[1].trim();
+      continue;
+    }
+    const guidMatch = /^guid\s*:\s*(\{?[0-9a-fA-F-]{36}\}?)$/i.exec(line);
+    if (guidMatch) {
+      currentGuid = normalizeWlanHelperGuid(guidMatch[1]);
+      continue;
+    }
+  }
+  flush();
+  return results;
+}
+
+/**
+ * Builds ordered CLI targets for Npcap `wlanhelper.exe`. Always passes the bare
+ * 36-char UUID (without `{}`) FIRST so `WlanHelper.cpp`'s internal `{...}` wrapping
+ * succeeds and never triggers `myGUIDFromString` errors on custom names like "Marx".
+ */
+export function buildWlanHelperTargets(
+  adapterName: string | null | undefined,
+  adapterGuid: string | null | undefined
+): string[] {
+  const targets: string[] = [];
+  const pushUnique = (val: string | null) => {
+    if (val && !targets.includes(val)) targets.push(val);
+  };
+
+  pushUnique(normalizeWlanHelperGuid(adapterGuid));
+  pushUnique(normalizeWlanHelperGuid(adapterName));
+
+  const trimmedName = String(adapterName ?? '').trim();
+  if (trimmedName && !normalizeWlanHelperGuid(trimmedName) && SAFE_WIN_IFACE_REGEX.test(trimmedName)) {
+    pushUnique(trimmedName);
+  }
+  return targets;
+}
+
+/**
+ * Detects `wlanhelper.exe` failure text even when the binary exits with code 0.
+ */
+export function isWlanHelperOutputFailure(
+  stdout: string | null | undefined,
+  stderr?: string | null
+): boolean {
+  const combined = `${stderr ?? ''} ${stdout ?? ''}`.trim().toLowerCase();
+  if (!combined) return false;
+  return (
+    /myguidfromstring|error\s*:|error\s*code\s*=|not\s+supported|unsupported|access\s+is\s+denied|\bfailure\b|\bfailed\b|\bunknown\s+mode\b|\busage\s*:/i.test(
+      combined
+    )
+  );
+}
+
+/**
+ * Produces accurate, actionable diagnostics when Windows refuses monitor mode.
+ */
+export function formatWindowsMonitorFailureMessage(params: {
+  interfaceName: string;
+  afterMode: string;
+  adapterGuid?: string | null;
+  chipset?: string;
+  detail: string;
+  isElevated: boolean;
+}): string {
+  const cleanedDetail = String(params.detail ?? '').trim().slice(0, 180);
+  const bareGuid = normalizeWlanHelperGuid(params.adapterGuid);
+  const targetLabel = bareGuid ? `"${params.interfaceName}" (${bareGuid})` : `"${params.interfaceName}"`;
+  const lower = cleanedDetail.toLowerCase();
+
+  if (!params.isElevated || /error\s*code\s*=\s*5\b|access\s+is\s+denied|\bdenied\b|\badmin\b|\bpriv/.test(lower)) {
+    return `Administrator rights required to switch ${targetLabel} into monitor mode (${cleanedDetail || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`;
+  }
+
+  if (/myguidfromstring/.test(lower)) {
+    return `Npcap wlanhelper.exe could not resolve a valid WLAN GUID for ${targetLabel} (${cleanedDetail}). Check "netsh wlan show interfaces" to confirm the adapter is enabled in WLAN AutoConfig and retry.`;
+  }
+
+  if (/error\s*code\s*=\s*50\b|not\s+supported|not\s+accepted|unsupported/.test(lower)) {
+    const isMt7921 = /mt7921|7961|pau0f|awus036axml/i.test(String(params.chipset ?? ''));
+    const bypassNote = isMt7921
+      ? ' Tools like wifit3 switch MT7921AU/PAU0F on Windows by bypassing Windows NDIS with WinUSB + userspace PyUSB — Npcap wlanhelper.exe cannot override the vendor NDIS driver. Use WinUSB/PyUSB, WSL2 usbipd-win, or boot PlatyPi Kali/Parrot/Pi 5 for native mt7921u monitor mode.'
+      : ' Ensure Npcap was installed with raw 802.11 support, or use WinUSB/WSL2 usbipd-win/Linux for native monitor mode.';
+    return `Windows NDIS driver for ${targetLabel} rejected monitor mode (${cleanedDetail || 'error code = 50: not supported'}).${bypassNote}`;
+  }
+
+  return `Windows driver for ${targetLabel} stayed in ${params.afterMode || 'unknown'} mode (${cleanedDetail || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WinUSB/WSL2 usbipd-win'}).`;
+}
+
 /**
  * Prevents stale background `/api/hardware/scan` responses from reverting a freshly applied
  * mode switch or resetting `targetMode` back to `monitor` when the scan did not switch modes.

@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, RotateCcw, X } from 'lucide-react';
 import {
   advanceAirborneTrack,
+  classifyAirspaceZone,
   GlobalAircraftTrack,
   GlobalAntennaSite,
   latLonAltToCartesian,
@@ -42,7 +43,7 @@ interface RadarSkymapViewportProps {
   antennaSites: GlobalAntennaSite[];
   satellites?: LiveSatelliteTrack[];
   selectedEntity: SelectedSkymapEntity | null;
-  onSelectEntity: (entity: SelectedSkymapEntity) => void;
+  onSelectEntity: (entity: SelectedSkymapEntity | null) => void;
   onChangeMode: (mode: RadarViewMode) => void;
   rfFilter: 'all' | 'wifi-ap' | 'ble-device';
   onChangeRfFilter: (f: 'all' | 'wifi-ap' | 'ble-device') => void;
@@ -115,13 +116,113 @@ function disposeObjectTree(root: THREE.Object3D) {
       mesh.geometry.dispose();
     }
     if (mesh.material) {
-      if (Array.isArray(mesh.material)) {
-        mesh.material.forEach((m) => m.dispose());
-      } else {
-        mesh.material.dispose();
-      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        const withMap = m as THREE.Material & { map?: THREE.Texture | null };
+        if (withMap.map) {
+          withMap.map.dispose();
+        }
+        m.dispose();
+      });
     }
   });
+}
+
+function truncateLabelText(raw: string, maxLen = 22): string {
+  const cleaned = String(raw ?? '').trim();
+  if (!cleaned) return 'Unknown';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function createPlottedLabelSprite(params: {
+  title: string;
+  subtitle?: string;
+  accentHex: string;
+  isSelected?: boolean;
+  scale?: number;
+}): THREE.Sprite {
+  const title = truncateLabelText(params.title, 22);
+  const subtitle = params.subtitle ? truncateLabelText(params.subtitle, 20) : '';
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const padX = 18;
+  const fontTitle = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const fontSub = '500 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+
+  let maxTextWidth = 120;
+  if (ctx) {
+    ctx.font = fontTitle;
+    maxTextWidth = Math.max(maxTextWidth, ctx.measureText(title).width);
+    if (subtitle) {
+      ctx.font = fontSub;
+      maxTextWidth = Math.max(maxTextWidth, ctx.measureText(subtitle).width);
+    }
+  }
+
+  canvas.width = Math.min(460, Math.ceil(maxTextWidth + padX * 2 + 12));
+  canvas.height = subtitle ? 70 : 44;
+
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const r = 10;
+    const w = canvas.width - 4;
+    const h = canvas.height - 4;
+
+    ctx.fillStyle = params.isSelected ? 'rgba(20, 28, 38, 0.96)' : 'rgba(9, 13, 19, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(2 + r, 2);
+    ctx.lineTo(2 + w - r, 2);
+    ctx.quadraticCurveTo(2 + w, 2, 2 + w, 2 + r);
+    ctx.lineTo(2 + w, 2 + h - r);
+    ctx.quadraticCurveTo(2 + w, 2 + h, 2 + w - r, 2 + h);
+    ctx.lineTo(2 + r, 2 + h);
+    ctx.quadraticCurveTo(2, 2 + h, 2, 2 + h - r);
+    ctx.lineTo(2, 2 + r);
+    ctx.quadraticCurveTo(2, 2, 2 + r, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = params.isSelected ? '#f59e0b' : params.accentHex;
+    ctx.lineWidth = params.isSelected ? 3 : 2;
+    ctx.stroke();
+
+    // Accent dot
+    ctx.fillStyle = params.isSelected ? '#f59e0b' : params.accentHex;
+    ctx.beginPath();
+    ctx.arc(16, subtitle ? 24 : 22, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = fontTitle;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 28, subtitle ? 24 : 22);
+
+    if (subtitle) {
+      ctx.fillStyle = '#9fb0c3';
+      ctx.font = fontSub;
+      ctx.fillText(subtitle, 28, 49);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+
+  const sprite = new THREE.Sprite(mat);
+  const baseScale = params.scale ?? 1.0;
+  const aspect = canvas.width / canvas.height;
+  const spriteH = (subtitle ? 0.68 : 0.44) * baseScale;
+  sprite.scale.set(spriteH * aspect, spriteH, 1);
+  sprite.renderOrder = params.isSelected ? 20 : 12;
+  return sprite;
 }
 
 export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
@@ -550,14 +651,31 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         group.add(contactDisc);
 
         // Clickable raycast proxy sphere
+        const entityPayload: SelectedSkymapEntity = { mode: 'rf-radar', contact };
         const proxy = new THREE.Mesh(
           new THREE.SphereGeometry(0.9, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false })
         );
         proxy.position.set(pos.x, pos.y + 0.3, pos.z);
-        proxy.userData.entity = { mode: 'rf-radar', contact } as SelectedSkymapEntity;
+        proxy.userData.entity = entityPayload;
         group.add(proxy);
         interactablesRef.current.push(proxy);
+
+        // Floating clickable AP / BLE name label right over plotted contact
+        const rfLabel = createPlottedLabelSprite({
+          title: contact.label || contact.identifier,
+          subtitle:
+            contact.rssiMeasured === false
+              ? contact.channelOrUuid
+              : `${contact.rssiDbm} dBm · ${contact.distanceM} m`,
+          accentHex: contact.kind === 'wifi-ap' ? '#14b8a6' : '#38bdf8',
+          isSelected,
+          scale: isSelected ? 1.18 : 1.0,
+        });
+        rfLabel.position.set(pos.x, pos.y + (isSelected ? 1.25 : 1.02), pos.z);
+        rfLabel.userData.entity = entityPayload;
+        group.add(rfLabel);
+        interactablesRef.current.push(rfLabel);
       }
     } else if (mode === 'drone-heli') {
       // Low-altitude airspace floor + concentric distance rings + 400ft UAS ceiling ring
@@ -665,15 +783,29 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         group.add(groundRing);
 
         // Clickable raycast proxy attached directly to aircraft
+        const skyPayload: SelectedSkymapEntity = { mode: 'drone-heli', contact };
         const proxy = new THREE.Mesh(
           new THREE.SphereGeometry(contact.kind === 'helicopter' ? 1.5 : 1.0, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false })
         );
-        proxy.userData.entity = { mode: 'drone-heli', contact } as SelectedSkymapEntity;
+        proxy.userData.entity = skyPayload;
         model.add(proxy);
         interactablesRef.current.push(proxy);
 
         group.add(model);
+
+        // Floating clickable drone/helicopter callsign label in airspace
+        const skyLabel = createPlottedLabelSprite({
+          title: contact.callsign || contact.model,
+          subtitle: `${contact.altitudeFt} ft · ${contact.speedKnots} kt`,
+          accentHex: contact.kind === 'drone' ? '#e65c2e' : '#14b8a6',
+          isSelected,
+          scale: isSelected ? 1.2 : 1.02,
+        });
+        skyLabel.position.set(truePos.position.x, truePos.position.y + (contact.kind === 'helicopter' ? 1.35 : 1.05), truePos.position.z);
+        skyLabel.userData.entity = skyPayload;
+        group.add(skyLabel);
+        interactablesRef.current.push(skyLabel);
       }
 
       // Plot live above-horizon GNSS & LEO satellites in the upper sky dome
@@ -703,19 +835,33 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         );
         group.add(linkLine);
 
+        const satPayload: SelectedSkymapEntity = {
+          mode: 'drone-heli',
+          kind: 'satellite',
+          contact: sat,
+        };
         const proxy = new THREE.Mesh(
           new THREE.SphereGeometry(0.85, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false })
         );
-        proxy.userData.entity = {
-          mode: 'drone-heli',
-          kind: 'satellite',
-          contact: sat,
-        } as SelectedSkymapEntity;
+        proxy.userData.entity = satPayload;
         satModel.add(proxy);
         interactablesRef.current.push(proxy);
 
         group.add(satModel);
+
+        // Floating clickable satellite label on the sky dome
+        const satLabel = createPlottedLabelSprite({
+          title: sat.name,
+          subtitle: `El ${sat.elevationDeg}° · ${sat.category}`,
+          accentHex: sat.category === 'Station' ? '#f97316' : '#38bdf8',
+          isSelected: Boolean(isSatSelected),
+          scale: isSatSelected ? 1.1 : 0.86,
+        });
+        satLabel.position.set(satPos.x, satPos.y + 0.9, satPos.z);
+        satLabel.userData.entity = satPayload;
+        group.add(satLabel);
+        interactablesRef.current.push(satLabel);
       }
     } else {
       // Global 3D Earth Skymap (Aircraft + Antenna Towers)
@@ -836,19 +982,34 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         _quat.setFromUnitVectors(_up.set(0, 1, 0), _vA);
         plane.quaternion.copy(_quat);
 
+        const acPayload: SelectedSkymapEntity = {
+          mode: 'global-skymap',
+          kind: 'aircraft',
+          contact: track,
+        };
         const proxy = new THREE.Mesh(
           new THREE.SphereGeometry(0.48, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false })
         );
-        proxy.userData.entity = {
-          mode: 'global-skymap',
-          kind: 'aircraft',
-          contact: track,
-        } as SelectedSkymapEntity;
+        proxy.userData.entity = acPayload;
         plane.add(proxy);
         interactablesRef.current.push(proxy);
 
         globeGroup.add(plane);
+
+        // Floating clickable flight callsign label on the 3D Sky Map
+        const acLabelPt = latLonAltToCartesian(track.originLat, track.originLon, GLOBE_RADIUS, altOffset + 0.42);
+        const acLabel = createPlottedLabelSprite({
+          title: track.callsign || track.aircraftType,
+          subtitle: `${track.cruiseAltitudeFt} ft · ${track.groundSpeedKnots} kt`,
+          accentHex: '#14b8a6',
+          isSelected,
+          scale: isSelected ? 0.92 : 0.72,
+        });
+        acLabel.position.set(acLabelPt.x, acLabelPt.y, acLabelPt.z);
+        acLabel.userData.entity = acPayload;
+        globeGroup.add(acLabel);
+        interactablesRef.current.push(acLabel);
       }
 
       // Plot live orbital satellites around the 3D Earth globe (scaled LEO/MEO shells)
@@ -891,19 +1052,75 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         _quat.setFromUnitVectors(_up.set(0, 1, 0), _vA);
         satMesh.quaternion.copy(_quat);
 
+        const satSkyPayload: SelectedSkymapEntity = {
+          mode: 'global-skymap',
+          kind: 'satellite',
+          contact: sat,
+        };
         const proxy = new THREE.Mesh(
           new THREE.SphereGeometry(0.45, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false })
         );
-        proxy.userData.entity = {
-          mode: 'global-skymap',
-          kind: 'satellite',
-          contact: sat,
-        } as SelectedSkymapEntity;
+        proxy.userData.entity = satSkyPayload;
         satMesh.add(proxy);
         interactablesRef.current.push(proxy);
 
         globeGroup.add(satMesh);
+
+        // Show floating labels for above-horizon or selected satellites so the globe stays readable
+        if (sat.elevationDeg >= 0 || isSatSelected) {
+          const satLabelPt = latLonAltToCartesian(sat.lat, sat.lon, GLOBE_RADIUS, altOffset + 0.36);
+          const satSkyLabel = createPlottedLabelSprite({
+            title: sat.name,
+            subtitle: `NORAD ${sat.noradId}`,
+            accentHex: sat.category === 'Station' ? '#f97316' : '#38bdf8',
+            isSelected: Boolean(isSatSelected),
+            scale: isSatSelected ? 0.88 : 0.64,
+          });
+          satSkyLabel.position.set(satLabelPt.x, satLabelPt.y, satLabelPt.z);
+          satSkyLabel.userData.entity = satSkyPayload;
+          globeGroup.add(satSkyLabel);
+          interactablesRef.current.push(satSkyLabel);
+        }
+      }
+
+      // Plot any real antenna sites passed into global-skymap with clickable labels
+      for (const site of antennaSites) {
+        const isSiteSelected =
+          selectedEntity?.mode === 'global-skymap' &&
+          selectedEntity.kind === 'antenna' &&
+          selectedEntity.contact.id === site.id;
+        const sitePt = latLonAltToCartesian(site.lat, site.lon, GLOBE_RADIUS, 0.14);
+        const sitePayload: SelectedSkymapEntity = {
+          mode: 'global-skymap',
+          kind: 'antenna',
+          contact: site,
+        };
+        const pin = new THREE.Mesh(
+          new THREE.OctahedronGeometry(isSiteSelected ? 0.2 : 0.14, 0),
+          new THREE.MeshStandardMaterial({
+            color: isSiteSelected ? 0xf59e0b : 0xe65c2e,
+            emissive: isSiteSelected ? 0xf59e0b : 0xe65c2e,
+            emissiveIntensity: 0.75,
+          })
+        );
+        pin.position.set(sitePt.x, sitePt.y, sitePt.z);
+        pin.userData.entity = sitePayload;
+        globeGroup.add(pin);
+        interactablesRef.current.push(pin);
+
+        const siteLabelPt = latLonAltToCartesian(site.lat, site.lon, GLOBE_RADIUS, 0.44);
+        const siteLabel = createPlottedLabelSprite({
+          title: site.name,
+          subtitle: site.category,
+          accentHex: '#e65c2e',
+          isSelected: isSiteSelected,
+          scale: isSiteSelected ? 0.88 : 0.66,
+        });
+        siteLabel.position.set(siteLabelPt.x, siteLabelPt.y, siteLabelPt.z);
+        siteLabel.userData.entity = sitePayload;
+        globeGroup.add(siteLabel);
+        interactablesRef.current.push(siteLabel);
       }
     }
   }, [mode, userLat, userLon, rfContacts, rfRangeM, skyContacts, aircraftTracks, antennaSites, satellites, selectedEntity]);
@@ -944,9 +1161,259 @@ export const RadarSkymapViewport: React.FC<RadarSkymapViewportProps> = ({
         <p className="text-[11px] font-mono text-[#E65C2E]">{modeTitle}</p>
         <p className="text-xs font-semibold text-[#F8FAFC]">{activeCountLabel}</p>
         <p className="text-[11px] text-[#8A9DB2]">
-          Drag to orbit · Scroll to zoom · Click any 3D contact to inspect
+          Drag to orbit · Scroll to zoom · Click any plotted label or 3D contact
         </p>
       </div>
+
+      {/* Floating In-Depth Target Details Card (opens on click inside radar, skymap, or heli/drone airspace) */}
+      {selectedEntity && selectedEntity.mode === mode && (
+        <div
+          data-testid="radar-viewport-detail-card"
+          className="absolute top-3.5 right-3.5 w-[290px] sm:w-[320px] max-h-[360px] overflow-y-auto rounded-xl bg-[#0B0F14]/96 border border-[#F59E0B]/60 p-3.5 text-xs space-y-2.5 shadow-xl"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-[#222D3A] pb-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-mono uppercase tracking-wider text-[#F59E0B]">
+                {selectedEntity.mode === 'rf-radar'
+                  ? selectedEntity.contact.kind === 'wifi-ap'
+                    ? 'Wi-Fi Access Point'
+                    : 'BLE Device'
+                  : 'kind' in selectedEntity
+                  ? selectedEntity.kind === 'aircraft'
+                    ? 'Live ADS-B Aircraft'
+                    : selectedEntity.kind === 'satellite'
+                    ? 'Orbital Satellite'
+                    : 'Ground Antenna Site'
+                  : selectedEntity.contact.kind === 'drone'
+                  ? 'UAS / Drone Contact'
+                  : 'Helicopter Contact'}
+              </p>
+              <h3 className="text-sm font-display font-bold text-[#F8FAFC] break-words">
+                {selectedEntity.mode === 'rf-radar'
+                  ? selectedEntity.contact.label
+                  : 'kind' in selectedEntity
+                  ? selectedEntity.kind === 'aircraft'
+                    ? selectedEntity.contact.callsign
+                    : selectedEntity.contact.name
+                  : selectedEntity.contact.callsign}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectRef.current(null)}
+              aria-label="Close contact details"
+              className="p-1 rounded-md text-[#9FB0C3] hover:text-white hover:bg-[#1B2430] shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {selectedEntity.mode === 'rf-radar' && (
+            <dl className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                <dt className="text-[#8A9DB2] text-[10px]">BSSID / MAC</dt>
+                <dd className="text-[#F8FAFC] break-all">{selectedEntity.contact.identifier}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Security</dt>
+                <dd className={selectedEntity.contact.encryptionSafe ? 'text-[#4ADE80]' : 'text-[#F59E0B]'}>
+                  {selectedEntity.contact.securityOrClass}
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Signal / Range</dt>
+                <dd className="text-[#14B8A6]">
+                  {selectedEntity.contact.rssiMeasured === false
+                    ? 'WebBLE (N/A)'
+                    : `${selectedEntity.contact.rssiDbm} dBm · ${selectedEntity.contact.distanceM} m`}
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Band / Channel</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.band} · {selectedEntity.contact.channelOrUuid}
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Vendor / OUI</dt>
+                <dd className="text-[#CBD5E1] break-words">{selectedEntity.contact.vendor}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                <dt className="text-[#8A9DB2] text-[10px]">Positioning</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.hasRealCoordinates &&
+                  selectedEntity.contact.lat !== undefined &&
+                  selectedEntity.contact.lon !== undefined
+                    ? `${selectedEntity.contact.lat.toFixed(5)}, ${selectedEntity.contact.lon.toFixed(5)} · Az ${selectedEntity.contact.azimuthDeg}°`
+                    : `Omni RSSI range ring (no GPS/AoA bearing) · Elev ${selectedEntity.contact.elevationM} m`}
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {selectedEntity.mode === 'drone-heli' && !('kind' in selectedEntity) && (() => {
+            const zone = classifyAirspaceZone(
+              selectedEntity.contact.altitudeFt,
+              selectedEntity.contact.orbitRadiusM
+            );
+            return (
+              <div className="space-y-2">
+                <dl className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Model / ICAO</dt>
+                    <dd className="text-[#F8FAFC] break-words">{selectedEntity.contact.model}</dd>
+                  </div>
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Protocol</dt>
+                    <dd className="text-[#14B8A6]">{selectedEntity.contact.protocol}</dd>
+                  </div>
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Alt / Speed</dt>
+                    <dd className="text-[#F59E0B]">
+                      {selectedEntity.contact.altitudeFt} ft · {selectedEntity.contact.speedKnots} kt
+                    </dd>
+                  </div>
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Heading / V-Rate</dt>
+                    <dd className="text-[#CBD5E1]">
+                      {selectedEntity.contact.headingDeg}° · {selectedEntity.contact.verticalRateFpm >= 0 ? '+' : ''}
+                      {selectedEntity.contact.verticalRateFpm} fpm
+                    </dd>
+                  </div>
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Link Band</dt>
+                    <dd className="text-[#CBD5E1]">{selectedEntity.contact.linkBand}</dd>
+                  </div>
+                  <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                    <dt className="text-[#8A9DB2] text-[10px]">Operator / Info</dt>
+                    <dd className="text-[#CBD5E1] break-words">{selectedEntity.contact.operatorOrSquadron}</dd>
+                  </div>
+                  {selectedEntity.contact.lat !== undefined && selectedEntity.contact.lon !== undefined && (
+                    <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                      <dt className="text-[#8A9DB2] text-[10px]">Coordinates / Distance</dt>
+                      <dd className="text-[#CBD5E1]">
+                        {selectedEntity.contact.lat.toFixed(4)}, {selectedEntity.contact.lon.toFixed(4)}
+                        {selectedEntity.contact.actualDistanceM !== undefined
+                          ? ` · ${(selectedEntity.contact.actualDistanceM / 1000).toFixed(2)} km`
+                          : ''}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] text-[11px]">
+                  <p className="font-mono text-[#E65C2E]">{zone.band}</p>
+                  <p className="text-[#9FB0C3] mt-0.5">{zone.advisory}</p>
+                </div>
+              </div>
+            );
+          })()}
+
+          {'kind' in selectedEntity && selectedEntity.kind === 'satellite' && (
+            <div className="space-y-2">
+              <dl className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                  <dt className="text-[#8A9DB2] text-[10px]">NORAD / Group</dt>
+                  <dd className="text-[#38BDF8]">
+                    {selectedEntity.contact.noradId} · {selectedEntity.contact.category}
+                  </dd>
+                </div>
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                  <dt className="text-[#8A9DB2] text-[10px]">Az / El</dt>
+                  <dd className="text-[#F8FAFC]">
+                    {selectedEntity.contact.azimuthDeg}° · {selectedEntity.contact.elevationDeg}°
+                  </dd>
+                </div>
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                  <dt className="text-[#8A9DB2] text-[10px]">Alt / Slant</dt>
+                  <dd className="text-[#14B8A6]">
+                    {selectedEntity.contact.altitudeKm} km · {selectedEntity.contact.slantRangeKm} km
+                  </dd>
+                </div>
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                  <dt className="text-[#8A9DB2] text-[10px]">Doppler / Speed</dt>
+                  <dd className="text-[#CBD5E1]">
+                    {selectedEntity.contact.dopplerKhz >= 0 ? '+' : ''}
+                    {selectedEntity.contact.dopplerKhz} kHz · {selectedEntity.contact.speedKms} km/s
+                  </dd>
+                </div>
+                <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                  <dt className="text-[#8A9DB2] text-[10px]">Downlink &amp; Sub-Point</dt>
+                  <dd className="text-[#CBD5E1]">
+                    {selectedEntity.contact.downlinkLabel} · {selectedEntity.contact.lat.toFixed(2)},{' '}
+                    {selectedEntity.contact.lon.toFixed(2)}
+                  </dd>
+                </div>
+              </dl>
+              <p className="text-[11px] text-[#9FB0C3] leading-relaxed">
+                {selectedEntity.contact.interpretation}
+              </p>
+            </div>
+          )}
+
+          {selectedEntity.mode === 'global-skymap' && selectedEntity.kind === 'aircraft' && (
+            <dl className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Airframe / Feed</dt>
+                <dd className="text-[#F8FAFC] break-words">{selectedEntity.contact.aircraftType}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Squawk</dt>
+                <dd className="text-[#F59E0B]">{selectedEntity.contact.squawk}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Altitude / Speed</dt>
+                <dd className="text-[#14B8A6]">
+                  {selectedEntity.contact.cruiseAltitudeFt} ft · {selectedEntity.contact.groundSpeedKnots} kt
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Heading / Airline</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.headingDeg !== undefined ? `${selectedEntity.contact.headingDeg}°` : 'N/A'} ·{' '}
+                  {selectedEntity.contact.airline}
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                <dt className="text-[#8A9DB2] text-[10px]">Route / Coordinates</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.originCity} · {selectedEntity.contact.destCode} (
+                  {selectedEntity.contact.originLat.toFixed(3)}, {selectedEntity.contact.originLon.toFixed(3)})
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {selectedEntity.mode === 'global-skymap' && selectedEntity.kind === 'antenna' && (
+            <dl className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Category</dt>
+                <dd className="text-[#38BDF8]">{selectedEntity.contact.category}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Operator</dt>
+                <dd className="text-[#F8FAFC]">{selectedEntity.contact.operator}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Band</dt>
+                <dd className="text-[#14B8A6]">{selectedEntity.contact.frequencyBand}</dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A]">
+                <dt className="text-[#8A9DB2] text-[10px]">Height / Range</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.towerHeightM} m · {selectedEntity.contact.coverageKm} km
+                </dd>
+              </div>
+              <div className="p-2 rounded bg-[#11161D] border border-[#222D3A] col-span-2">
+                <dt className="text-[#8A9DB2] text-[10px]">Location</dt>
+                <dd className="text-[#CBD5E1]">
+                  {selectedEntity.contact.country} ({selectedEntity.contact.lat.toFixed(4)},{' '}
+                  {selectedEntity.contact.lon.toFixed(4)})
+                </dd>
+              </div>
+            </dl>
+          )}
+        </div>
+      )}
 
       {/* Unified Collapsible Bottom Control Dock (Zero Viewport Occlusion) */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[96%] max-w-[1060px] flex flex-col items-center">

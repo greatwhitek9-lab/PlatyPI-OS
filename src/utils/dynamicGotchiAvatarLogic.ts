@@ -128,6 +128,24 @@ export function deriveDynamicGotchiAvatarState(input: DynamicAvatarInput): Dynam
     eyeState = 'wide-alert';
     ringColor = '#F59E0B';
     statusLine = `Stage ${input.stage} Evolution Surge`;
+  } else if (input.action === 'roar') {
+    expression = 'alert';
+    expressionLabel = 'Roaring';
+    eyeState = 'wide-alert';
+    ringColor = '#F59E0B';
+    statusLine = 'Sonic Challenge Roar';
+  } else if (input.action === 'yawn') {
+    expression = 'tired';
+    expressionLabel = 'Yawning';
+    eyeState = 'sleepy';
+    ringColor = '#93C5FD';
+    statusLine = 'Stretching & Catching a Yawn';
+  } else if (input.action === 'walk') {
+    expression = 'curious';
+    expressionLabel = 'Roaming';
+    eyeState = 'bright';
+    ringColor = speciesColor;
+    statusLine = 'Exploring the Open Arena';
   } else if (input.action === 'skill') {
     expression = 'scanning';
     expressionLabel = 'Scanning';

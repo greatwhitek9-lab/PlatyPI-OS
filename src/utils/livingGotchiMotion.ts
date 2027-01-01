@@ -1,7 +1,11 @@
 import { CompanionId, CompanionMood } from '../data/seedData';
+import { getGotchiHeadAnchor, type GotchiModelTier } from './gotchiHeadAnchors';
 
 export type LivingActionState =
   | 'idle'
+  | 'walk'
+  | 'roar'
+  | 'yawn'
   | 'pet'
   | 'feed'
   | 'play'
@@ -24,6 +28,19 @@ export interface EyeLandmark {
   catchlightColor: string;
 }
 
+export interface MouthLandmark {
+  /** Normalized horizontal center [0..1] in source square artwork */
+  x: number;
+  /** Normalized vertical center [0..1] in source square artwork */
+  y: number;
+  /** Mouth width (normalized) */
+  w: number;
+  /** Mouth height when open (normalized) */
+  h: number;
+  /** Interior mouth shadow tint */
+  interiorColor: string;
+}
+
 export interface CyberOpticLandmark {
   x: number;
   y: number;
@@ -42,29 +59,35 @@ export interface VisorGlintLandmark {
 export interface SpeciesLivingRig {
   /** Breathing period in seconds */
   breathPeriodSec: number;
-  /** Vertical chest breath amplitude (normalized to canvas height) */
+  /** Gentle whole-body idle float/breath bounce (normalized to canvas height) */
   breathAmpY: number;
-  /** Horizontal chest expansion amplitude (scale ratio) */
-  breathAmpScaleX: number;
-  /** Head/upper-body subtle sway period in seconds */
+  /** Subtle uniform breathing scale (ratio, <= 0.016 to prevent any distortion) */
+  breathAmpScale: number;
+  /** Natural idle sway/weight-shift period in seconds */
   swayPeriodSec: number;
-  /** Head sway amplitude (normalized to canvas width) */
-  swayAmpX: number;
-  /** Micro head-nod/ear-crest lag amplitude (normalized) */
-  crestLagY: number;
+  /** Idle roaming stride span (normalized horizontal fraction) */
+  roamSpanX: number;
+  /** Walking stride cadence in steps/sec */
+  walkCadenceHz: number;
   /** Seconds between natural organic blinks */
   blinkIntervalSec: number;
-  /** Normalized Y below which feet & pedestal remain 100% locked/anchored */
-  pedestalY: number;
-  /** Normalized Y of chest center (peak breathing expansion) */
-  chestY: number;
-  /** Normalized Y of head pivot (peak gaze & sway responsiveness) */
+  /** Normalized Y near feet contact plane for dynamic stage shadow */
+  footPlaneY: number;
+  /** Normalized Y of torso/pivot center (uniform scale & tilt anchor) */
+  pivotY: number;
+  /** Normalized Y of hip joint dividing upper torso from articulated legs */
+  hipY?: number;
+  /** Horizontal offset from center (normalized) to each hip pivot */
+  legPivotOffsetX?: number;
+  /** Normalized Y of head landmark center */
   headY: number;
   /** Ambient studio lighting rim hue */
   auraColor: string;
   /** Natural eyes for organic blinking & gaze catchlights */
   eyes: EyeLandmark[];
-  /** Optional cybernetic monocle lens (e.g., Dingogotchi) */
+  /** Mouth/snout/beak center for roaring & yawning */
+  mouth: MouthLandmark;
+  /** Optional cybernetic monocle lens (e.g., Dingogotchi, Tassiegotchi) */
   optic?: CyberOpticLandmark;
   /** Optional glowing visor/shield/glasses sweep */
   visor?: VisorGlintLandmark;
@@ -72,15 +95,15 @@ export interface SpeciesLivingRig {
 
 export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
   platygotchi: {
-    breathPeriodSec: 3.3,
-    breathAmpY: 0.0095,
-    breathAmpScaleX: 0.015,
-    swayPeriodSec: 5.4,
-    swayAmpX: 0.0085,
-    crestLagY: 0.0045,
-    blinkIntervalSec: 4.1,
-    pedestalY: 0.79,
-    chestY: 0.56,
+    breathPeriodSec: 3.1,
+    breathAmpY: 0.009,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 4.2,
+    roamSpanX: 0.16,
+    walkCadenceHz: 1.85,
+    blinkIntervalSec: 3.6,
+    footPlaneY: 0.82,
+    pivotY: 0.62,
     headY: 0.29,
     auraColor: '#14b8a6',
     eyes: [
@@ -101,17 +124,18 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#fff7ed',
       },
     ],
+    mouth: { x: 0.335, y: 0.338, w: 0.068, h: 0.044, interiorColor: '#3b1d1a' },
   },
   koalagotchi: {
-    breathPeriodSec: 3.9,
+    breathPeriodSec: 3.4,
     breathAmpY: 0.0085,
-    breathAmpScaleX: 0.014,
-    swayPeriodSec: 6.1,
-    swayAmpX: 0.0095,
-    crestLagY: 0.004,
-    blinkIntervalSec: 4.6,
-    pedestalY: 0.8,
-    chestY: 0.58,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 4.4,
+    roamSpanX: 0.15,
+    walkCadenceHz: 1.65,
+    blinkIntervalSec: 3.9,
+    footPlaneY: 0.825,
+    pivotY: 0.62,
     headY: 0.31,
     auraColor: '#38bdf8',
     eyes: [
@@ -132,17 +156,18 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#f8fafc',
       },
     ],
+    mouth: { x: 0.54, y: 0.402, w: 0.056, h: 0.04, interiorColor: '#271923' },
   },
   gatorgotchi: {
-    breathPeriodSec: 3.7,
+    breathPeriodSec: 3.3,
     breathAmpY: 0.009,
-    breathAmpScaleX: 0.017,
-    swayPeriodSec: 6.4,
-    swayAmpX: 0.0065,
-    crestLagY: 0.0035,
-    blinkIntervalSec: 5.2,
-    pedestalY: 0.79,
-    chestY: 0.54,
+    breathAmpScale: 0.013,
+    swayPeriodSec: 4.6,
+    roamSpanX: 0.17,
+    walkCadenceHz: 1.7,
+    blinkIntervalSec: 4.2,
+    footPlaneY: 0.82,
+    pivotY: 0.58,
     headY: 0.2,
     auraColor: '#f59e0b',
     eyes: [
@@ -163,6 +188,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#fef3c7',
       },
     ],
+    mouth: { x: 0.445, y: 0.188, w: 0.088, h: 0.052, interiorColor: '#451515' },
     visor: {
       x: 0.462,
       y: 0.122,
@@ -172,15 +198,15 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   dingogotchi: {
-    breathPeriodSec: 3.0,
-    breathAmpY: 0.009,
-    breathAmpScaleX: 0.014,
-    swayPeriodSec: 4.9,
-    swayAmpX: 0.009,
-    crestLagY: 0.005,
-    blinkIntervalSec: 3.8,
-    pedestalY: 0.77,
-    chestY: 0.52,
+    breathPeriodSec: 2.8,
+    breathAmpY: 0.01,
+    breathAmpScale: 0.013,
+    swayPeriodSec: 3.7,
+    roamSpanX: 0.19,
+    walkCadenceHz: 2.1,
+    blinkIntervalSec: 3.4,
+    footPlaneY: 0.81,
+    pivotY: 0.58,
     headY: 0.27,
     auraColor: '#e65c2e',
     eyes: [
@@ -193,6 +219,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#fffbeb',
       },
     ],
+    mouth: { x: 0.635, y: 0.342, w: 0.068, h: 0.048, interiorColor: '#3f1515' },
     optic: {
       x: 0.697,
       y: 0.261,
@@ -201,15 +228,15 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   echidnagotchi: {
-    breathPeriodSec: 3.4,
+    breathPeriodSec: 3.2,
     breathAmpY: 0.0085,
-    breathAmpScaleX: 0.016,
-    swayPeriodSec: 5.7,
-    swayAmpX: 0.007,
-    crestLagY: 0.004,
-    blinkIntervalSec: 4.4,
-    pedestalY: 0.77,
-    chestY: 0.54,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 4.1,
+    roamSpanX: 0.15,
+    walkCadenceHz: 1.75,
+    blinkIntervalSec: 3.8,
+    footPlaneY: 0.81,
+    pivotY: 0.59,
     headY: 0.27,
     auraColor: '#06b6d4',
     eyes: [
@@ -230,6 +257,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#e0f2fe',
       },
     ],
+    mouth: { x: 0.535, y: 0.346, w: 0.052, h: 0.038, interiorColor: '#1e1b24' },
     visor: {
       x: 0.618,
       y: 0.398,
@@ -239,18 +267,19 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   wombatgotchi: {
-    breathPeriodSec: 4.1,
+    breathPeriodSec: 3.5,
     breathAmpY: 0.008,
-    breathAmpScaleX: 0.016,
-    swayPeriodSec: 6.2,
-    swayAmpX: 0.0075,
-    crestLagY: 0.0035,
-    blinkIntervalSec: 5.0,
-    pedestalY: 0.79,
-    chestY: 0.54,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 4.5,
+    roamSpanX: 0.14,
+    walkCadenceHz: 1.55,
+    blinkIntervalSec: 4.1,
+    footPlaneY: 0.82,
+    pivotY: 0.6,
     headY: 0.23,
     auraColor: '#2dd4bf',
     eyes: [],
+    mouth: { x: 0.548, y: 0.292, w: 0.068, h: 0.044, interiorColor: '#251a1d' },
     visor: {
       x: 0.548,
       y: 0.196,
@@ -260,15 +289,15 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   tassiegotchi: {
-    breathPeriodSec: 3.1,
-    breathAmpY: 0.009,
-    breathAmpScaleX: 0.015,
-    swayPeriodSec: 5.0,
-    swayAmpX: 0.0085,
-    crestLagY: 0.0045,
-    blinkIntervalSec: 3.9,
-    pedestalY: 0.78,
-    chestY: 0.54,
+    breathPeriodSec: 2.8,
+    breathAmpY: 0.0095,
+    breathAmpScale: 0.013,
+    swayPeriodSec: 3.8,
+    roamSpanX: 0.18,
+    walkCadenceHz: 2.05,
+    blinkIntervalSec: 3.5,
+    footPlaneY: 0.815,
+    pivotY: 0.59,
     headY: 0.27,
     auraColor: '#f59e0b',
     eyes: [
@@ -281,6 +310,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#fef3c7',
       },
     ],
+    mouth: { x: 0.475, y: 0.376, w: 0.074, h: 0.05, interiorColor: '#3f1515' },
     optic: {
       x: 0.34,
       y: 0.285,
@@ -289,15 +319,15 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   cassogotchi: {
-    breathPeriodSec: 3.2,
+    breathPeriodSec: 2.9,
     breathAmpY: 0.009,
-    breathAmpScaleX: 0.015,
-    swayPeriodSec: 5.2,
-    swayAmpX: 0.008,
-    crestLagY: 0.004,
-    blinkIntervalSec: 4.0,
-    pedestalY: 0.78,
-    chestY: 0.54,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 3.9,
+    roamSpanX: 0.17,
+    walkCadenceHz: 1.95,
+    blinkIntervalSec: 3.6,
+    footPlaneY: 0.815,
+    pivotY: 0.59,
     headY: 0.25,
     auraColor: '#0284c7',
     eyes: [
@@ -318,6 +348,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#e0f2fe',
       },
     ],
+    mouth: { x: 0.5, y: 0.346, w: 0.064, h: 0.044, interiorColor: '#1e1b29' },
     visor: {
       x: 0.5,
       y: 0.25,
@@ -327,15 +358,15 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
     },
   },
   netgotchi: {
-    breathPeriodSec: 3.2,
+    breathPeriodSec: 2.9,
     breathAmpY: 0.009,
-    breathAmpScaleX: 0.015,
-    swayPeriodSec: 5.2,
-    swayAmpX: 0.008,
-    crestLagY: 0.004,
-    blinkIntervalSec: 4.0,
-    pedestalY: 0.78,
-    chestY: 0.54,
+    breathAmpScale: 0.012,
+    swayPeriodSec: 3.9,
+    roamSpanX: 0.17,
+    walkCadenceHz: 1.95,
+    blinkIntervalSec: 3.6,
+    footPlaneY: 0.815,
+    pivotY: 0.59,
     headY: 0.25,
     auraColor: '#0284c7',
     eyes: [
@@ -356,6 +387,7 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
         catchlightColor: '#e0f2fe',
       },
     ],
+    mouth: { x: 0.5, y: 0.346, w: 0.064, h: 0.044, interiorColor: '#1e1b29' },
     visor: {
       x: 0.5,
       y: 0.25,
@@ -369,31 +401,58 @@ export const SPECIES_LIVING_RIGS: Record<CompanionId, SpeciesLivingRig> = {
 export interface LivingPose {
   /** Signed breathing cycle [-1..1] */
   breathCycle: number;
-  /** Vertical upper-body lift (normalized) */
+  /** Whole-body horizontal roam position across open stage (normalized) */
+  walkX: number;
+  /** Whole-body vertical lift/stride hop/bounce (normalized, negative = up) */
+  walkY: number;
+  /** Strictly uniform aspect-preserving scale factor (same for X and Y) */
+  uniformScale: number;
+  /** Whole-body fluid rotation/tilt in radians around rig.pivotY */
+  bodyTiltRad: number;
+  /** Vertical upper-body breath float (normalized) */
   bodyLiftY: number;
-  /** Horizontal chest expansion ratio (e.g. 0.015) */
+  /** Deprecated alias kept equal to uniformScale - 1 for test/telemetry compat */
   chestExpandX: number;
-  /** Horizontal head sway + cursor gaze lean (normalized) */
+  /** Head gaze horizontal lean (normalized) */
   headShiftX: number;
-  /** Vertical head nod + action bounce (normalized) */
+  /** Head gaze vertical lean (normalized) */
   headShiftY: number;
-  /** Head micro-tilt in radians */
+  /** Head tilt in radians */
   headTiltRad: number;
   /** Blink closure factor [0..1] (0 = open, 1 = fully closed) */
   blinkFactor: number;
+  /** Roar intensity [0..1] (sonic flare, jaw open, shockwaves) */
+  roarIntensity: number;
+  /** Yawn intensity [0..1] (drowsy stretch, open mouth, sleepy mist) */
+  yawnIntensity: number;
+  /** Walking speed [0..1] for footstep dust particles & stride cadence */
+  walkActivity: number;
+  /** Stride step phase [0..1) */
+  walkPhase: number;
+  /** Articulated left leg vertical lift [0..1 normalized to canvas height] */
+  leftLegLiftY: number;
+  /** Articulated left leg horizontal stride offset (normalized) */
+  leftLegSwingX: number;
+  /** Articulated left leg rotation in radians */
+  leftLegRotRad: number;
+  /** Articulated right leg vertical lift [0..1 normalized to canvas height] */
+  rightLegLiftY: number;
+  /** Articulated right leg horizontal stride offset (normalized) */
+  rightLegSwingX: number;
+  /** Articulated right leg rotation in radians */
+  rightLegRotRad: number;
+  /** Articulated lower jaw / beak opening factor [0..1] */
+  jawOpenNorm: number;
+  /** Subtle screen shake from roaring/evolving (normalized) */
+  cameraShakeX: number;
+  cameraShakeY: number;
   /** Subtle optic/visor pulse intensity [0..1] */
   opticPulse: number;
   /** Gaze look-offset [-1..1] */
   gazeX: number;
   gazeY: number;
-  /** Transient excitement glow [0..1] for pet/skill/evolve */
+  /** Transient excitement glow [0..1] */
   actionGlow: number;
-}
-
-export interface SliceDeformation {
-  dx: number;
-  dy: number;
-  scaleX: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -407,58 +466,62 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /**
  * Deterministic organic blink curve. Returns 0 when eyes are open and rises
- * smoothly to 1 for a crisp ~160ms blink (with occasional natural double-blinks).
+ * smoothly to 1 for a crisp ~170ms blink (with occasional natural double-blinks),
+ * soft sleepy squinting during rest/yawn, and fierce open glare during roar.
  */
 export function computeBlinkFactor(
   timeSec: number,
   intervalSec: number,
   action: LivingActionState,
   mood: CompanionMood,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  yawnIntensity = 0
 ): number {
   if (reducedMotion) return 0;
+  if (action === 'roar') {
+    return 0;
+  }
   if (action === 'rest') {
-    // Soft half-closed sleepy eyelids during rest
-    return 0.78 + 0.12 * Math.sin(timeSec * 1.4);
+    return 0.8 + 0.12 * Math.sin(timeSec * 1.4);
   }
   if (action === 'pet') {
-    // Happy gentle squint while being petted
-    return 0.65;
+    return 0.68;
+  }
+  if (action === 'yawn' || yawnIntensity > 0.12) {
+    return clamp(0.18 + yawnIntensity * 0.72, 0, 0.92);
   }
 
   const safeInterval = Math.max(1.8, intervalSec);
   const cycleIndex = Math.floor(timeSec / safeInterval);
   const localT = timeSec - cycleIndex * safeInterval;
   const blinkDuration = mood === 'sleepy' ? 0.24 : 0.17;
-  const blinkStart = safeInterval * 0.62;
+  const blinkStart = safeInterval * 0.58;
 
   const evalPulse = (start: number, dur: number) => {
     if (localT < start || localT > start + dur) return 0;
     const u = (localT - start) / dur;
-    // Fast close, slightly gentler open
     return u < 0.42 ? smoothstep(0, 0.42, u) : 1 - smoothstep(0.42, 1, u);
   };
 
   let factor = evalPulse(blinkStart, blinkDuration);
-  // Every 4th cycle, add a realistic quick double-blink
-  if (cycleIndex % 4 === 2) {
-    factor = Math.max(factor, evalPulse(blinkStart + blinkDuration + 0.11, blinkDuration * 0.9));
+  if (cycleIndex % 3 === 1) {
+    factor = Math.max(factor, evalPulse(blinkStart + blinkDuration + 0.1, blinkDuration * 0.88));
   }
   return clamp(factor, 0, 1);
 }
 
 /**
- * Computes full organic pose parameters for the current animation frame.
- * Pure, deterministic, and strictly bounded so the character feels alive without jitter.
+ * Computes full, distortion-free, fluid character pose for the current frame.
+ * Zero horizontal/vertical slice stretching; moves as one cohesive character across the stage.
  */
 export function computeLivingPose(params: {
   companionId: CompanionId;
   timeSec: number;
   action: LivingActionState;
-  actionProgress: number; // 0..1 while an action is playing, 0 when idle
+  actionProgress: number;
   mood: CompanionMood;
-  pointerX: number; // -1..1
-  pointerY: number; // -1..1
+  pointerX: number;
+  pointerY: number;
   reducedMotion: boolean;
 }): LivingPose {
   const {
@@ -476,12 +539,29 @@ export function computeLivingPose(params: {
   if (reducedMotion) {
     return {
       breathCycle: 0,
+      walkX: 0,
+      walkY: 0,
+      uniformScale: 1,
+      bodyTiltRad: 0,
       bodyLiftY: 0,
       chestExpandX: 0,
       headShiftX: 0,
       headShiftY: 0,
       headTiltRad: 0,
       blinkFactor: 0,
+      roarIntensity: 0,
+      yawnIntensity: 0,
+      walkActivity: 0,
+      walkPhase: 0,
+      leftLegLiftY: 0,
+      leftLegSwingX: 0,
+      leftLegRotRad: 0,
+      rightLegLiftY: 0,
+      rightLegSwingX: 0,
+      rightLegRotRad: 0,
+      jawOpenNorm: 0,
+      cameraShakeX: 0,
+      cameraShakeY: 0,
       opticPulse: 0.35,
       gazeX: 0,
       gazeY: 0,
@@ -490,85 +570,228 @@ export function computeLivingPose(params: {
   }
 
   const moodTempo =
-    mood === 'energized' ? 1.18 : mood === 'sleepy' ? 0.72 : mood === 'focused' ? 0.95 : 1.0;
-
+    mood === 'energized' ? 1.2 : mood === 'sleepy' ? 0.74 : mood === 'focused' ? 0.98 : 1.04;
   const breathPhase = (timeSec * moodTempo * Math.PI * 2) / rig.breathPeriodSec;
   const breathCycle = Math.sin(breathPhase);
-  // Subtle secondary harmonic makes inhale/exhale feel biological instead of robotic sine
-  const breathOrganic = breathCycle * 0.82 + Math.sin(breathPhase * 2 - 0.6) * 0.18;
+  const breathOrganic = breathCycle * 0.82 + Math.sin(breathPhase * 2 - 0.5) * 0.18;
 
   const swayPhase = (timeSec * Math.PI * 2) / rig.swayPeriodSec;
-  const idleSwayX = Math.sin(swayPhase) * rig.swayAmpX + Math.sin(swayPhase * 0.5 + 1.1) * (rig.swayAmpX * 0.35);
+  const gentleTilt = Math.sin(swayPhase) * 0.024 + Math.sin(swayPhase * 0.5 + 1.1) * 0.009;
 
-  const gazeX = clamp(pointerX, -1, 1);
-  const gazeY = clamp(pointerY, -1, 1);
+  // Front-loaded autonomous 12.0s life cycle so walking, yawning, roaring, and blinking
+  // visibly happen on stage without requiring any command buttons.
+  const lifePeriod = 12.0;
+  const lifeT = ((timeSec % lifePeriod) + lifePeriod) % lifePeriod;
 
-  const p = clamp(actionProgress, 0, 1);
-  const envelope = Math.sin(p * Math.PI); // Smoothly enters & exits 0 -> 1 -> 0
-
-  let actionLiftY = 0;
-  let actionShiftX = 0;
-  let actionChestScale = 0;
-  let actionTilt = 0;
+  let walkX = 0;
+  let walkY = -breathOrganic * rig.breathAmpY;
+  let uniformScale = 1 + breathOrganic * rig.breathAmpScale;
+  let bodyTiltRad = gentleTilt;
+  let roarIntensity = 0;
+  let yawnIntensity = 0;
+  let walkActivity = 0;
+  let cameraShakeX = 0;
+  let cameraShakeY = 0;
   let actionGlow = 0;
 
-  if (action === 'pet') {
-    actionLiftY = -0.011 * Math.sin(p * Math.PI * 2) * envelope;
-    actionShiftX = Math.sin(p * Math.PI * 3) * 0.012 * envelope;
-    actionTilt = Math.sin(p * Math.PI * 2) * 0.045 * envelope;
-    actionGlow = 0.55 * envelope;
-  } else if (action === 'feed') {
-    // Happy rhythmic munch bounce
-    actionLiftY = -Math.abs(Math.sin(p * Math.PI * 3)) * 0.022 * (1 - p * 0.35);
-    actionChestScale = 0.022 * Math.sin(p * Math.PI * 3) * envelope;
-    actionGlow = 0.4 * envelope;
-  } else if (action === 'play') {
-    // Energetic sparring hop & lean
-    actionLiftY = -Math.abs(Math.sin(p * Math.PI * 2)) * 0.032;
-    actionShiftX = Math.sin(p * Math.PI * 2) * 0.018;
-    actionTilt = Math.sin(p * Math.PI * 2) * 0.055;
-    actionGlow = 0.5 * envelope;
-  } else if (action === 'rest') {
-    // Deep calm exhale slump
-    actionLiftY = 0.01 * envelope;
-    actionChestScale = -0.008 * envelope;
-  } else if (action === 'skill') {
-    // Focused tactical surge
-    actionLiftY = -0.02 * envelope;
-    actionChestScale = 0.018 * envelope;
+  const p = clamp(actionProgress, 0, 1);
+  const envelope = Math.sin(p * Math.PI);
+
+  if (action === 'idle') {
+    // 0.2s .. 4.6s: Active patrol walk across the open stage with true bipedal stride
+    if (lifeT >= 0.2 && lifeT <= 4.6) {
+      const u = (lifeT - 0.2) / 4.4; // 0 -> 1
+      const moveWeight = Math.sin(u * Math.PI);
+      const pace = Math.sin(u * Math.PI * 2); // walks right, walks left, returns smoothly to center
+      walkX = pace * rig.roamSpanX * moveWeight;
+      const stride = Math.sin(timeSec * rig.walkCadenceHz * Math.PI * 2);
+      const strideAbs = Math.abs(stride);
+      walkY += -strideAbs * 0.022 * moveWeight;
+      bodyTiltRad = stride * 0.045 * moveWeight;
+      uniformScale += 0.012 * moveWeight;
+      walkActivity = clamp(moveWeight * 0.96, 0, 1);
+    }
+
+    // 4.8s .. 7.2s: Deep stretch & visible jaw-dropping yawn
+    if (lifeT >= 4.8 && lifeT <= 7.2) {
+      const yu = (lifeT - 4.8) / 2.4;
+      yawnIntensity = Math.sin(yu * Math.PI) * (mood === 'energized' ? 0.88 : 1.0);
+      walkY += -0.016 * yawnIntensity;
+      bodyTiltRad += -0.048 * yawnIntensity;
+      uniformScale += 0.02 * yawnIntensity;
+    }
+
+    // 7.4s .. 9.6s: Fierce sonic battle roar with crouch anticipation, jaw flare, & shockwaves
+    if (lifeT >= 7.4 && lifeT <= 9.6) {
+      const ru = (lifeT - 7.4) / 2.2;
+      if (ru < 0.22) {
+        const cu = ru / 0.22;
+        walkY += 0.018 * Math.sin(cu * Math.PI * 0.5);
+        bodyTiltRad += 0.042 * cu;
+        uniformScale -= 0.016 * cu;
+        actionGlow = 0.28 * cu;
+      } else {
+        const pu = (ru - 0.22) / 0.78;
+        const arch = Math.sin(pu * Math.PI);
+        const moodScale = mood === 'sleepy' ? 0.85 : 1.0;
+        roarIntensity = clamp(arch * 1.08 * moodScale, 0, 1);
+        walkY += -0.028 * arch;
+        bodyTiltRad += -0.068 * arch;
+        uniformScale += 0.042 * arch;
+        actionGlow = 0.86 * roarIntensity;
+        cameraShakeX = Math.sin(timeSec * 52) * 0.0065 * roarIntensity;
+        cameraShakeY = Math.cos(timeSec * 47) * 0.005 * roarIntensity;
+      }
+    }
+  } else if (action === 'walk') {
+    const stride = Math.sin(p * Math.PI * 7);
+    const strideAbs = Math.abs(stride);
+    walkX = Math.sin(p * Math.PI * 2) * (rig.roamSpanX * 1.15) * envelope;
+    walkY += -strideAbs * 0.028 * envelope;
+    bodyTiltRad = stride * 0.055 * envelope;
+    uniformScale += 0.012 * Math.sin(p * Math.PI);
+    walkActivity = envelope;
+  } else if (action === 'roar') {
+    if (p < 0.22) {
+      const u = p / 0.22;
+      walkY += 0.022 * Math.sin(u * Math.PI * 0.5);
+      bodyTiltRad = 0.045 * u;
+      uniformScale -= 0.018 * u;
+      actionGlow = 0.35 * u;
+    } else if (p < 0.78) {
+      const u = (p - 0.22) / 0.56;
+      const arch = Math.sin(u * Math.PI);
+      roarIntensity = clamp(arch * 1.1, 0, 1);
+      walkY += -0.032 * arch;
+      bodyTiltRad = -0.075 * arch;
+      uniformScale += 0.048 * arch;
+      actionGlow = 0.92 * arch;
+      cameraShakeX = Math.sin(timeSec * 52) * 0.0085 * roarIntensity;
+      cameraShakeY = Math.cos(timeSec * 47) * 0.0065 * roarIntensity;
+    } else {
+      const u = (p - 0.78) / 0.22;
+      walkY += -0.008 * (1 - u);
+      bodyTiltRad = -0.02 * (1 - u);
+      uniformScale += 0.01 * (1 - u);
+      actionGlow = 0.25 * (1 - u);
+    }
+  } else if (action === 'yawn') {
+    const stretch = Math.sin(p * Math.PI);
+    yawnIntensity = stretch;
+    walkY += -0.018 * stretch;
+    bodyTiltRad = -0.052 * stretch;
+    uniformScale += 0.022 * stretch;
+  } else if (action === 'pet') {
+    walkY += -0.016 * Math.abs(Math.sin(p * Math.PI * 2)) * envelope;
+    walkX = Math.sin(p * Math.PI * 2) * 0.022 * envelope;
+    bodyTiltRad = Math.sin(p * Math.PI * 3) * 0.065 * envelope;
+    uniformScale += 0.018 * envelope;
     actionGlow = 0.72 * envelope;
+  } else if (action === 'feed') {
+    walkY += -Math.abs(Math.sin(p * Math.PI * 4)) * 0.032 * envelope;
+    bodyTiltRad = Math.sin(p * Math.PI * 2) * 0.048 * envelope;
+    uniformScale += 0.024 * Math.sin(p * Math.PI * 3) * envelope;
+    actionGlow = 0.56 * envelope;
+  } else if (action === 'play') {
+    const hop = Math.abs(Math.sin(p * Math.PI * 2.5));
+    walkY += -hop * 0.052;
+    walkX = Math.sin(p * Math.PI * 2) * 0.14 * envelope;
+    bodyTiltRad = Math.sin(p * Math.PI * 2.5) * 0.095;
+    uniformScale += 0.026 * hop;
+    walkActivity = 0.85 * envelope;
+    actionGlow = 0.72 * envelope;
+  } else if (action === 'rest') {
+    walkY += 0.016 * envelope + 0.005 * Math.sin(timeSec * 1.4);
+    bodyTiltRad = 0.032 * envelope;
+    uniformScale -= 0.014 * envelope;
+  } else if (action === 'skill') {
+    walkY += -0.028 * envelope;
+    bodyTiltRad = -0.038 * Math.sin(p * Math.PI * 2) * envelope;
+    uniformScale += 0.028 * envelope;
+    actionGlow = 0.88 * envelope;
   } else if (action === 'evolve') {
-    // Dramatic power rise
-    actionLiftY = -0.028 * envelope;
-    actionChestScale = 0.028 * envelope;
-    actionGlow = 0.95 * envelope;
+    if (p < 0.16) {
+      const u = p / 0.16;
+      walkY += 0.016 * Math.sin(u * Math.PI * 0.5);
+      uniformScale -= 0.016 * u;
+      actionGlow = 0.45 * u;
+    } else if (p < 0.56) {
+      const u = (p - 0.16) / 0.4;
+      const arch = Math.sin(u * Math.PI);
+      roarIntensity = arch * 0.85;
+      walkY += -0.055 * arch;
+      uniformScale += 0.05 * arch;
+      bodyTiltRad = Math.sin(u * Math.PI * 2) * 0.045 * arch;
+      actionGlow = 0.45 + 0.55 * Math.sin(u * Math.PI * 0.5);
+    } else {
+      const u = (p - 0.56) / 0.44;
+      const decay = Math.exp(-u * 3.8);
+      walkY += -0.015 * Math.cos(u * Math.PI * 2.5) * decay;
+      uniformScale += 0.016 * decay;
+      actionGlow = (1 - u) * 0.82;
+    }
   }
 
-  const bodyLiftY = -breathOrganic * rig.breathAmpY + actionLiftY;
-  const chestExpandX = breathOrganic * rig.breathAmpScaleX + actionChestScale;
-  const headShiftX = idleSwayX + gazeX * 0.014 + actionShiftX;
-  const headShiftY =
-    bodyLiftY - Math.sin(breathPhase - 0.55) * rig.crestLagY + gazeY * 0.007;
-  const headTiltRad = idleSwayX * 1.9 + gazeX * 0.024 + actionTilt;
+  // Subtle natural gaze glances when cursor isn't hovering
+  const autoLookX = Math.sin(timeSec * 0.78) * 0.36 + Math.sin(timeSec * 1.65 + 0.8) * 0.16;
+  const autoLookY = Math.cos(timeSec * 0.56 + 0.4) * 0.22;
+  const gazeX = clamp(pointerX * 0.92 + autoLookX * (1 - Math.min(1, Math.abs(pointerX) * 1.2)), -1, 1);
+  const gazeY = clamp(pointerY * 0.92 + autoLookY * (1 - Math.min(1, Math.abs(pointerY) * 1.2)), -1, 1);
+
+  bodyTiltRad += gazeX * 0.032;
+  const headShiftX = walkX + gazeX * 0.01;
+  const headShiftY = walkY + gazeY * 0.006;
+
+  // Compute true opposing bipedal stride kinematics for left & right legs
+  const strideAngle = timeSec * rig.walkCadenceHz * Math.PI * 2;
+  const leftSwingRaw = Math.sin(strideAngle);
+  const rightSwingRaw = Math.sin(strideAngle + Math.PI);
+  const leftLegLiftY = Math.max(0, leftSwingRaw) * 0.028 * walkActivity;
+  const rightLegLiftY = Math.max(0, rightSwingRaw) * 0.028 * walkActivity;
+  const leftLegSwingX = leftSwingRaw * 0.022 * walkActivity;
+  const rightLegSwingX = rightSwingRaw * 0.022 * walkActivity;
+  const leftLegRotRad = -leftSwingRaw * 0.075 * walkActivity;
+  const rightLegRotRad = -rightSwingRaw * 0.075 * walkActivity;
+
+  const jawOpenNorm = clamp(Math.max(roarIntensity, yawnIntensity * 0.92), 0, 1);
 
   const blinkFactor = computeBlinkFactor(
     timeSec,
     rig.blinkIntervalSec,
-    action,
+    roarIntensity > 0.2 ? 'roar' : action,
     mood,
-    reducedMotion
+    reducedMotion,
+    yawnIntensity
   );
 
-  const opticPulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4 + (action !== 'idle' ? 1.2 : 0));
+  const opticPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.2 + (action !== 'idle' ? 1.4 : 0));
+  const walkPhase = (((timeSec * rig.walkCadenceHz) % 1) + 1) % 1;
 
   return {
     breathCycle: breathOrganic,
-    bodyLiftY,
-    chestExpandX,
+    walkX,
+    walkY,
+    uniformScale,
+    bodyTiltRad,
+    bodyLiftY: walkY,
+    chestExpandX: uniformScale - 1,
     headShiftX,
     headShiftY,
-    headTiltRad,
+    headTiltRad: bodyTiltRad,
     blinkFactor,
+    roarIntensity,
+    yawnIntensity,
+    walkActivity,
+    walkPhase,
+    leftLegLiftY,
+    leftLegSwingX,
+    leftLegRotRad,
+    rightLegLiftY,
+    rightLegSwingX,
+    rightLegRotRad,
+    jawOpenNorm,
+    cameraShakeX,
+    cameraShakeY,
     opticPulse,
     gazeX,
     gazeY,
@@ -576,47 +799,124 @@ export function computeLivingPose(params: {
   };
 }
 
-/**
- * Computes per-horizontal-slice deformation for a normalized vertical position yNorm [0..1].
- * Crucially, everything at or below `rig.pedestalY` returns exact zero displacement and
- * unit scale so feet & stone/metal pedestals remain solidly planted on the studio floor.
- */
-export function computeSliceDeformation(
-  yNorm: number,
-  rig: SpeciesLivingRig,
-  pose: LivingPose
-): SliceDeformation {
-  if (yNorm >= rig.pedestalY) {
-    return { dx: 0, dy: 0, scaleX: 1 };
-  }
-
-  // Smooth ground-to-torso ramp: 0 at pedestal, 1 at chest & above
-  const groundLiftWeight = smoothstep(rig.pedestalY, rig.chestY - 0.06, yNorm);
-
-  // Bell-shaped ribcage expansion peaking around chestY
-  const chestDist = (yNorm - rig.chestY) / 0.24;
-  const chestBell = Math.exp(-chestDist * chestDist) * smoothstep(rig.pedestalY, rig.pedestalY - 0.14, yNorm);
-
-  // Upper-body / head sway weight increasing toward crown & ears/antenna
-  const headWeight = smoothstep(rig.chestY + 0.14, rig.headY - 0.12, yNorm);
-
-  // Rotational shear contribution from micro head-tilt around chest pivot
-  const pivotDy = Math.max(0, rig.chestY - yNorm);
-  const tiltShiftX = Math.sin(pose.headTiltRad) * pivotDy * 0.45 * headWeight;
-
-  const dx = pose.headShiftX * headWeight + tiltShiftX;
-  const dy =
-    pose.bodyLiftY * groundLiftWeight +
-    (pose.headShiftY - pose.bodyLiftY) * headWeight;
-  const scaleX = 1 + pose.chestExpandX * chestBell;
-
-  return { dx, dy, scaleX };
+export interface TierLivingLandmarks {
+  headY: number;
+  hipY: number;
+  legPivotOffsetX: number;
+  facingDir: -1 | 0 | 1;
+  eyes: EyeLandmark[];
+  mouth: MouthLandmark;
+  optic?: CyberOpticLandmark;
+  visor?: VisorGlintLandmark;
 }
 
 /**
- * Maps a normalized landmark coordinate (e.g., an eye or visor center) through the
- * exact same slice deformation so eyelids, catchlights, and optic glints stay locked
- * pixel-for-pixel onto the moving portrait.
+ * Resolves anatomically calibrated eyes, mouth/jaw, optic, visor, and hip rig landmarks
+ * for any evolution stage / modelTier (`base`, `apex`, `kaiju`) using gotchiHeadAnchors.
+ */
+export function resolveTierLivingLandmarks(
+  companionId: CompanionId,
+  modelTier: GotchiModelTier = 'base'
+): TierLivingLandmarks {
+  const rig = SPECIES_LIVING_RIGS[companionId];
+  const anchor = getGotchiHeadAnchor(companionId, modelTier);
+  const hipY = rig.hipY ?? 0.685;
+  const legPivotOffsetX = rig.legPivotOffsetX ?? 0.09;
+
+  if (modelTier === 'base') {
+    return {
+      headY: rig.headY,
+      hipY,
+      legPivotOffsetX,
+      facingDir: anchor.facingDir,
+      eyes: rig.eyes,
+      mouth: rig.mouth,
+      optic: rig.optic,
+      visor: rig.visor,
+    };
+  }
+
+  const headY = clamp((anchor.crownY + anchor.visorY) * 0.5 / 400, 0.12, 0.55);
+  const visorCenterX = anchor.visorX / 400;
+  const visorCenterY = anchor.visorY / 400;
+  const visorW = anchor.visorW / 400;
+  const visorH = anchor.visorH / 400;
+  const tiltRad = (anchor.visorTiltDeg * Math.PI) / 180;
+  const eyeHalfDx = Math.max(0.024, visorW * 0.31) * Math.cos(tiltRad);
+  const eyeHalfDy = Math.max(0.024, visorW * 0.31) * Math.sin(tiltRad);
+  const lidColor = rig.eyes[0]?.lidColor ?? '#475569';
+  const catchlightColor = rig.eyes[0]?.catchlightColor ?? '#f8fafc';
+
+  const eyes: EyeLandmark[] = anchor.hasBuiltInShades
+    ? []
+    : [
+        {
+          x: clamp(visorCenterX - eyeHalfDx, 0.12, 0.88),
+          y: clamp(visorCenterY - eyeHalfDy, 0.08, 0.55),
+          rx: rig.eyes[0]?.rx ?? 0.02,
+          ry: rig.eyes[0]?.ry ?? 0.015,
+          lidColor,
+          catchlightColor,
+        },
+        {
+          x: clamp(visorCenterX + eyeHalfDx, 0.12, 0.88),
+          y: clamp(visorCenterY + eyeHalfDy, 0.08, 0.55),
+          rx: rig.eyes[1]?.rx ?? rig.eyes[0]?.rx ?? 0.02,
+          ry: rig.eyes[1]?.ry ?? rig.eyes[0]?.ry ?? 0.015,
+          lidColor,
+          catchlightColor,
+        },
+      ];
+
+  let mouthX = clamp(visorCenterX + anchor.facingDir * visorW * 0.28, 0.16, 0.84);
+  let mouthY = clamp(visorCenterY + Math.max(0.068, visorH * 1.65), 0.14, 0.62);
+
+  // Platygotchi foregroundPatch marks the exact beak/bill position in base/apex/kaiju artwork
+  if (companionId === 'platygotchi' && anchor.foregroundPatches?.[0]) {
+    const bill = anchor.foregroundPatches[0];
+    mouthX = clamp((anchor.visorX * 0.28 + bill.x * 0.72) / 400, 0.16, 0.84);
+    mouthY = clamp((bill.y + 14) / 400, 0.14, 0.62);
+  }
+
+  return {
+    headY,
+    hipY,
+    legPivotOffsetX,
+    facingDir: anchor.facingDir,
+    eyes,
+    mouth: {
+      x: mouthX,
+      y: mouthY,
+      w: rig.mouth.w,
+      h: rig.mouth.h,
+      interiorColor: rig.mouth.interiorColor,
+    },
+    optic:
+      anchor.opticX !== undefined && anchor.opticY !== undefined
+        ? {
+            x: anchor.opticX / 400,
+            y: anchor.opticY / 400,
+            r: rig.optic?.r ?? 0.032,
+            color: rig.optic?.color ?? '#f59e0b',
+          }
+        : undefined,
+    visor:
+      rig.visor || anchor.hasBuiltInShades
+        ? {
+            x: visorCenterX,
+            y: visorCenterY,
+            w: visorW,
+            h: visorH,
+            color: rig.visor?.color ?? rig.auraColor,
+          }
+        : undefined,
+  };
+}
+
+/**
+ * Maps a normalized landmark coordinate (xNorm, yNorm in [0..1]) through the exact
+ * rigid + uniform-scale + rotation transform used to render the Gotchi sprite.
+ * Guarantees 0% stretching and pixel-accurate alignment for eyes, eyelids, mouth, and optics.
  */
 export function transformLandmarkPoint(
   xNorm: number,
@@ -624,8 +924,17 @@ export function transformLandmarkPoint(
   rig: SpeciesLivingRig,
   pose: LivingPose
 ): { x: number; y: number } {
-  const def = computeSliceDeformation(yNorm, rig, pose);
-  const x = 0.5 + (xNorm - 0.5) * def.scaleX + def.dx;
-  const y = yNorm + def.dy;
-  return { x, y };
+  const px = 0.5;
+  const py = rig.pivotY;
+  const dx = (xNorm - px) * pose.uniformScale;
+  const dy = (yNorm - py) * pose.uniformScale;
+  const cos = Math.cos(pose.bodyTiltRad);
+  const sin = Math.sin(pose.bodyTiltRad);
+  const rx = dx * cos - dy * sin;
+  const ry = dx * sin + dy * cos;
+
+  return {
+    x: px + pose.walkX + rx,
+    y: py + pose.walkY + ry,
+  };
 }

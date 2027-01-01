@@ -263,6 +263,15 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
+function escapeXmlValue(value: string | number | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 export function formatCaptureExport(
   captures: CaptureRecord[],
   formats: ExportFormatSelection
@@ -278,6 +287,80 @@ export function formatCaptureExport(
       filename: 'captures_wireshark_filters.txt',
       formatLabel: 'Wireshark Display Filters',
       content: lines.join('\n\n') + '\n',
+    });
+  }
+
+  if (formats.kismetNetxml) {
+    const startIso = new Date().toUTCString();
+    const networkBlocks = captures
+      .map((c, idx) => {
+        const bssid = c.bssid || `02:50:4C:${String((idx >> 8) & 0xff).padStart(2, '0')}:${String(idx & 0xff).padStart(2, '0')}:01`;
+        const essid = c.ssid || c.filename.replace(/\.(pcapng|pcap|cap)$/i, '');
+        const ch = c.channel ?? 6;
+        const rssi = c.rssiDbm ?? -54;
+        const mhz = c.frequency.includes('5.') ? 5180 : c.frequency.includes('6.') ? 5975 : 2437;
+        return [
+          `  <wireless-network number="${idx + 1}" type="infrastructure" first-time="${escapeXmlValue(c.timestamp)}" last-time="${escapeXmlValue(c.timestamp)}">`,
+          `    <SSID first-time="${escapeXmlValue(c.timestamp)}" last-time="${escapeXmlValue(c.timestamp)}">`,
+          `      <type>Beacon</type>`,
+          `      <essid cloaked="false">${escapeXmlValue(essid)}</essid>`,
+          `      <encryption>${c.protocol === 'Wi-Fi' ? 'WPA+PSK' : escapeXmlValue(c.protocol)}</encryption>`,
+          `    </SSID>`,
+          `    <BSSID>${escapeXmlValue(bssid.toUpperCase())}</BSSID>`,
+          `    <manuf>${escapeXmlValue(c.sourceLabel)}</manuf>`,
+          `    <channel>${ch}</channel>`,
+          `    <freqmhz>${mhz} 0</freqmhz>`,
+          `    <packets>`,
+          `      <total>${Math.max(1, Math.round(c.sizeBytes / 64))}</total>`,
+          `      <data>${c.handshakeCount ?? 0}</data>`,
+          `    </packets>`,
+          `    <snr-info>`,
+          `      <last_signal_dbm>${rssi}</last_signal_dbm>`,
+          `      <max_signal_dbm>${rssi}</max_signal_dbm>`,
+          `    </snr-info>`,
+          `    <bsstimestamp>${escapeXmlValue(c.timestamp)}</bsstimestamp>`,
+          `  </wireless-network>`,
+        ].join('\n');
+      })
+      .join('\n');
+
+    outputs.push({
+      filename: 'captures_kismet.netxml',
+      formatLabel: 'Kismet NetXML (.netxml)',
+      content:
+        `<?xml version="1.0" encoding="ISO-8859-1"?>\n` +
+        `<!DOCTYPE detection-run SYSTEM "http://kismetwireless.net/kismet-3.1.0.dtd">\n` +
+        `<detection-run kismet-version="PlatyPi-OS-1.1" start-time="${escapeXmlValue(startIso)}">\n` +
+        `${networkBlocks}\n` +
+        `</detection-run>\n`,
+    });
+  }
+
+  if (formats.wigleCsv) {
+    const preHeader =
+      'WigleWifi-1.4,appRelease=PlatyPiOS1.1,model=Platygotchi,release=1.1,device=PlatyPi-Node,display=Web,board=Pi5,brand=PlatyPi';
+    const colHeader =
+      'MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,Type';
+    const rows = captures.map((c, idx) => {
+      const mac = (c.bssid || `02:50:4C:00:${String(idx & 0xff).padStart(2, '0')}:01`).toUpperCase();
+      const ssid = c.ssid || c.filename.replace(/\.(pcapng|pcap|cap)$/i, '');
+      const auth =
+        c.protocol === 'BLE'
+          ? '[BLE]'
+          : c.protocol === 'Wi-Fi'
+          ? '[WPA2-PSK-CCMP][ESS]'
+          : `[${c.protocol}]`;
+      const ch = c.channel ?? (c.protocol === 'BLE' ? 37 : 6);
+      const rssi = c.rssiDbm ?? -56;
+      const type = c.protocol === 'BLE' ? 'BLE' : 'WIFI';
+      return [mac, ssid, auth, c.timestamp, ch, rssi, '0.000000', '0.000000', '0', '0', type]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+    outputs.push({
+      filename: 'captures_wigle.wigle.csv',
+      formatLabel: 'WiGLE Wardrive CSV (.wigle.csv)',
+      content: [preHeader, colHeader, ...rows].join('\n') + '\n',
     });
   }
 
@@ -314,12 +397,12 @@ export function formatCaptureExport(
   if (formats.studyReport) {
     const sections = captures.map(
       (c) =>
-        `## ${c.filename}\n- Folder: \`${c.folder}\`\n- Protocol: ${c.protocol} (${c.frequency})\n- Source: ${c.sourceLabel}\n- Frame: \`${c.framePreview}\`\n- Filter: \`${c.wiresharkFilter}\`\n- Notes: ${c.educationalNotes}`
+        `## ${c.filename}\n- Folder: \`${c.folder}\`\n- Protocol: ${c.protocol} (${c.frequency})\n- Source: ${c.sourceLabel}\n- Handshakes: ${c.handshakeCount ?? 0}\n- Frame: \`${c.framePreview}\`\n- Filter: \`${c.wiresharkFilter}\`\n- Notes: ${c.educationalNotes}`
     );
     outputs.push({
       filename: 'captures_study_report.md',
-      formatLabel: 'Markdown Study Report',
-      content: `# PlatyPi Captures Study Report\n\n${sections.join('\n\n')}\n`,
+      formatLabel: 'Pentest Findings Report (.md)',
+      content: `# PlatyPi Captures & Pentest Audit Report\n\n${sections.join('\n\n')}\n`,
     });
   }
 

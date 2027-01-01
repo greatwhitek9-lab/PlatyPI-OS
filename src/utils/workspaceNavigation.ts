@@ -43,6 +43,7 @@ export interface CoreWorkspaceSpec {
   id: WorkspaceId;
   label: string;
   mobileLabel: string;
+  description: string;
   defaultTab: NavTabId;
   subTabs: WorkspaceSubTabSpec[];
 }
@@ -52,6 +53,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'cockpit',
     label: 'Cockpit',
     mobileLabel: 'Cockpit',
+    description: '3D Gotchis, evolutions, gear & scripts',
     defaultTab: 'studio',
     subTabs: [
       { id: 'studio', label: 'Overview', shortLabel: 'Overview' },
@@ -63,6 +65,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'recon',
     label: 'Recon & RF',
     mobileLabel: 'Recon',
+    description: 'Radar, pcaps, Koalagotchi BLE & audio',
     defaultTab: 'radar',
     subTabs: [
       { id: 'radar', label: 'Radar Skymap', shortLabel: 'Radar' },
@@ -75,6 +78,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'tools',
     label: 'Tools & CLI',
     mobileLabel: 'Tools',
+    description: 'GitHub arsenal, Kali CLI, drivers & bounty',
     defaultTab: 'tools',
     subTabs: [
       { id: 'tools', label: 'GitHub Tools', shortLabel: 'Tools' },
@@ -87,6 +91,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'defense',
     label: 'Defense & Net',
     mobileLabel: 'Defense',
+    description: 'Gatorgotchi monitor, squad modules & AP',
     defaultTab: 'defense',
     subTabs: [
       { id: 'defense', label: 'Defense Lab', shortLabel: 'Defense' },
@@ -98,6 +103,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'akademia',
     label: 'Akademia',
     mobileLabel: 'Akademia',
+    description: 'Training drills, versus arena & tutorials',
     defaultTab: 'akademia',
     subTabs: [
       { id: 'akademia', label: 'Training Hub', shortLabel: 'Training' },
@@ -109,6 +115,7 @@ export const CORE_WORKSPACES: CoreWorkspaceSpec[] = [
     id: 'device',
     label: 'Device & OS',
     mobileLabel: 'Device',
+    description: 'Pi 5 images, APK, settings & guide',
     defaultTab: 'flash-drive',
     subTabs: [
       { id: 'flash-drive', label: 'Pi 5 OS & APK', shortLabel: 'OS & APK' },

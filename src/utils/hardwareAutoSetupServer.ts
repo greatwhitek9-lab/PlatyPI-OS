@@ -16,17 +16,23 @@ import { verifyAndInstallDriverOnHost } from './driverManagerServer.ts';
 import {
   buildDriverInstallPlanForProfile,
   buildHardwareModeSetupScript,
+  buildWlanHelperTargets,
+  formatWindowsMonitorFailureMessage,
   getModeOption,
   HARDWARE_SETUP_PROFILES,
   isModeAvailableForProfile,
+  isWlanHelperOutputFailure,
   matchProfileInBusLines,
   matchWindowsNetAdapterForProfile,
+  normalizeWlanHelperGuid,
   parseHciconfigOutput,
   parseIwDevOutput,
+  parseNetshWlanInterfaces,
   parseWlanHelperModeOutput,
   resolveSetupProfileForItem,
   SAFE_HCI_REGEX,
   SAFE_IFACE_REGEX,
+  SAFE_WIN_IFACE_REGEX,
   type HardwareAutoSetupResult,
   type HardwareSetupStep,
 } from './hardwareAutoSetupEngine.ts';
@@ -127,9 +133,6 @@ interface WindowsNetAdapterInfo {
   PnPDeviceID?: string;
   InterfaceGuid?: string;
 }
-
-const SAFE_WIN_IFACE_REGEX = /^[a-zA-Z0-9 _()-]{1,64}$/;
-const SAFE_WIN_GUID_REGEX = /^\{[0-9a-fA-F-]{36}\}$/;
 
 let cachedWinAdminStatus: boolean | null = null;
 async function checkHostElevated(): Promise<boolean> {
@@ -232,25 +235,72 @@ async function findWindowsWlanHelper(): Promise<string | null> {
   return null;
 }
 
+async function queryNetshWlanInterfaces(): Promise<Array<{ name: string; guid: string; description: string }>> {
+  if (process.platform !== 'win32') return [];
+  const res = await runSafeCommand('netsh', ['wlan', 'show', 'interfaces'], 3000);
+  if (!res.ok) return [];
+  return parseNetshWlanInterfaces(res.stdout);
+}
+
+async function resolveWindowsAdapterBareGuid(
+  adapterName: string,
+  adapterGuid?: string | null,
+  adapterDescription?: string | null
+): Promise<string | null> {
+  const fromDirect = normalizeWlanHelperGuid(adapterGuid);
+  if (fromDirect) return fromDirect;
+  const fromName = normalizeWlanHelperGuid(adapterName);
+  if (fromName) return fromName;
+
+  const netshList = await queryNetshWlanInterfaces();
+  const targetLower = adapterName.trim().toLowerCase();
+  const descLower = String(adapterDescription ?? '').trim().toLowerCase();
+  const exact = netshList.find((item) => item.name.trim().toLowerCase() === targetLower);
+  if (exact) return exact.guid;
+  if (descLower) {
+    const byDesc = netshList.find((item) => item.description.trim().toLowerCase() === descLower);
+    if (byDesc) return byDesc.guid;
+  }
+  return null;
+}
+
 async function runWindowsWlanHelper(
   helperPath: string,
   adapterName: string,
   adapterGuid: string | null | undefined,
   args: string[],
   timeoutMs = 3500
-): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  const targets: string[] = [];
-  if (adapterGuid && SAFE_WIN_GUID_REGEX.test(adapterGuid)) targets.push(adapterGuid);
-  if (SAFE_WIN_IFACE_REGEX.test(adapterName) && !targets.includes(adapterName)) targets.push(adapterName);
-  let lastRes = { ok: false, stdout: '', stderr: '' };
+): Promise<{ ok: boolean; stdout: string; stderr: string; targetUsed: string | null }> {
+  const targets = buildWlanHelperTargets(adapterName, adapterGuid);
+  let bestErr: { ok: boolean; stdout: string; stderr: string; targetUsed: string | null } = {
+    ok: false,
+    stdout: '',
+    stderr: '',
+    targetUsed: targets[0] ?? null,
+  };
+  let sawDriverResponse = false;
+
   for (const target of targets) {
     const res = await runSafeCommand(helperPath, [target, ...args], timeoutMs);
-    lastRes = res;
-    if (res.ok && (args[0] !== 'mode' || args.length > 1 || parseWlanHelperModeOutput(res.stdout))) {
-      return res;
+    const failedText = isWlanHelperOutputFailure(res.stdout, res.stderr);
+    const isModeQuery = args[0] === 'mode' && args.length === 1;
+    const validMode = !isModeQuery || Boolean(parseWlanHelperModeOutput(res.stdout));
+    if (res.ok && !failedText && validMode) {
+      return { ...res, targetUsed: target };
+    }
+
+    const combined = `${res.stderr} ${res.stdout}`;
+    const isGuidLookupError = /myguidfromstring/i.test(combined);
+    const isRealDriverError = !isGuidLookupError && /error\s*code\s*=|not\s+supported|access\s+is\s+denied/i.test(combined);
+
+    if (isRealDriverError) {
+      bestErr = { ...res, ok: false, targetUsed: target };
+      sawDriverResponse = true;
+    } else if (!sawDriverResponse) {
+      bestErr = { ...res, ok: false, targetUsed: target };
     }
   }
-  return lastRes;
+  return bestErr;
 }
 
 async function readVerifiedLinuxWifiMode(ifaceName: string): Promise<string | null> {
@@ -343,8 +393,12 @@ async function readVerifiedWindowsWifiMode(
   const helperPath = await findWindowsWlanHelper();
   const { netAdapters } = await queryWindowsUsbAndNetAdapters();
   const matched = netAdapters.find((a) => a.Name === adapterName);
-  const adapterGuid = matched?.InterfaceGuid ?? null;
-  if (helperPath && (SAFE_WIN_IFACE_REGEX.test(adapterName) || (adapterGuid && SAFE_WIN_GUID_REGEX.test(adapterGuid)))) {
+  const adapterGuid = await resolveWindowsAdapterBareGuid(
+    adapterName,
+    matched?.InterfaceGuid ?? null,
+    matched?.InterfaceDescription ?? null
+  );
+  if (helperPath && (SAFE_WIN_IFACE_REGEX.test(adapterName) || Boolean(adapterGuid))) {
     const modeRes = await runWindowsWlanHelper(helperPath, adapterName, adapterGuid, ['mode'], 3000);
     if (modeRes.ok) {
       const parsedMode = parseWlanHelperModeOutput(modeRes.stdout);
@@ -945,15 +999,21 @@ export async function detectAndConfigureHardwareItem(
               detail: `Verified "${interfaceName}" is active in monitor mode via Npcap.`,
             });
           } else {
-            const privBlocked = /access|denied|admin|priv/i.test(`${swRes.stderr} ${swRes.stdout}`);
+            const rawDetail = `${swRes.stderr} ${swRes.stdout}`.trim();
+            const privBlocked = /error\s*code\s*=\s*5\b|access|denied|admin|priv/i.test(rawDetail);
             needsElevation = !isElevated || privBlocked;
             steps.push({
               id: 'mode',
               label: 'Mode Setup',
               status: 'error',
-              detail: isElevated
-                ? `Windows driver for "${interfaceName}" stayed in ${after.mode} mode (${`${swRes.stderr} ${swRes.stdout}`.trim().slice(0, 140) || 'NDIS driver refused monitor mode — ensure Npcap raw 802.11 support is enabled or use WSL2 usbipd-win'}).`
-                : `Administrator rights required to switch "${interfaceName}" into monitor mode (${`${swRes.stderr} ${swRes.stdout}`.trim().slice(0, 140) || 'relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt'}).`,
+              detail: formatWindowsMonitorFailureMessage({
+                interfaceName,
+                afterMode: after.mode,
+                adapterGuid: before.adapterGuid,
+                chipset: profile.chipset,
+                detail: rawDetail,
+                isElevated,
+              }),
             });
           }
         }
@@ -1595,9 +1655,21 @@ export async function tuneWifiChannelOnHost(rawInput: {
       };
     }
 
-    const guidMatch = /(\{[0-9a-fA-F-]{36}\})/.exec(interfaceId);
-    const cleanedName = guidMatch ? guidMatch[1] : interfaceId;
-    const res = await runWindowsWlanHelper(helper, cleanedName, guidMatch?.[1] ?? null, [
+    const embeddedGuidMatch = /(\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?)/.exec(interfaceId);
+    let bareGuid = normalizeWlanHelperGuid(embeddedGuidMatch?.[1] ?? null);
+    if (!bareGuid) {
+      const { netAdapters } = await queryWindowsUsbAndNetAdapters();
+      const matched = netAdapters.find(
+        (a) => String(a.Name ?? '').trim().toLowerCase() === interfaceId.trim().toLowerCase()
+      );
+      bareGuid = await resolveWindowsAdapterBareGuid(
+        interfaceId,
+        matched?.InterfaceGuid ?? null,
+        matched?.InterfaceDescription ?? null
+      );
+    }
+    const displayTarget = bareGuid || interfaceId;
+    const res = await runWindowsWlanHelper(helper, interfaceId, bareGuid, [
       'channel',
       String(channel),
     ]);
@@ -1609,7 +1681,7 @@ export async function tuneWifiChannelOnHost(rawInput: {
         channel,
         band,
         frequencyMhz,
-        command: `wlanhelper "${cleanedName}" channel ${channel}`,
+        command: `wlanhelper ${res.targetUsed ?? displayTarget} channel ${channel}`,
         needsElevation: false,
         message: `Tuned ${interfaceId} to Ch ${channel} (${band} GHz · ${frequencyMhz} MHz).`,
       };
@@ -1622,7 +1694,7 @@ export async function tuneWifiChannelOnHost(rawInput: {
       channel,
       band,
       frequencyMhz,
-      command: `wlanhelper "${cleanedName}" channel ${channel}`,
+      command: `wlanhelper ${res.targetUsed ?? displayTarget} channel ${channel}`,
       needsElevation: false,
       message:
         detailWin ||
@@ -1642,4 +1714,461 @@ export async function tuneWifiChannelOnHost(rawInput: {
     message: `Channel tuning is only supported on Linux or Windows hosts (detected ${process.platform}).`,
   };
 }
+
+export interface HostWirelessInterface {
+  name: string;
+  description: string;
+  guid: string | null;
+  currentMode: 'managed' | 'monitor' | 'promiscuous' | 'unknown';
+  status: string;
+  platform: NodeJS.Platform;
+  phy?: string;
+}
+
+export interface WifiModeSwitchResult {
+  ok: boolean;
+  statusCode: number;
+  interfaceName: string;
+  adapterGuid: string | null;
+  requestedMode: 'managed' | 'monitor';
+  verifiedMode: 'managed' | 'monitor' | 'promiscuous' | 'unknown';
+  command: string | null;
+  needsElevation: boolean;
+  isElevated: boolean;
+  platform: NodeJS.Platform;
+  message: string;
+}
+
+function normalizeWirelessModeToken(
+  raw: string | null | undefined
+): 'managed' | 'monitor' | 'promiscuous' | 'unknown' {
+  const lower = String(raw ?? '').trim().toLowerCase();
+  if (lower === 'monitor') return 'monitor';
+  if (lower === 'managed' || lower === 'station' || lower === 'extsta' || lower === 'master') {
+    return 'managed';
+  }
+  if (lower === 'promiscuous' || lower === 'networkmonitor') return 'promiscuous';
+  return 'unknown';
+}
+
+export async function listHostWirelessInterfaces(): Promise<{
+  ok: boolean;
+  platform: NodeJS.Platform;
+  isElevated: boolean;
+  interfaces: HostWirelessInterface[];
+  toolAvailable: boolean;
+  note: string;
+}> {
+  const isElevated = await checkHostElevated();
+  const interfaces: HostWirelessInterface[] = [];
+
+  if (process.platform === 'linux') {
+    const iwBin = await findLinuxBin('iw');
+    if (iwBin) {
+      const iwRes = await runSafeCommand(iwBin, ['dev'], 3000);
+      if (iwRes.ok) {
+        for (const item of parseIwDevOutput(iwRes.stdout)) {
+          const prom = item.type === 'managed' && isLinuxIfacePromiscuous(item.name);
+          interfaces.push({
+            name: item.name,
+            description: `Linux cfg80211 wireless (${item.phy})`,
+            guid: null,
+            currentMode: prom ? 'promiscuous' : normalizeWirelessModeToken(item.type),
+            status: 'present',
+            platform: process.platform,
+            phy: item.phy,
+          });
+        }
+      }
+    }
+    if (interfaces.length === 0) {
+      for (const item of readLinuxSysfsWifiInterfaces()) {
+        interfaces.push({
+          name: item.name,
+          description: `Linux sysfs wireless (${item.phy})`,
+          guid: null,
+          currentMode: normalizeWirelessModeToken(item.type),
+          status: 'present',
+          platform: process.platform,
+          phy: item.phy,
+        });
+      }
+    }
+    return {
+      ok: true,
+      platform: process.platform,
+      isElevated,
+      interfaces,
+      toolAvailable: Boolean(iwBin),
+      note:
+        interfaces.length > 0
+          ? `Detected ${interfaces.length} Linux wireless interface${interfaces.length > 1 ? 's' : ''}.`
+          : iwBin
+          ? 'No wireless interfaces detected on this Linux host.'
+          : 'No wireless interfaces detected and "iw" utility was not found.',
+    };
+  }
+
+  if (process.platform === 'win32') {
+    const helperPath = await findWindowsWlanHelper();
+    const [{ netAdapters }, netshList] = await Promise.all([
+      queryWindowsUsbAndNetAdapters(),
+      queryNetshWlanInterfaces(),
+    ]);
+    const seen = new Set<string>();
+
+    for (const adapter of netAdapters) {
+      const name = String(adapter.Name ?? '').trim();
+      const desc = String(adapter.InterfaceDescription ?? '').trim();
+      const combined = `${name} ${desc}`.toLowerCase();
+      if (!name || !/(wi-?fi|wlan|wireless|802\.11|mediatek|mt79|ralink|atheros|realtek.*88|intel.*wi-?fi|panda|alfa|rz608)/.test(combined)) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const bareGuid = await resolveWindowsAdapterBareGuid(
+        name,
+        adapter.InterfaceGuid ?? null,
+        desc
+      );
+      const modeInfo = await readVerifiedWindowsWifiMode(name, adapter.Status);
+      interfaces.push({
+        name,
+        description: desc || 'Windows WLAN Adapter',
+        guid: bareGuid,
+        currentMode: normalizeWirelessModeToken(modeInfo.mode),
+        status: String(adapter.Status ?? 'Unknown'),
+        platform: process.platform,
+      });
+    }
+
+    for (const n of netshList) {
+      const key = n.name.trim().toLowerCase();
+      if (!n.name || seen.has(key)) continue;
+      seen.add(key);
+      const modeInfo = await readVerifiedWindowsWifiMode(n.name);
+      interfaces.push({
+        name: n.name,
+        description: n.description || 'Windows WLAN Adapter',
+        guid: n.guid,
+        currentMode: normalizeWirelessModeToken(modeInfo.mode),
+        status: 'Present',
+        platform: process.platform,
+      });
+    }
+
+    return {
+      ok: true,
+      platform: process.platform,
+      isElevated,
+      interfaces,
+      toolAvailable: Boolean(helperPath),
+      note: !helperPath
+        ? 'Npcap wlanhelper.exe was not found. Install Npcap with raw 802.11 support to switch Wi-Fi modes on Windows.'
+        : interfaces.length > 0
+        ? `Detected ${interfaces.length} Windows WLAN interface${interfaces.length > 1 ? 's' : ''}.`
+        : 'No Windows WLAN interfaces reported by Get-NetAdapter or netsh.',
+    };
+  }
+
+  return {
+    ok: true,
+    platform: process.platform,
+    isElevated,
+    interfaces: [],
+    toolAvailable: false,
+    note: `Direct managed/monitor toggling is supported on Linux and Windows hosts (detected ${process.platform}).`,
+  };
+}
+
+export async function switchHostWifiInterfaceMode(rawInput: {
+  interfaceName?: unknown;
+  targetMode?: unknown;
+  adapterGuid?: unknown;
+  chipset?: unknown;
+}): Promise<WifiModeSwitchResult> {
+  const iface = String(rawInput?.interfaceName ?? '').trim();
+  const modeRaw = String(rawInput?.targetMode ?? '').trim().toLowerCase();
+  const requestedMode: 'managed' | 'monitor' | null =
+    modeRaw === 'monitor' ? 'monitor' : modeRaw === 'managed' ? 'managed' : null;
+  const chipset = String(rawInput?.chipset ?? '').trim().slice(0, 80);
+  const isElevated = await checkHostElevated();
+
+  if (!requestedMode) {
+    return {
+      ok: false,
+      statusCode: 400,
+      interfaceName: iface,
+      adapterGuid: normalizeWlanHelperGuid(String(rawInput?.adapterGuid ?? '')),
+      requestedMode: 'managed',
+      verifiedMode: 'unknown',
+      command: null,
+      needsElevation: false,
+      isElevated,
+      platform: process.platform,
+      message: 'targetMode must be explicitly "managed" or "monitor".',
+    };
+  }
+
+  if (process.platform === 'linux') {
+    if (!iface || !SAFE_IFACE_REGEX.test(iface)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: 'unknown',
+        command: null,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: 'Select a valid Linux wireless interface name (e.g. wlan0, wlan1).',
+      };
+    }
+
+    const iwBin = await findLinuxBin('iw');
+    const ipBin = await findLinuxBin('ip');
+    const cmdPreview = `sudo ip link set ${iface} down && sudo iw dev ${iface} set type ${requestedMode} && sudo ip link set ${iface} up`;
+
+    if (!iwBin || !ipBin) {
+      return {
+        ok: false,
+        statusCode: 503,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: normalizeWirelessModeToken(await readVerifiedLinuxWifiMode(iface)),
+        command: cmdPreview,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: 'Missing required Linux utilities ("iw" and/or "ip") on this host.',
+      };
+    }
+
+    const beforeMode = await readVerifiedLinuxWifiMode(iface);
+    if (!beforeMode) {
+      return {
+        ok: false,
+        statusCode: 404,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: 'unknown',
+        command: cmdPreview,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: `Wireless interface "${iface}" was not found on this host.`,
+      };
+    }
+
+    if (!isElevated) {
+      return {
+        ok: false,
+        statusCode: 403,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: normalizeWirelessModeToken(beforeMode),
+        command: cmdPreview,
+        needsElevation: true,
+        isElevated: false,
+        platform: process.platform,
+        message: `Root privileges are required to switch "${iface}" to ${requestedMode} mode. Run: ${cmdPreview}`,
+      };
+    }
+
+    const nmcliBin = await findLinuxBin('nmcli');
+    if (nmcliBin) {
+      await runSafeCommand(
+        nmcliBin,
+        ['device', 'set', iface, 'managed', requestedMode === 'managed' ? 'yes' : 'no'],
+        3000
+      );
+    }
+
+    const downRes = await runSafeCommand(ipBin, ['link', 'set', iface, 'down'], 3500);
+    const setRes = await runSafeCommand(iwBin, ['dev', iface, 'set', 'type', requestedMode], 3500);
+    const upRes = await runSafeCommand(ipBin, ['link', 'set', iface, 'up'], 3500);
+    const afterMode = normalizeWirelessModeToken(await readVerifiedLinuxWifiMode(iface));
+
+    if (afterMode === requestedMode) {
+      return {
+        ok: true,
+        statusCode: 200,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: afterMode,
+        command: cmdPreview,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: `Verified "${iface}" switched into ${requestedMode} mode.`,
+      };
+    }
+
+    const detail = (setRes.stderr || downRes.stderr || upRes.stderr || setRes.stdout || '')
+      .trim()
+      .slice(0, 180);
+    return {
+      ok: false,
+      statusCode: 409,
+      interfaceName: iface,
+      adapterGuid: null,
+      requestedMode,
+      verifiedMode: afterMode,
+      command: cmdPreview,
+      needsElevation: false,
+      isElevated,
+      platform: process.platform,
+      message:
+        detail ||
+        `Driver on "${iface}" stayed in ${afterMode} mode instead of ${requestedMode} mode.`,
+    };
+  }
+
+  if (process.platform === 'win32') {
+    const safeName = SAFE_WIN_IFACE_REGEX.test(iface);
+    const directGuid = normalizeWlanHelperGuid(String(rawInput?.adapterGuid ?? '')) ?? normalizeWlanHelperGuid(iface);
+    if (!safeName && !directGuid) {
+      return {
+        ok: false,
+        statusCode: 400,
+        interfaceName: iface,
+        adapterGuid: null,
+        requestedMode,
+        verifiedMode: 'unknown',
+        command: null,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: 'Select a valid Windows WLAN interface name or GUID.',
+      };
+    }
+
+    const helperPath = await findWindowsWlanHelper();
+    let bareGuid = directGuid;
+    let desc = chipset;
+    if (!bareGuid) {
+      const { netAdapters } = await queryWindowsUsbAndNetAdapters();
+      const matched = netAdapters.find(
+        (a) => String(a.Name ?? '').trim().toLowerCase() === iface.toLowerCase()
+      );
+      if (matched) {
+        desc = desc || String(matched.InterfaceDescription ?? '');
+      }
+      bareGuid = await resolveWindowsAdapterBareGuid(
+        iface,
+        matched?.InterfaceGuid ?? null,
+        matched?.InterfaceDescription ?? null
+      );
+    }
+
+    const cmdTarget = bareGuid || iface;
+    const cmdPreview = `wlanhelper ${cmdTarget} mode ${requestedMode}`;
+
+    if (!helperPath) {
+      return {
+        ok: false,
+        statusCode: 503,
+        interfaceName: iface,
+        adapterGuid: bareGuid,
+        requestedMode,
+        verifiedMode: 'unknown',
+        command: cmdPreview,
+        needsElevation: !isElevated,
+        isElevated,
+        platform: process.platform,
+        message:
+          'Npcap wlanhelper.exe was not found. Install Npcap with raw 802.11 support to switch Wi-Fi modes on Windows.',
+      };
+    }
+
+    if (!isElevated) {
+      return {
+        ok: false,
+        statusCode: 403,
+        interfaceName: iface,
+        adapterGuid: bareGuid,
+        requestedMode,
+        verifiedMode: normalizeWirelessModeToken((await readVerifiedWindowsWifiMode(iface)).mode),
+        command: cmdPreview,
+        needsElevation: true,
+        isElevated: false,
+        platform: process.platform,
+        message: `Administrator privileges are required to switch "${iface}" to ${requestedMode} mode. Relaunch RUN-PLATYPI-LIVE.bat and accept the UAC prompt.`,
+      };
+    }
+
+    const switchRes = await runWindowsWlanHelper(helperPath, iface, bareGuid, [
+      'mode',
+      requestedMode,
+    ]);
+    const afterInfo = await readVerifiedWindowsWifiMode(iface);
+    const verifiedMode = normalizeWirelessModeToken(afterInfo.mode);
+
+    if (verifiedMode === requestedMode) {
+      return {
+        ok: true,
+        statusCode: 200,
+        interfaceName: iface,
+        adapterGuid: bareGuid,
+        requestedMode,
+        verifiedMode,
+        command: `wlanhelper ${switchRes.targetUsed ?? cmdTarget} mode ${requestedMode}`,
+        needsElevation: false,
+        isElevated,
+        platform: process.platform,
+        message: `Verified "${iface}"${bareGuid ? ` (${bareGuid})` : ''} switched into ${requestedMode} mode.`,
+      };
+    }
+
+    const detail = (switchRes.stderr || switchRes.stdout || '').trim().slice(0, 180);
+    const message =
+      requestedMode === 'monitor'
+        ? formatWindowsMonitorFailureMessage({
+            interfaceName: iface,
+            afterMode: verifiedMode,
+            adapterGuid: bareGuid,
+            chipset: desc || chipset,
+            detail,
+            isElevated,
+          })
+        : `Windows driver for "${iface}" stayed in ${verifiedMode} mode (${detail || 'unable to restore managed mode'}).`;
+
+    return {
+      ok: false,
+      statusCode: /error\s*code\s*=\s*5\b|access\s+is\s+denied/i.test(detail) ? 403 : 409,
+      interfaceName: iface,
+      adapterGuid: bareGuid,
+      requestedMode,
+      verifiedMode,
+      command: `wlanhelper ${switchRes.targetUsed ?? cmdTarget} mode ${requestedMode}`,
+      needsElevation: /error\s*code\s*=\s*5\b|access\s+is\s+denied/i.test(detail),
+      isElevated,
+      platform: process.platform,
+      message,
+    };
+  }
+
+  return {
+    ok: false,
+    statusCode: 501,
+    interfaceName: iface,
+    adapterGuid: null,
+    requestedMode,
+    verifiedMode: 'unknown',
+    command: null,
+    needsElevation: false,
+    isElevated,
+    platform: process.platform,
+    message: `Managed/monitor mode toggling is only supported on Linux or Windows hosts (detected ${process.platform}).`,
+  };
+}
+
 

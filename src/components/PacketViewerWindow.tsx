@@ -41,12 +41,12 @@ import {
   type PacketFilterMode,
   type PacketViewerOpenDetail,
   type UnifiedWifiMonitorView,
-} from '../utils/packetViewerEngine.ts';
+} from '../utils/packetViewerEngine';
 import {
   loadHardwareSetupStatuses,
   PLATYPI_HARDWARE_SETUP_CHANGED_EVENT,
   type HardwareAutoSetupResult,
-} from '../utils/hardwareAutoSetupEngine.ts';
+} from '../utils/hardwareAutoSetupEngine';
 import {
   buildRealBssidTallies,
   createDeauthAlertLogEntry,
@@ -61,7 +61,7 @@ import {
   type DeauthMonitorOpenDetail,
   type DeauthRatePoint,
   type RealDeauthFrameEvent,
-} from '../utils/deauthRealtimeEngine.ts';
+} from '../utils/deauthRealtimeEngine';
 import {
   advanceHopSequence,
   CHANNEL_HOP_PRESETS,
@@ -71,17 +71,18 @@ import {
   type ChannelHopPresetId,
   type WifiBandId,
   type WifiChannelTarget,
-} from '../utils/wifiChannelHopper.ts';
-import { downloadTextFile } from '../utils/browserDownload.ts';
-import { playSoundCue } from '../utils/soundEffectsEngine.ts';
-import type { CaptureRecord } from '../data/seedData.ts';
+} from '../utils/wifiChannelHopper';
+import { downloadTextFile } from '../utils/browserDownload';
+import { playSoundCue } from '../utils/soundEffectsEngine';
+import type { CaptureRecord } from '../data/seedData';
 import {
   buildCaptureDownloadSet,
   buildCaptureRecordFromMonitorBuffer,
+  encodeUint8ArrayToBase64,
   loadCapturesExportPrefs,
-} from '../utils/capturesFolderEngine.ts';
-import { UnifiedHandshakesTab } from './UnifiedHandshakesTab.tsx';
-import { UnifiedDeauthTab } from './UnifiedDeauthTab.tsx';
+} from '../utils/capturesFolderEngine';
+import { UnifiedHandshakesTab } from './UnifiedHandshakesTab';
+import { UnifiedDeauthTab } from './UnifiedDeauthTab';
 
 interface CaptureInterfaceOption {
   index: string;
@@ -1247,7 +1248,7 @@ export const PacketViewerWindow: React.FC<PacketViewerWindowProps> = ({
                   onClick={handleStopCapture}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs transition-colors whitespace-nowrap"
                 >
-                  <Square className="w-3 h-3" aria-hidden="true" />
+                  <Square className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Stop</span>
                 </button>
               )}
@@ -1275,7 +1276,7 @@ export const PacketViewerWindow: React.FC<PacketViewerWindowProps> = ({
                 data-testid="packet-download-pcap-btn"
                 disabled={packets.length === 0}
                 onClick={handleDownloadPcap}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#2B3748] bg-[#131C28] hover:bg-[#1C2A3B] disabled:opacity-40 text-slate-200 font-semibold text-xs whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#2B3748] bg-[#131C28] hover:bg-[#1C2A3B] disabled:opacity-45 text-slate-200 font-semibold text-xs whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
                 <span>Save .pcap</span>
@@ -1342,6 +1343,38 @@ export const PacketViewerWindow: React.FC<PacketViewerWindowProps> = ({
             onExportPcap={(bytes, filename, frameCount) => {
               triggerBinaryDownload(bytes, filename);
               setStatusMessage(`Exported ${frameCount}-frame handshake PCAP (${filename}).`);
+              setStatusTone('ok');
+            }}
+            onSaveHandshakeToCaptures={(bytes, filename, hs, frameCount) => {
+              if (!onSaveToCapturesFolder) return;
+              const safeName = (hs.ssid || hs.bssid || 'handshake')
+                .replace(/[^a-zA-Z0-9._-]/g, '_')
+                .slice(0, 32);
+              const b64 = encodeUint8ArrayToBase64(bytes);
+              const record: CaptureRecord = {
+                id: `cap-hs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                filename,
+                folder: '/captures/handshakes',
+                protocol: 'Wi-Fi',
+                dataKind: 'handshakes',
+                summary: `EAPOL 4-Way Handshake capture (${hs.ssid || hs.bssid} · STA ${hs.station}) · ${frameCount} frame(s)`,
+                timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                sizeBytes: bytes.length,
+                frequency: hs.channel ? `Ch ${hs.channel}` : '2.4 / 5 GHz',
+                sourceLabel: `Wi-Fi Handshake Monitor (${selectedIface || 'host'})`,
+                framePreview: `BSSID ${hs.bssid} ↔ STA ${hs.station}\nMessages: ${hs.messagesSeen.map((m) => `M${m}`).join(', ')}\nFrames: #${hs.frameNumbers.join(', #')}`,
+                wiresharkFilter: `eapol || wlan.bssid == ${hs.bssid.toLowerCase()}`,
+                educationalNotes: 'EAPOL 4-way handshake exchange extracted for Wireshark inspection.',
+                rawPcapBase64: b64,
+                handshakeCount: hs.messagesSeen.length,
+                ssid: hs.ssid ?? undefined,
+                bssid: hs.bssid,
+                channel: hs.channel ?? undefined,
+              };
+              const xp = onSaveToCapturesFolder(record, `handshake:${safeName}`);
+              setStatusMessage(
+                `Saved ${filename} to /captures/handshakes${xp > 0 ? ` (+${xp} XP)` : ''}.`
+              );
               setStatusTone('ok');
             }}
           />

@@ -551,6 +551,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
   const [idleSpeechIndex, setIdleSpeechIndex] = useState(0);
   const [evolutionBanner, setEvolutionBanner] = useState('');
   const [showEvolutionTrial, setShowEvolutionTrial] = useState(false);
+  const [evolutionBurstNonce, setEvolutionBurstNonce] = useState(0);
   const [requestedAcademyTab, setRequestedAcademyTab] = useState<{
     tab: 'bond' | 'squad' | 'ctf' | 'drills' | 'codex';
     nonce: number;
@@ -672,16 +673,18 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     return () => window.clearInterval(timer);
   }, [profile.idleLines.length, activeCompanion]);
 
-  // Detect Pokemon-style evolution surge when stage increases
+  // Detect evolution surge when stage increases and trigger particle burst + crossfade morph
   useEffect(() => {
     const previous = prevStageRef.current[activeCompanion];
     if (evolution.current.stage > previous) {
       prevStageRef.current[activeCompanion] = evolution.current.stage;
       setMotionState('evolve');
+      setEvolutionBurstNonce((n) => n + 1);
+      playSoundCue('evolution-unlock');
       setEvolutionBanner(
         `${profile.name} evolved into Stage ${evolution.current.stage}: ${evolution.current.title}!`
       );
-      const t = window.setTimeout(() => setMotionState('idle'), 1100);
+      const t = window.setTimeout(() => setMotionState('idle'), 2700);
       return () => window.clearTimeout(t);
     }
     prevStageRef.current[activeCompanion] = evolution.current.stage;
@@ -993,8 +996,13 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
     setQuickPrompt('');
   };
 
+  const evolutionTrialCharging = showEvolutionTrial && readiness.canEvolve && Boolean(readiness.nextStage);
   const stageGlowStyle =
-    evolution.current.stage >= 5
+    motionState === 'evolve'
+      ? 'shadow-[0_0_72px_-8px_rgba(230,92,46,0.7)] border-[#FDE68A]'
+      : evolutionTrialCharging
+      ? 'shadow-[0_0_52px_-10px_rgba(20,184,166,0.58)] border-[var(--cp-secondary)]'
+      : evolution.current.stage >= 5
       ? 'shadow-[0_0_55px_-12px_rgba(230,92,46,0.45)] border-[var(--cp-accent)]'
       : evolution.current.stage >= 3
       ? 'shadow-[0_0_40px_-14px_rgba(20,184,166,0.35)] border-[var(--cp-secondary)]'
@@ -1072,10 +1080,11 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
       {evolutionBanner && (
         <div
           role="status"
-          className="flex items-center justify-between gap-4 px-5 py-3.5 rounded-xl bg-[#E65C2E]/15 border border-[#E65C2E]/50 text-sm text-[#FDE68A]"
+          data-testid="evolution-banner"
+          className="animate-evo-banner-enter flex items-center justify-between gap-4 px-5 py-3.5 rounded-xl bg-[#E65C2E]/15 border border-[#E65C2E]/50 text-sm text-[#FDE68A]"
         >
           <span className="inline-flex items-center gap-2 font-semibold">
-            <Flame className="w-4 h-4 text-[#E65C2E]" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-[#FBBF24]" aria-hidden="true" />
             {evolutionBanner}
           </span>
           <button
@@ -1209,6 +1218,8 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   frameCapFps={pi5AvatarBudget.targetFps}
                   onPet={handlePetGotchi}
                   onHeadPoseTransform={handleHeadPoseTransform}
+                  evolutionTrialActive={evolutionTrialCharging}
+                  evolutionBurstNonce={evolutionBurstNonce}
                   onImageError={() =>
                     setImageErrorMap((prev) => ({ ...prev, [evolution.activeImage]: true }))
                   }
@@ -1219,6 +1230,17 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                   <p className="font-display font-semibold text-lg">{profile.name}</p>
                   <p className="text-xs text-slate-400 mt-1">{evolution.current.title}</p>
                 </div>
+              )}
+
+              {(evolutionTrialCharging || motionState === 'evolve') && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 rounded-none border-2 animate-evo-stage-ring ${
+                    motionState === 'evolve'
+                      ? 'border-[#FDE68A]/70'
+                      : 'border-[var(--cp-secondary)]/60'
+                  }`}
+                />
               )}
 
               <GotchiAvatarOverlay
@@ -1265,7 +1287,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               >
                 Expression: {activeAvatarState.expressionLabel} · {pi5AvatarBudget.targetFps} FPS
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   data-testid="avatar-quick-pat-btn"
@@ -1494,7 +1516,7 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
               {showEvolutionTrial && readiness.canEvolve && readiness.nextStage && (
                 <div
                   data-testid="evolution-trial-panel"
-                  className="rounded-lg bg-[#161E28] border border-[var(--cp-accent)]/60 p-3.5 space-y-2.5 text-xs"
+                  className="animate-evo-panel-enter rounded-lg bg-[#161E28] border border-[var(--cp-accent)]/60 p-3.5 space-y-2.5 text-xs"
                 >
                   <div className="font-semibold text-[#FDE68A]">
                     Stage {readiness.nextStage.stage} Evolution Trial Ready — {readiness.nextStage.title}
@@ -1509,7 +1531,9 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
                       type="button"
                       onClick={() => {
                         const evolved = onTriggerEvolution(activeCompanion);
-                        if (evolved) setShowEvolutionTrial(false);
+                        if (evolved) {
+                          setShowEvolutionTrial(false);
+                        }
                       }}
                       style={{
                         backgroundColor: 'var(--cp-accent)',

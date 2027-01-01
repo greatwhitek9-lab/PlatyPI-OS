@@ -1,0 +1,14 @@
+{
+  "autoExportOnCapture": false,
+  "formats": {
+    "wiresharkPcap": true,
+    "pcapng": true,
+    "aircrackCap": true,
+    "wiresharkFilter": true,
+    "kismetNetxml": true,
+    "wigleCsv": true,
+    "jsonLog": true,
+    "csvTable": true,
+    "studyReport": true
+  }
+}

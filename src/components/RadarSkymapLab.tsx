@@ -1610,6 +1610,28 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                       <dt className="text-[#8A9DB2]">Signature / Vendor</dt>
                       <dd className="text-[#CBD5E1] mt-0.5">{selectedEntity.contact.vendor}</dd>
                     </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Encryption Safety</dt>
+                      <dd
+                        className={`mt-0.5 font-semibold ${
+                          selectedEntity.contact.encryptionSafe ? 'text-[#4ADE80]' : 'text-[#F59E0B]'
+                        }`}
+                      >
+                        {selectedEntity.contact.encryptionSafe
+                          ? 'Protected (WPA2/WPA3 / Standard)'
+                          : 'Open / Review Recommended'}
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Position / Bearing</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">
+                        {selectedEntity.contact.hasRealCoordinates &&
+                        selectedEntity.contact.lat !== undefined &&
+                        selectedEntity.contact.lon !== undefined
+                          ? `${selectedEntity.contact.lat.toFixed(5)}, ${selectedEntity.contact.lon.toFixed(5)} · Az ${selectedEntity.contact.azimuthDeg}°`
+                          : `Omni RSSI ring · Elev ${selectedEntity.contact.elevationM} m`}
+                      </dd>
+                    </div>
                   </dl>
                 </div>
               )}
@@ -1645,6 +1667,26 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                       <dt className="text-[#8A9DB2]">Squawk &amp; Distance</dt>
                       <dd className="text-[#CBD5E1] mt-0.5">
                         {selectedEntity.contact.operatorOrSquadron}
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Vertical Rate / Link Band</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">
+                        {selectedEntity.contact.verticalRateFpm >= 0 ? '+' : ''}
+                        {selectedEntity.contact.verticalRateFpm} fpm · {selectedEntity.contact.linkBand}
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Live Coordinates</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">
+                        {selectedEntity.contact.lat !== undefined &&
+                        selectedEntity.contact.lon !== undefined
+                          ? `${selectedEntity.contact.lat.toFixed(4)}, ${selectedEntity.contact.lon.toFixed(4)}${
+                              selectedEntity.contact.actualDistanceM !== undefined
+                                ? ` · ${(selectedEntity.contact.actualDistanceM / 1000).toFixed(2)} km`
+                                : ''
+                            }`
+                          : `Range ${Math.round(selectedEntity.contact.orbitRadiusM)} m`}
                       </dd>
                     </div>
                   </dl>
@@ -1736,10 +1778,24 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                         {selectedEntity.contact.groundSpeedKnots} kt
                       </dd>
                     </div>
-                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A] col-span-2">
-                      <dt className="text-[#8A9DB2]">Live Position &amp; Heading</dt>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Airline / Operator</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">{selectedEntity.contact.airline}</dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Track Heading</dt>
                       <dd className="text-[#CBD5E1] mt-0.5">
-                        {selectedEntity.contact.originCity} · {selectedEntity.contact.destCode}
+                        {selectedEntity.contact.headingDeg !== undefined
+                          ? `${selectedEntity.contact.headingDeg}°`
+                          : 'N/A'}
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A] col-span-2">
+                      <dt className="text-[#8A9DB2]">Live Position &amp; Route</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">
+                        {selectedEntity.contact.originCity} · {selectedEntity.contact.destCode} (
+                        {selectedEntity.contact.originLat.toFixed(4)},{' '}
+                        {selectedEntity.contact.originLon.toFixed(4)})
                       </dd>
                     </div>
                   </dl>
@@ -1766,6 +1822,17 @@ export const RadarSkymapLab: React.FC<RadarSkymapLabProps> = ({
                       <dt className="text-[#8A9DB2]">Height / Footprint</dt>
                       <dd className="text-[#F8FAFC] mt-0.5">
                         {selectedEntity.contact.towerHeightM} m · {selectedEntity.contact.coverageKm} km
+                      </dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Operator</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">{selectedEntity.contact.operator}</dd>
+                    </div>
+                    <div className="p-2.5 rounded bg-[#0B0F14] border border-[#222D3A]">
+                      <dt className="text-[#8A9DB2]">Country / Coords</dt>
+                      <dd className="text-[#CBD5E1] mt-0.5">
+                        {selectedEntity.contact.country} ({selectedEntity.contact.lat.toFixed(3)},{' '}
+                        {selectedEntity.contact.lon.toFixed(3)})
                       </dd>
                     </div>
                   </dl>

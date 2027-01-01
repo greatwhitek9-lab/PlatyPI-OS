@@ -11,6 +11,13 @@ import {
 import { HeltecT114BlePanel } from './HeltecT114BlePanel';
 import { UbertoothOnePanel } from './UbertoothOnePanel';
 import { BleToolSuitePanel } from './BleToolSuitePanel';
+import { KoalagotchiModulePanel } from './KoalagotchiModulePanel';
+import { BlePacketSnifferPanel } from './BlePacketSnifferPanel';
+import {
+  type BleSnifferPacket,
+  createAdvertisementPacket,
+  createGattReadPacket,
+} from '../utils/blePacketSnifferEngine';
 
 interface BleAudioLabProps {
   onCaptureCollected?: (capture: CaptureRecord, templateKey: string) => number;
@@ -46,12 +53,20 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
   onUpdateFusedGps,
   onEarnGuardedXp,
 }) => {
-  const [bleSection, setBleSection] = useState<'suite' | 'ubertooth' | 'heltec' | 'gatt-audio'>('suite');
+  const [bleSection, setBleSection] = useState<'koalagotchi' | 'sniffer' | 'suite' | 'ubertooth' | 'heltec' | 'gatt-audio'>('koalagotchi');
   const [selectedServiceUuid, setSelectedServiceUuid] = useState(GATT_SERVICES[0].uuid);
   const [customHex, setCustomHex] = useState('4B 6F 61 6C 61 4C 61 62 73');
   const [bleStatus, setBleStatus] = useState(
-    'Complete BLE Tool Suite active. Use Web Bluetooth or switch to Ubertooth, Heltec T114, or the GATT/Audio Deck.'
+    'Complete BLE Tool Suite active. Use BLE Packet Sniffer, Web Bluetooth, Ubertooth, Heltec T114, or the GATT/Audio Deck.'
   );
+  const [snifferPackets, setSnifferPackets] = useState<BleSnifferPacket[]>([]);
+  const snifferNextSeqRef = useRef(1);
+  const snifferSessionStartRef = useRef(Date.now());
+
+  const appendSnifferPackets = (incoming: BleSnifferPacket[]) => {
+    if (incoming.length === 0) return;
+    setSnifferPackets((prev) => [...incoming.slice().reverse(), ...prev].slice(0, 300));
+  };
 
   const [activeFreq, setActiveFreq] = useState(440);
   const [isPlayingTone, setIsPlayingTone] = useState(false);
@@ -156,7 +171,26 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
         requestDevice: (options: {
           acceptAllDevices: boolean;
           optionalServices: string[];
-        }) => Promise<{ name?: string; id: string }>;
+        }) => Promise<{
+          name?: string;
+          id: string;
+          gatt?: {
+            connect: () => Promise<{
+              getPrimaryServices: () => Promise<
+                Array<{
+                  uuid: string;
+                  getCharacteristics: () => Promise<
+                    Array<{
+                      uuid: string;
+                      properties?: { read?: boolean; notify?: boolean };
+                      readValue?: () => Promise<DataView>;
+                    }>
+                  >;
+                }>
+              >;
+            }>;
+          };
+        }>;
       };
     };
 
@@ -176,15 +210,31 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
             )
           );
         }
+        if (items.length > 0) {
+          const advPackets = items.map((d) =>
+            createAdvertisementPacket({
+              seq: snifferNextSeqRef.current++,
+              relativeMs: Date.now() - snifferSessionStartRef.current,
+              deviceName: d.label,
+              macOrDeviceId: d.identifier,
+              channel: 37,
+              rssiDbm: d.rssiDbm,
+              rawHex: '02 01 06',
+              source: 'host-hci',
+              notes: `${d.vendor} · ${d.channelOrUuid}`,
+            })
+          );
+          appendSnifferPackets(advPackets);
+        }
         setBleStatus(
           data.note ||
             (items.length > 0
-              ? `Collected ${items.length} host built-in Bluetooth peripheral(s) into Sensor Fusion.`
-              : 'Host built-in Bluetooth controller probed (0 visible peripherals). GATT library ready.')
+              ? `Collected ${items.length} host built-in Bluetooth peripheral(s) into Sensor Fusion & BLE Sniffer.`
+              : 'Host built-in Bluetooth controller probed (0 visible peripherals). GATT library and BLE Sniffer ready.')
         );
       } catch {
         setBleStatus(
-          'Host Bluetooth probe unavailable in this preview context. Continue exploring the built-in Bluetooth SIG GATT library and hex decoder.'
+          'Host Bluetooth probe unavailable in this preview context. Continue exploring the built-in BLE Packet Sniffer and Bluetooth SIG GATT library.'
         );
       }
       return;
@@ -193,11 +243,54 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
     try {
       const device = await nav.bluetooth.requestDevice({
         acceptAllDevices: true,
-        optionalServices: ['battery_service', 'device_information'],
+        optionalServices: ['battery_service', 'device_information', 'generic_access', 'heart_rate'],
       });
       const devLabel = device.name || 'Unnamed BLE Peripheral';
+      let loggedGattReads = 0;
+
+      if (device.gatt) {
+        try {
+          const server = await device.gatt.connect();
+          const services = await server.getPrimaryServices();
+          const gattPkts: BleSnifferPacket[] = [];
+          for (const svc of services.slice(0, 4)) {
+            const chars = await svc.getCharacteristics().catch(() => []);
+            for (const ch of chars.slice(0, 6)) {
+              if (ch.properties?.read && typeof ch.readValue === 'function') {
+                try {
+                  const dv = await ch.readValue();
+                  const bytes = Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+                  gattPkts.push(
+                    createGattReadPacket({
+                      seq: snifferNextSeqRef.current++,
+                      relativeMs: Date.now() - snifferSessionStartRef.current,
+                      deviceName: devLabel,
+                      macOrDeviceId: device.id,
+                      serviceUuid: svc.uuid,
+                      characteristicUuid: ch.uuid,
+                      bytes,
+                      source: 'web-bluetooth-gatt',
+                    })
+                  );
+                } catch {
+                  // Characteristic read protected
+                }
+              }
+            }
+          }
+          if (gattPkts.length > 0) {
+            appendSnifferPackets(gattPkts);
+            loggedGattReads = gattPkts.length;
+          }
+        } catch {
+          // GATT connection optional if peripheral is non-connectable
+        }
+      }
+
       setBleStatus(
-        `Authorized read-only device selected: ${devLabel} (${device.id}) — fused into Multi-Source Sensor Fusion.`
+        loggedGattReads > 0
+          ? `Authorized device ${devLabel} (${device.id}) connected — logged ${loggedGattReads} GATT read(s) to BLE Sniffer & Sensor Fusion.`
+          : `Authorized read-only device selected: ${devLabel} (${device.id}) — fused into Multi-Source Sensor Fusion.`
       );
       if (onIngestFusedDetections) {
         const classified = classifyRealSignalDevice({
@@ -236,7 +329,7 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
       );
     } catch {
       setBleStatus(
-        'Device picker cancelled or unavailable in embedded preview. Built-in GATT inspector remains ready.'
+        'Device picker cancelled or unavailable in embedded preview. BLE Packet Sniffer and GATT inspector remain ready.'
       );
     }
   };
@@ -298,6 +391,8 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
       >
         {(
           [
+            ['koalagotchi', 'Koalagotchi GATT / HCI & Audio'],
+            ['sniffer', snifferPackets.length > 0 ? `BLE Packet Sniffer (${snifferPackets.length})` : 'BLE Packet Sniffer'],
             ['suite', 'Complete BLE Tool Suite'],
             ['ubertooth', 'Ubertooth One Lab'],
             ['heltec', 'Heltec T114 BLE'],
@@ -311,7 +406,7 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
             aria-selected={bleSection === id}
             data-testid={`ble-section-${id}`}
             onClick={() => setBleSection(id)}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
               bleSection === id
                 ? 'bg-[#E65C2E] text-white'
                 : 'text-[#9FB0C3] hover:text-white hover:bg-[#161E28]'
@@ -321,6 +416,29 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
           </button>
         ))}
       </div>
+
+      {bleSection === 'koalagotchi' && (
+        <KoalagotchiModulePanel onCaptureCollected={onCaptureCollected} />
+      )}
+
+      {bleSection === 'sniffer' && (
+        <BlePacketSnifferPanel
+          packets={snifferPackets}
+          onAppendPackets={appendSnifferPackets}
+          onClearPackets={() => setSnifferPackets([])}
+          nextSeqRef={snifferNextSeqRef}
+          sessionStartRef={snifferSessionStartRef}
+          onLoadHexPayload={(hexPayload, sourceLabel) => {
+            setCustomHex(hexPayload);
+            setBleSection('gatt-audio');
+            setBleStatus(`Loaded payload from ${sourceLabel} into the GATT Hex Decoder below.`);
+          }}
+          onCaptureCollected={onCaptureCollected}
+          activeFusedGps={activeFusedGps}
+          onIngestFusedDetections={onIngestFusedDetections}
+          onEarnGuardedXp={onEarnGuardedXp}
+        />
+      )}
 
       {bleSection === 'suite' && (
         <BleToolSuitePanel
@@ -341,7 +459,23 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
           onOpenDriversFlasher={onOpenDriversFlasher}
           activeFusedGps={activeFusedGps}
           fusedDetectionCount={fusedDetectionCount}
-          onFusedBleFrame={(detection) => onIngestFusedDetections?.([detection])}
+          onFusedBleFrame={(detection) => {
+            onIngestFusedDetections?.([detection]);
+            appendSnifferPackets([
+              createAdvertisementPacket({
+                seq: snifferNextSeqRef.current++,
+                relativeMs: Date.now() - snifferSessionStartRef.current,
+                deviceName: detection.label,
+                macOrDeviceId: detection.identifier,
+                channel: 37,
+                rssiDbm: detection.rssiDbm,
+                serviceUuid: detection.channelOrUuid,
+                rawHex: '02 01 06',
+                source: 'btmon-ingest',
+                notes: `Heltec T114 · ${detection.band}`,
+              }),
+            ]);
+          }}
           onFusedGpsFix={(fix) => onUpdateFusedGps?.(fix)}
           onEarnGuardedXp={onEarnGuardedXp}
         />
@@ -359,7 +493,23 @@ export const BleAudioLab: React.FC<BleAudioLabProps> = ({
           onOpenKaliCli={onOpenKaliCli}
           activeFusedGps={activeFusedGps}
           fusedDetectionCount={fusedDetectionCount}
-          onFusedBleDetection={(detection) => onIngestFusedDetections?.([detection])}
+          onFusedBleDetection={(detection) => {
+            onIngestFusedDetections?.([detection]);
+            appendSnifferPackets([
+              createAdvertisementPacket({
+                seq: snifferNextSeqRef.current++,
+                relativeMs: Date.now() - snifferSessionStartRef.current,
+                deviceName: detection.label,
+                macOrDeviceId: detection.identifier,
+                channel: 37,
+                rssiDbm: detection.rssiDbm,
+                serviceUuid: detection.channelOrUuid,
+                rawHex: '02 01 06',
+                source: 'btmon-ingest',
+                notes: `Ubertooth One · ${detection.securityOrClass}`,
+              }),
+            ]);
+          }}
           onEarnGuardedXp={onEarnGuardedXp}
         />
       )}

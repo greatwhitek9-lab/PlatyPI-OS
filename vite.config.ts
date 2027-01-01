@@ -62,64 +62,6 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,json}'],
           globIgnores: ['src/assets/**'],
           navigateFallbackDenylist: [/^\/api\//, /\/releases\//],
-          runtimeCaching: [
-            {
-              urlPattern: /\/src\/assets\/.*\.(?:png|jpg|jpeg|webp|svg)$/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'platypi-local-assets-cache',
-                expiration: {
-                  maxEntries: 80,
-                  maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /\/api\/(?:release\/manifest|tools\/catalog|hardware\/profiles)$/i,
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'platypi-readonly-meta-cache',
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: false,
@@ -207,6 +149,9 @@ export default defineConfig(() => {
             }
             if (id.includes('/src/utils/osintCoursesLogic') || id.includes('\\src\\utils\\osintCoursesLogic')) {
               return 'catalog-osint';
+            }
+            if (id.includes('/src/utils/geminiErrorLogic') || id.includes('\\src\\utils\\geminiErrorLogic')) {
+              return 'gemini-response-utils';
             }
             return undefined;
           },

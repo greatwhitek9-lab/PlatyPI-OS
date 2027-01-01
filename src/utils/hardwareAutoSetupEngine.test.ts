@@ -8,11 +8,16 @@ import assert from 'node:assert/strict';
 import {
   buildDriverInstallPlanForProfile,
   buildHardwareModeSetupScript,
+  buildWlanHelperTargets,
+  formatWindowsMonitorFailureMessage,
   HARDWARE_SETUP_PROFILES,
+  isWlanHelperOutputFailure,
   matchProfileInBusLines,
   matchWindowsNetAdapterForProfile,
+  normalizeWlanHelperGuid,
   parseHciconfigOutput,
   parseIwDevOutput,
+  parseNetshWlanInterfaces,
   parseWlanHelperModeOutput,
   resolveSetupProfileForItem,
   shouldAcceptHardwareSetupUpdate,
@@ -343,3 +348,105 @@ test('shouldAcceptHardwareSetupUpdate rejects stale background scan responses', 
     true
   );
 });
+
+test('normalizeWlanHelperGuid strips curly braces and rejects invalid strings', () => {
+  const bare = '12345678-90ab-cdef-1234-567890abcdef';
+  assert.equal(normalizeWlanHelperGuid(`{${bare.toUpperCase()}}`), bare);
+  assert.equal(normalizeWlanHelperGuid(`{{${bare}}}`), bare);
+  assert.equal(normalizeWlanHelperGuid(`  ${bare}  `), bare);
+  assert.equal(normalizeWlanHelperGuid('Marx'), null);
+  assert.equal(normalizeWlanHelperGuid('{not-a-guid}'), null);
+  assert.equal(normalizeWlanHelperGuid(''), null);
+  assert.equal(normalizeWlanHelperGuid(null), null);
+});
+
+test('parseNetshWlanInterfaces extracts adapter name, description, and bare GUID from CRLF output', () => {
+  const sample = [
+    'There are 2 interfaces on the system:',
+    '',
+    '    Name                   : Wi-Fi',
+    '    Description            : Intel(R) Wi-Fi 6 AX201 160MHz',
+    '    GUID                   : {AAAAAAAA-1111-2222-3333-444444444444}',
+    '    State                  : connected',
+    '',
+    '    Name                   : Marx',
+    '    Description            : MediaTek Wi-Fi 6 MT7921 Wireless LAN Card',
+    '    GUID                   : {BBBBBBBB-1111-2222-3333-555555555555}',
+    '    State                  : disconnected',
+    '',
+  ].join('\r\n');
+
+  const parsed = parseNetshWlanInterfaces(sample);
+  assert.deepEqual(parsed, [
+    {
+      name: 'Wi-Fi',
+      description: 'Intel(R) Wi-Fi 6 AX201 160MHz',
+      guid: 'aaaaaaaa-1111-2222-3333-444444444444',
+    },
+    {
+      name: 'Marx',
+      description: 'MediaTek Wi-Fi 6 MT7921 Wireless LAN Card',
+      guid: 'bbbbbbbb-1111-2222-3333-555555555555',
+    },
+  ]);
+  assert.deepEqual(parseNetshWlanInterfaces(''), []);
+});
+
+test('buildWlanHelperTargets puts bare GUID before friendly name, deduplicates, and rejects unsafe names', () => {
+  const bare = 'bbbbbbbb-1111-2222-3333-555555555555';
+  assert.deepEqual(buildWlanHelperTargets('Marx', `{${bare.toUpperCase()}}`), [bare, 'Marx']);
+  assert.deepEqual(buildWlanHelperTargets(`{${bare}}`, `{${bare}}`), [bare]);
+  assert.deepEqual(buildWlanHelperTargets('Marx;whoami', `{${bare}}`), [bare]);
+  assert.deepEqual(buildWlanHelperTargets('Marx', null), ['Marx']);
+});
+
+test('isWlanHelperOutputFailure detects exit-0 failure messages and ignores valid mode output', () => {
+  assert.equal(
+    isWlanHelperOutputFailure('Error: SetWlanOperationMode::myGUIDFromString error Failure', ''),
+    true
+  );
+  assert.equal(isWlanHelperOutputFailure('SetWlanOperationMode error code = 50', ''), true);
+  assert.equal(isWlanHelperOutputFailure('', 'Access is denied'), true);
+  assert.equal(isWlanHelperOutputFailure('monitor\r\n', ''), false);
+  assert.equal(isWlanHelperOutputFailure('managed', ''), false);
+  assert.equal(isWlanHelperOutputFailure('', ''), false);
+});
+
+test('formatWindowsMonitorFailureMessage distinguishes admin, GUID, and MT7921AU NDIS rejection', () => {
+  const bare = 'bbbbbbbb-1111-2222-3333-555555555555';
+
+  const adminMsg = formatWindowsMonitorFailureMessage({
+    interfaceName: 'Marx',
+    afterMode: 'managed',
+    adapterGuid: `{${bare}}`,
+    chipset: 'MT7921AU',
+    detail: 'error code = 5: Access is denied',
+    isElevated: false,
+  });
+  assert.match(adminMsg, /Administrator rights required/i);
+  assert.match(adminMsg, new RegExp(bare));
+
+  const guidMsg = formatWindowsMonitorFailureMessage({
+    interfaceName: 'Marx',
+    afterMode: 'managed',
+    adapterGuid: `{${bare}}`,
+    chipset: 'MT7921AU',
+    detail: 'Error: SetWlanOperationMode::myGUIDFromString error Failure',
+    isElevated: true,
+  });
+  assert.match(guidMsg, /could not resolve a valid WLAN GUID/i);
+  assert.match(guidMsg, new RegExp(bare));
+
+  const ndisMsg = formatWindowsMonitorFailureMessage({
+    interfaceName: 'Marx',
+    afterMode: 'managed',
+    adapterGuid: `{${bare}}`,
+    chipset: 'MT7921AU',
+    detail: 'error code = 50: The request is not supported',
+    isElevated: true,
+  });
+  assert.match(ndisMsg, /rejected monitor mode/i);
+  assert.match(ndisMsg, /wifit3/i);
+  assert.match(ndisMsg, /WinUSB/i);
+});
+

@@ -247,9 +247,29 @@ import {
 import { HARDWARE_SETUP_PROFILES } from './src/utils/hardwareAutoSetupEngine.ts';
 import {
   detectAndConfigureHardwareItem,
+  listHostWirelessInterfaces,
   scanAllHostAttachedHardware,
+  switchHostWifiInterfaceMode,
   tuneWifiChannelOnHost,
 } from './src/utils/hardwareAutoSetupServer.ts';
+import {
+  buildStoredCaptureZipBundle,
+  deleteStoredCapture,
+  getCapturesBaseDir,
+  getCapturesFolderStats,
+  listStoredCaptures,
+  readCapturesSettings,
+  reexportAllStoredCaptures,
+  reexportStoredCapture,
+  renameStoredCapture,
+  resolveConfinedCapturePath,
+  saveCaptureWithConfiguredExports,
+  writeCapturesSettings,
+} from './src/utils/capturesStoreServer.ts';
+import {
+  PENTEST_EXPORT_FORMAT_CATALOG,
+  validateCaptureExportSettingsInput,
+} from './src/utils/capturesFolderEngine.ts';
 import type { HardwareCategoryId } from './src/utils/hardwareInventoryEngine.ts';
 import {
   ANDROID_APK_README_TXT,
@@ -3289,6 +3309,18 @@ async function startServer() {
         });
       }
       const rawBuf = fs.readFileSync(tmpPath);
+      const captureFilename = `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`;
+      const stored = saveCaptureWithConfiguredExports({
+        filename: captureFilename,
+        pcapBuffer: rawBuf,
+        interfaceId: rawIface,
+        protocol: 'Wi-Fi',
+        frequency: channelTuneMeta.frequencyMhz
+          ? `${(channelTuneMeta.frequencyMhz / 1000).toFixed(3)} GHz`
+          : '2.4 / 5 / 6 GHz',
+        summary: `Passive ${isTshark ? 'tshark' : 'dumpcap'} capture on ${rawIface} (${rawBuf.length.toLocaleString()} bytes)`,
+        sourceLabel: `Host ${isTshark ? 'tshark' : 'dumpcap'} (${rawIface})`,
+      });
       return res.json({
         ok: true,
         interfaceId: rawIface,
@@ -3296,10 +3328,13 @@ async function startServer() {
         capturedAtIso: new Date().toISOString(),
         byteLength: rawBuf.length,
         pcapBase64: rawBuf.toString('base64'),
-        filename: `platypi-${rawIface.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}.pcap`,
+        filename: stored.ok ? stored.entry.filename : captureFilename,
+        storedCapture: stored.ok ? stored.entry : null,
         mode: 'live',
         ...channelTuneMeta,
-        note: `Captured ${rawBuf.length.toLocaleString()} bytes on ${rawIface} via passive ${isTshark ? 'tshark' : 'dumpcap'}.`,
+        note: stored.ok
+          ? `Captured ${rawBuf.length.toLocaleString()} bytes on ${rawIface} and routed to /captures/${stored.entry.relativePath} (${stored.entry.exports.length} exported file${stored.entry.exports.length === 1 ? '' : 's'}).`
+          : `Captured ${rawBuf.length.toLocaleString()} bytes on ${rawIface} via passive ${isTshark ? 'tshark' : 'dumpcap'}.`,
       });
     } catch (err: unknown) {
       const detail =
@@ -3319,6 +3354,346 @@ async function startServer() {
         // Ignore cleanup failure
       }
     }
+  });
+
+  // =========================================================================
+  // DEDICATED WI-FI ADAPTER MODE TOGGLE (MANAGED <-> MONITOR)
+  // =========================================================================
+  app.get('/api/wifi/interfaces', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const result = await listHostWirelessInterfaces();
+      return res.json(result);
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        platform: process.platform,
+        isElevated: false,
+        interfaces: [],
+        toolAvailable: false,
+        note: err instanceof Error ? err.message : 'Unable to enumerate wireless interfaces.',
+      });
+    }
+  });
+
+  app.post('/api/wifi/mode', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      const result = await switchHostWifiInterfaceMode({
+        interfaceName: req.body?.interfaceName,
+        targetMode: req.body?.targetMode,
+        adapterGuid: req.body?.adapterGuid,
+        chipset: req.body?.chipset,
+      });
+      return res.status(result.statusCode).json(result);
+    } catch (err: unknown) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Wi-Fi mode switch failed.',
+      });
+    }
+  });
+
+  // Read-only Bluetooth HCI controller probe for Koalagotchi
+  app.get('/api/ble/hci-status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (process.platform === 'linux') {
+      try {
+        const { stdout } = await execFileAsync('hciconfig', ['-a'], { timeout: 3000 });
+        const controllers: Array<{ name: string; address: string; status: 'UP' | 'DOWN'; bus: string }> = [];
+        let curName = '';
+        let curBus = 'Unknown';
+        let curAddr = 'N/A';
+        let curUp = false;
+        const flush = () => {
+          if (curName) {
+            controllers.push({ name: curName, address: curAddr, status: curUp ? 'UP' : 'DOWN', bus: curBus });
+          }
+          curName = '';
+          curBus = 'Unknown';
+          curAddr = 'N/A';
+          curUp = false;
+        };
+        for (const line of stdout.split(/\r?\n/)) {
+          const head = /^(hci\d+):.*Bus:\s*(\S+)/i.exec(line);
+          if (head) {
+            flush();
+            curName = head[1];
+            curBus = head[2];
+            continue;
+          }
+          const addr = /BD Address:\s*([0-9A-F:]{17})/i.exec(line);
+          if (addr) curAddr = addr[1];
+          if (/\bUP\b/.test(line)) curUp = true;
+        }
+        flush();
+        return res.json({
+          ok: true,
+          platform: process.platform,
+          controllers,
+          note:
+            controllers.length > 0
+              ? `Detected ${controllers.length} Bluetooth HCI controller(s).`
+              : 'No Bluetooth HCI controllers reported on this Linux host.',
+        });
+      } catch {
+        return res.json({
+          ok: true,
+          platform: process.platform,
+          controllers: [],
+          note: 'hciconfig utility or Bluetooth HCI adapter is not available in this host environment.',
+        });
+      }
+    }
+    return res.json({
+      ok: true,
+      platform: process.platform,
+      controllers: [],
+      note: 'Use Web Bluetooth GATT connect below on Windows/macOS/Android, or attach an HCI adapter on Linux/Pi 5.',
+    });
+  });
+
+  // =========================================================================
+  // BACKEND /captures FOLDER ENGINE (PACKETS, HANDSHAKES, WIRELESS DATA & SIMULTANEOUS PENTEST EXPORTS)
+  // =========================================================================
+  app.get('/api/captures', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.json({
+      ok: true,
+      folderPath: getCapturesBaseDir(),
+      entries: listStoredCaptures(),
+      stats: getCapturesFolderStats(),
+      settings: readCapturesSettings(),
+      formatCatalog: PENTEST_EXPORT_FORMAT_CATALOG,
+    });
+  });
+
+  app.get('/api/captures/settings', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.json({
+      ok: true,
+      settings: readCapturesSettings(),
+      formatCatalog: PENTEST_EXPORT_FORMAT_CATALOG,
+    });
+  });
+
+  app.post('/api/captures/settings', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const updated = writeCapturesSettings(req.body);
+    if (!updated.ok) {
+      return res.status(400).json({ ok: false, error: updated.error });
+    }
+    let reexportedCount = 0;
+    if (req.body?.applyToExisting === true) {
+      const batch = reexportAllStoredCaptures(updated.settings);
+      reexportedCount = batch.updatedCount;
+    }
+    return res.json({
+      ok: true,
+      settings: updated.settings,
+      reexportedCount,
+      entries: listStoredCaptures(),
+      stats: getCapturesFolderStats(),
+    });
+  });
+
+  app.post('/api/captures/save', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const rawB64 = typeof req.body?.pcapBase64 === 'string' ? req.body.pcapBase64.trim() : '';
+    const wirelessDataRaw = req.body?.wirelessData;
+    const wirelessPayloadText =
+      typeof wirelessDataRaw === 'string'
+        ? wirelessDataRaw.trim()
+        : wirelessDataRaw && typeof wirelessDataRaw === 'object'
+          ? JSON.stringify(wirelessDataRaw)
+          : '';
+    if (!rawB64 && !wirelessPayloadText) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Either pcapBase64 or wirelessData payload is required.',
+      });
+    }
+    const allowedProtocols = new Set(['Wi-Fi', 'BLE', 'Sub-GHz', 'SDR', 'NFC']);
+    const rawProtocol = typeof req.body?.protocol === 'string' ? req.body.protocol.trim() : 'Wi-Fi';
+    const protocol = (allowedProtocols.has(rawProtocol) ? rawProtocol : 'Wi-Fi') as
+      | 'Wi-Fi'
+      | 'BLE'
+      | 'Sub-GHz'
+      | 'SDR'
+      | 'NFC';
+    const allowedDataKinds = new Set(['packets', 'handshakes', 'wireless-data']);
+    const rawDataKind =
+      typeof req.body?.dataKind === 'string' && allowedDataKinds.has(req.body.dataKind.trim())
+        ? (req.body.dataKind.trim() as 'packets' | 'handshakes' | 'wireless-data')
+        : undefined;
+    const buf = rawB64 ? Buffer.from(rawB64, 'base64') : undefined;
+    const handshakeCount =
+      typeof req.body?.handshakeCount === 'number' && Number.isFinite(req.body.handshakeCount)
+        ? Math.max(0, Math.round(req.body.handshakeCount))
+        : undefined;
+    const channel =
+      typeof req.body?.channel === 'number' && Number.isFinite(req.body.channel)
+        ? Math.round(req.body.channel)
+        : undefined;
+    const rssiDbm =
+      typeof req.body?.rssiDbm === 'number' && Number.isFinite(req.body.rssiDbm)
+        ? Math.round(req.body.rssiDbm)
+        : undefined;
+
+    let settingsOverride = undefined;
+    if (req.body?.formats && typeof req.body.formats === 'object') {
+      const checked = validateCaptureExportSettingsInput({
+        autoExportOnCapture: Boolean(req.body?.autoExportOnCapture),
+        formats: req.body.formats,
+      });
+      if (!checked.ok) {
+        return res.status(400).json({ ok: false, error: checked.error });
+      }
+      settingsOverride = checked.settings;
+    }
+
+    const saved = saveCaptureWithConfiguredExports({
+      filename: typeof req.body?.filename === 'string' ? req.body.filename : undefined,
+      pcapBuffer: buf,
+      wirelessPayloadText,
+      interfaceId: typeof req.body?.interfaceId === 'string' ? req.body.interfaceId : 'host',
+      protocol,
+      dataKind: rawDataKind,
+      frequency: typeof req.body?.frequency === 'string' ? req.body.frequency : undefined,
+      summary: typeof req.body?.summary === 'string' ? req.body.summary : undefined,
+      sourceLabel: typeof req.body?.sourceLabel === 'string' ? req.body.sourceLabel : undefined,
+      handshakeCount,
+      ssid: typeof req.body?.ssid === 'string' ? req.body.ssid : undefined,
+      bssid: typeof req.body?.bssid === 'string' ? req.body.bssid : undefined,
+      channel,
+      rssiDbm,
+      settingsOverride,
+    });
+    if (!saved.ok) {
+      return res.status(saved.statusCode).json({ ok: false, error: saved.error });
+    }
+    return res.json({
+      ok: true,
+      entry: saved.entry,
+      stats: getCapturesFolderStats(),
+    });
+  });
+
+  app.post('/api/captures/export-all', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    let settingsOverride = undefined;
+    if (req.body?.formats && typeof req.body.formats === 'object') {
+      const checked = validateCaptureExportSettingsInput({
+        autoExportOnCapture: Boolean(req.body?.autoExportOnCapture),
+        formats: req.body.formats,
+      });
+      if (!checked.ok) {
+        return res.status(400).json({ ok: false, error: checked.error });
+      }
+      settingsOverride = checked.settings;
+    }
+    const batch = reexportAllStoredCaptures(settingsOverride);
+    return res.json({
+      ok: true,
+      updatedCount: batch.updatedCount,
+      entries: batch.entries,
+      stats: getCapturesFolderStats(),
+    });
+  });
+
+  app.get('/api/captures/download', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const relPath = typeof req.query?.path === 'string' ? req.query.path.trim() : '';
+    const resolved = resolveConfinedCapturePath(relPath);
+    if (!resolved || !fs.existsSync(resolved)) {
+      return res.status(404).json({ ok: false, error: 'Capture file not found.' });
+    }
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile()) {
+      return res.status(400).json({ ok: false, error: 'Target is not a file.' });
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(resolved)}"`);
+    return res.sendFile(resolved);
+  });
+
+  app.post('/api/captures/:id/export', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    let settingsOverride = undefined;
+    if (req.body?.formats && typeof req.body.formats === 'object') {
+      const checked = validateCaptureExportSettingsInput({
+        autoExportOnCapture: Boolean(req.body?.autoExportOnCapture),
+        formats: req.body.formats,
+      });
+      if (!checked.ok) {
+        return res.status(400).json({ ok: false, error: checked.error });
+      }
+      settingsOverride = checked.settings;
+    }
+    const result = reexportStoredCapture(req.params.id, settingsOverride);
+    if (!result.ok) {
+      return res.status(result.statusCode).json({ ok: false, error: result.error });
+    }
+    return res.json({
+      ok: true,
+      entry: result.entry,
+      stats: getCapturesFolderStats(),
+    });
+  });
+
+  app.get('/api/captures/:id/bundle.zip', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const bundle = buildStoredCaptureZipBundle(req.params.id);
+    if (!bundle.ok) {
+      return res.status(bundle.statusCode).json({ ok: false, error: bundle.error });
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
+    return res.send(bundle.zipBuffer);
+  });
+
+  app.patch('/api/captures/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const newFilename = typeof req.body?.filename === 'string' ? req.body.filename.trim() : '';
+    if (!newFilename) {
+      return res.status(400).json({ ok: false, error: 'filename is required.' });
+    }
+    const result = renameStoredCapture(req.params.id, newFilename);
+    if (!result.ok) {
+      return res.status(result.statusCode).json({ ok: false, error: result.error });
+    }
+    return res.json({
+      ok: true,
+      entry: result.entry,
+      entries: listStoredCaptures(),
+      stats: getCapturesFolderStats(),
+    });
+  });
+
+  app.delete('/api/captures/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const result = deleteStoredCapture(req.params.id);
+    if (!result.ok) {
+      return res.status(result.statusCode).json({ ok: false, error: result.error });
+    }
+    return res.json({
+      ok: true,
+      deletedId: result.deletedId,
+      entries: listStoredCaptures(),
+      stats: getCapturesFolderStats(),
+    });
   });
 
   // =========================================================================

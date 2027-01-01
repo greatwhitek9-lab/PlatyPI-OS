@@ -834,10 +834,10 @@ export function computeOverlayMotionStyle(
   dyNorm: number,
   tiltRad: number
 ): string {
-  const safeDx = Number.isFinite(dxNorm) ? Math.max(-0.04, Math.min(0.04, dxNorm)) : 0;
-  const safeDy = Number.isFinite(dyNorm) ? Math.max(-0.04, Math.min(0.04, dyNorm)) : 0;
+  const safeDx = Number.isFinite(dxNorm) ? Math.max(-0.08, Math.min(0.08, dxNorm)) : 0;
+  const safeDy = Number.isFinite(dyNorm) ? Math.max(-0.08, Math.min(0.08, dyNorm)) : 0;
   const safeDeg = Number.isFinite(tiltRad)
-    ? Math.max(-5, Math.min(5, (tiltRad * 180) / Math.PI))
+    ? Math.max(-10, Math.min(10, (tiltRad * 180) / Math.PI))
     : 0;
   const pctX = (safeDx * 100).toFixed(3);
   const pctY = (safeDy * 100).toFixed(3);

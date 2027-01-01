@@ -5,6 +5,8 @@ import type { PublicAiWalletSnapshot } from '../utils/aiCoinWalletLogic';
 import { computeDefenseReadiness } from '../utils/workbenchLogic';
 import { OsintCommandCenterPanel } from './OsintCommandCenterPanel';
 import { TrainingArenaPanel } from './TrainingArenaPanel';
+import { GatorgotchiDefensePanel } from './GatorgotchiDefensePanel';
+import { MissingGotchiModulesPanel } from './MissingGotchiModulesPanel';
 
 interface DefenseLabProps {
   checklist: DefenseChecklistItem[];
@@ -41,7 +43,7 @@ export const DefenseLab: React.FC<DefenseLabProps> = ({
   onOpenTokenStore,
   onDispatchToStudio,
 }) => {
-  const [defenseSubTab, setDefenseSubTab] = useState<'osint' | 'hardening' | 'training'>('osint');
+  const [defenseSubTab, setDefenseSubTab] = useState<'osint' | 'gatorgotchi' | 'squad-modules' | 'hardening' | 'training'>('osint');
   const [category, setCategory] = useState<DefenseChecklistItem['category'] | 'All'>('All');
 
   const readiness = useMemo(
@@ -85,6 +87,32 @@ export const DefenseLab: React.FC<DefenseLabProps> = ({
           </button>
           <button
             type="button"
+            data-testid="defense-tab-gatorgotchi"
+            onClick={() => setDefenseSubTab('gatorgotchi')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              defenseSubTab === 'gatorgotchi'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+            Gatorgotchi Threat Monitor
+          </button>
+          <button
+            type="button"
+            data-testid="defense-tab-squad-modules"
+            onClick={() => setDefenseSubTab('squad-modules')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              defenseSubTab === 'squad-modules'
+                ? 'bg-[#E65C2E] text-white'
+                : 'text-[#9FB0C3] hover:text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Squad Specialty Modules
+          </button>
+          <button
+            type="button"
             onClick={() => setDefenseSubTab('hardening')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
               defenseSubTab === 'hardening'
@@ -119,6 +147,20 @@ export const DefenseLab: React.FC<DefenseLabProps> = ({
           onEarnTrainingXp={onEarnTrainingXp}
           onDispatchToStudio={onDispatchToStudio}
         />
+      ) : defenseSubTab === 'gatorgotchi' ? (
+        <GatorgotchiDefensePanel
+          onFindingsDetected={(findings) => {
+            if (!onEarnTrainingXp || findings.length === 0) return;
+            const first = findings[0];
+            onEarnTrainingXp(
+              `gator-detect:${first.id}`,
+              12,
+              `Gatorgotchi flagged defensive indicator: ${first.title} (+12 XP).`
+            );
+          }}
+        />
+      ) : defenseSubTab === 'squad-modules' ? (
+        <MissingGotchiModulesPanel />
       ) : defenseSubTab === 'training' ? (
         <TrainingArenaPanel onEarnTrainingXp={onEarnTrainingXp} />
       ) : (

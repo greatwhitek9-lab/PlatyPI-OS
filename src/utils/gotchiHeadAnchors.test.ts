@@ -82,7 +82,7 @@ test('computeOverlayMotionStyle stays finite and clamps excessive values', () =>
   assert.equal(computeOverlayMotionStyle(0, 0, 0), 'translate3d(0.000%, 0.000%, 0) rotate(0.000deg)');
   assert.equal(
     computeOverlayMotionStyle(0.5, -0.5, 1.5),
-    'translate3d(4.000%, -4.000%, 0) rotate(5.000deg)'
+    'translate3d(8.000%, -8.000%, 0) rotate(10.000deg)'
   );
   assert.equal(
     computeOverlayMotionStyle(Number.NaN, Number.POSITIVE_INFINITY, Number.NaN),
