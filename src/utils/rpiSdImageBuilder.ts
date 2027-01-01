@@ -530,7 +530,7 @@ trap - EXIT
 
 echo "[6/6] Compressing bootable image to $OUT_XZ for Raspberry Pi Imager..."
 xz -T0 -6 --memlimit-compress=75% -f "$OUT_IMG"
-sha256sum "$OUT_XZ" > "$OUT_DIR/SHA256SUMS.txt"
+(cd "$OUT_DIR" && sha256sum "$(basename "$OUT_XZ")") > "$OUT_DIR/SHA256SUMS.txt"
 chmod -R a+rX "$OUT_DIR"
 
 echo "============================================================"
