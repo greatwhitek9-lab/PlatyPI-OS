@@ -29,7 +29,8 @@ The project combines a dashboard with specialist labs rather than requiring ever
 | Capture and radio inspection | Review imported captures and, with supported hardware, inspect received signals |
 | Workflow tools | Script drafting and review, command references, hardware inventory, and driver guidance |
 | Personal workspace | Companion progression, visual themes, settings, and locally stored progress |
-| Portability | Multiple release formats, local operation, snapshots, and optional sync features |
+| Portability | Multiple release formats, standalone Pi 5 OS with Touch Display 2 (`5"` & `7"` DSI), snapshots, and optional sync |
+| Tokens, AI Billing & Storefront | Urban Poacher Token (UPC) parity (`1 UPC = 1 AI Big Brain Token = $0.0100 USD`), 1:1 free monthly quota (`500`), zero-overdraft Auto-Pay, pre-flashed `$20+` drives & `$59` Heltec T114 v2, and 0% fee USD cash-out |
 
 Capabilities are not guarantees of compatibility or permission. Hardware-specific features require suitable hardware, drivers, browser support, and explicit access. See [Workspaces and Capabilities](https://github.com/greatwhitek9-lab/PlatyPI-OS/wiki/Workspaces-and-Capabilities) for a guided tour.
 

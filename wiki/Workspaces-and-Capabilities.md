@@ -8,7 +8,7 @@ PlatyPiOS organizes its interface into six workspaces. Feature availability depe
 
 The Cockpit is the home base for the operator's workspace and companions.
 
-- **Overview:** companion stage, skills and progression, bonding, and squad features.
+- **Overview:** first-run **Quick-Start Card** (`Auto`/`5"`/`7"` Pi Touch Display 2 presets, drivers check, free monthly AI quota, guide link), companion stage, skills and progression, bonding, and squad features.
 - **Hardware Gear:** personal inventory of supported radio, sensor, and other equipment. This is an inventory and navigation aid, not a compatibility guarantee.
 - **Scripts:** script drafting and conversion helpers, including safety-oriented review features.
 - **Personalization:** cyberpunk color themes, layouts, accessibility, and display preferences.
@@ -85,3 +85,14 @@ Flash or build only to media you intend to erase. Verify release files and follo
 ## Hardware expectations
 
 Live operation depends on model, firmware, drivers, browser support, operating system, and power. Consult the current repository [README](https://github.com/greatwhitek9-lab/PlatyPI-OS/blob/main/README.md), in-app driver view, and release notes before buying or connecting equipment. Start with receive-only observation, use the minimum access necessary, and disconnect equipment when the task is over.
+
+## Urban Poacher Token System, AI Big Brain Billing & Storefront
+
+Open **Urban Poacher AI Tokens** from the footer or header wallet pill to manage AI compute credits, billing, pre-flashed hardware, cash-out, and compliance:
+
+- **Live Parity & 1:1 Free Monthly Quota:** `1 Urban Poacher Token (UPC) = 1 AI Big Brain Token = $0.0100 USD` default (synced via `GET /api/ai-wallet/rate`). Your **Free Monthly Tokens** (default `500`) strictly equal monthly free AI Big Brain compute usage allowed, reset monthly, and hold **$0.00 cash surrender value**.
+- **Spend Order & Typical AI Costs:** Free Monthly Allowance draws first, then permanent purchased/received UPC. **Local AI (`llama.cpp` / Ollama): `0 UPC`** · **Standard Cloud: `15 UPC` (~`$0.15`)** · **Heavy `--big`: `35 UPC` (~`$0.35`)**.
+- **Zero-Overdraft Auto-Pay (`HTTP 402`):** Balances never go negative. If a Big Brain task exceeds available tokens, it pauses safely with the estimated shortfall and a 1-click **Add Tokens to Finish** checkout flow.
+- **Buy Tokens & Bundles:** 0% platform fee via Credit/Debit Card, Apple Pay/Google Pay, Bank ACH, or PayPal/Venmo, plus discounted bundle packs (`500 / $5.00`, `1,500 / $12.00`, `5,000 / $30.00`).
+- **Pre-Flashed Hardware Storefront (`$20+` + S&H, 30-day DOA warranty):** Separate listings for **Windows**, **Kali**, and **Parrot** Zero=Trace drives (`$20`), **Raspberry Pi 5 Full OS** microSD/NVMe (`$20`), and **Heltec Mesh Node T114 v2 — Naughty Platypus** (`$59`).
+- **0% Fee USD Cash-Out & Legal:** Purchased/received UPC redeem anytime (`$1.00` min, `$500.00` single-tx cap, IRS `1099` notice at `$600+/yr`, PCI-DSS v4.0 tokenized aliases only). UPC is a closed-loop non-security utility credit (SEC/Howey, FinCEN BSA/AML/OFAC, UCC, FTC Act § 5, PCI-DSS v4.0 / GLBA, and CFAA / FCC Part 15 / ETSI ISM).

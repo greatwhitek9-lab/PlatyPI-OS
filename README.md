@@ -138,6 +138,13 @@ The **Device & OS → Latest Downloads** tab lists every downloadable file attac
 
 To make a customized image instead, download and extract `PlatyPi-Pi4-Pi5-SD-Kit.zip`, then follow its included build instructions. The **Pi 5 OS & APK** tab also provides the in-app SSD-image builder.
 
+#### Raspberry Pi Touch Display 2 (5" & 7" DSI)
+Both **5-inch (294 PPI)** and **7-inch (210 PPI)** `720×1280` DSI panels are configured automatically from `/boot/firmware/platypi_os/touch2.conf`:
+- `PANEL_SIZE=auto|5|7` — Auto-detects physical DSI panel width (`1.35×` HiDPI scale on `5"`, native `1.0×` on `7"`).
+- `ROTATION=270` — Rotates portrait `720×1280` into landscape (supports `0`, `90`, `180`, `270`).
+- `ENABLE_OSK=1` — Launches `squeekboard` alongside PlatyPi’s built-in Touch OSK; manual URL overrides use `?touch=pi2-5` or `?touch=pi2-7`.
+- On first launch, the **Cockpit Quick-Start Card** gives one-tap presets (`Auto`, `5"`, `7"`), driver checks, live Free Monthly AI Quota, and User Guide/Wiki links.
+
 ### Install the Android APK
 
 1. Download `PlatyPi.apk` to the Android device.
@@ -184,8 +191,9 @@ PlatyPi OS integrates the **Urban Poacher Token (UPC)** utility credit, live AI 
 
 ### 1. Live AI Big Brain Token Parity & 1:1 Free Monthly Allowance
 - **Live Dollar Parity (`GET /api/ai-wallet/rate`):** `1 Urban Poacher Token (UPC) = 1 AI Big Brain Token = $0.0100 USD` (`100 UPC = $1.00 USD` default, dynamically synced with `URBAN_POACHER_AI_BIG_BRAIN_USD_PER_TOKEN` or updated in the Owner Admin Console).
-- **Free Monthly Tokens = Monthly Free AI Big Brain Usage Allowed (1:1):** Every month's free token allotment (default `500` via `URBAN_POACHER_FREE_BIG_BRAIN_USAGE`) strictly equals the monthly free AI Big Brain compute usage allowed. Free monthly tokens are compute-only and carry **$0.00 cash surrender value**.
-- **Easy Payment Checkout (`POST /api/ai-wallet/usd-exchange`):** Purchase additional Urban Poacher Tokens with **0% platform fee** via **Credit/Debit Card**, **Apple Pay / Google Pay**, **Bank ACH Transfer**, or **PayPal / Venmo**—credited immediately and sealed to the SHA-256 3rd-party audit ledger.
+- **Free Monthly Tokens = Monthly Free AI Big Brain Usage Allowed (1:1):** Every month's free token allotment (default `500` via `URBAN_POACHER_FREE_BIG_BRAIN_USAGE`) strictly equals the monthly free AI Big Brain compute usage allowed. Free monthly tokens reset monthly, are compute-only, and carry **$0.00 cash surrender value**.
+- **Spend Order & Typical AI Costs:** Free Monthly Allowance draws **first**, then permanent purchased/received UPC (never expires). **Local AI (`llama.cpp` / Ollama): `0 UPC`** · **Standard Cloud AI: `15 UPC` (~`$0.15`)** · **Heavy `--big` Escalation: `35 UPC` (~`$0.35`)**.
+- **Easy Payment Checkout & Bundle Packs (`POST /api/ai-wallet/usd-exchange`):** Purchase additional Urban Poacher Tokens at live parity with **0% platform fee** via **Credit/Debit Card**, **Apple Pay / Google Pay**, **Bank ACH Transfer**, or **PayPal / Venmo**—or pick discounted fixed bundle packs (**Outback Scout 500 = `$5.00`**, **Netrunner Syndicate 1,500 = `$12.00`**, **Kaiju Fleet 5,000 = `$30.00`**). Credited immediately and sealed to the SHA-256 3rd-party audit ledger.
 
 ### 2. Seamless Automatic AI Big Brain Billing & Strict Zero-Overdraft Pausing
 - **Seamless Auto-Pay (`POST /api/ai-wallet/big-brain-bills`):** Any AI Big Brain token bill (Deep Research, Gotchi Squad Sprints, Script Alchemist, Command Conversion, OSINT Briefs, or custom invoices) settles automatically 1:1 from your synced Free Monthly Allowance first, then your purchased/received UPC balance.
@@ -203,7 +211,7 @@ Payable in **USD** or **live-pegged Urban Poacher Tokens** with itemized shippin
 | `PLTY-T114-NP59` | **Heltec Mesh Node T114 v2 — Naughty Platypus** | **PRE-FLASHED · NAUGHTY PLATYPUS** (`nRF52840 + SX1262 + L76K GNSS`) | **$59.00 + S&H** | US 915 MHz / EU 868 MHz / Tactical Shell Kit |
 
 ### 4. Easy Holder & Receiver USD Cash-Out (`POST /api/ai-wallet/cashout`)
-- Purchased or peer-received Urban Poacher Tokens held in good standing are redeemable anytime for their **current live AI Big Brain Token dollar value** at **0% platform fee**.
+- Purchased or peer-received Urban Poacher Tokens held in good standing are redeemable anytime for their **current live AI Big Brain Token dollar value** at **0% platform fee** (`$1.00` minimum, `$500.00` single-transaction cap).
 - **4 Payout Rails:** **ACH Direct Deposit** (1–2 business days), **PayPal / Venmo** (instant), **Instant Debit Push** (under 30 min), and **USPS Certified Check** (5–7 business days).
 - **PCI-DSS v4.0 Protection:** Client-side and server-side guards reject raw 13–19 digit payment card PANs and raw bank routing/account numbers—only tokenized payout aliases or PayPal/Venmo handles are accepted.
 

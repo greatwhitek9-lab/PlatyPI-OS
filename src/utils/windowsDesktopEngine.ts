@@ -147,10 +147,13 @@ export function normalizeWindowsAppConfig(raw: unknown): WindowsAppConfig {
 }
 
 export function loadStoredWindowsAppConfig(): WindowsAppConfig {
-  if (typeof window === 'undefined' || !window.localStorage) {
+  if (typeof window === 'undefined') {
     return { ...DEFAULT_WINDOWS_APP_CONFIG };
   }
   try {
+    if (!window.localStorage) {
+      return { ...DEFAULT_WINDOWS_APP_CONFIG };
+    }
     const raw = window.localStorage.getItem(PLATYPI_WINDOWS_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_WINDOWS_APP_CONFIG };
     return normalizeWindowsAppConfig(JSON.parse(raw));
@@ -160,8 +163,9 @@ export function loadStoredWindowsAppConfig(): WindowsAppConfig {
 }
 
 export function saveStoredWindowsAppConfig(config: WindowsAppConfig): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (typeof window === 'undefined') return;
   try {
+    if (!window.localStorage) return;
     window.localStorage.setItem(
       PLATYPI_WINDOWS_CONFIG_STORAGE_KEY,
       JSON.stringify(normalizeWindowsAppConfig(config))

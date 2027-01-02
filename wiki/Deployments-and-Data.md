@@ -65,3 +65,10 @@ Optional cloud AI configuration is described in `.env.example`; secrets must rem
 ## Updates and support diagnostics
 
 Prefer the release and update path offered by the version you installed. Read release notes before updating, keep a backup, and verify the resulting version in Control Center. Diagnostic exports may include environment details; inspect and sanitize them before sharing outside your trusted support channel.
+
+## Token billing, privacy, and compliance data rules
+
+- **PCI-DSS v4.0 & GLBA Data Minimization:** Never enter raw 13–19 digit payment card PANs, CVVs, or raw bank routing/account numbers into Urban Poacher Token Store or Cash-Out forms. The client and server strictly reject raw card/bank numbers and accept only tokenized payout aliases, PayPal emails, or `@venmo` handles.
+- **Receipt Integrity:** Token purchases, Big Brain bills, hardware orders, and redemptions record SHA-256 hash-chained receipt references for tamper-evident audit verification.
+- **Tax & AML Thresholds:** Holder USD cash-outs are limited to `$1.00` minimum and `$500.00` per single transaction, subject to OFAC/BSA/AML screening and IRS Form W-9 / 1099-K or 1099-MISC notices at `$600.00+` per calendar year. Free monthly AI compute tokens are non-redeemable (`$0.00` cash value).
+- **Pre-Boot Display Config:** On Raspberry Pi 4/5 standalone builds, `/boot/firmware/platypi_os/touch2.conf` lives on the FAT32 `bootfs` partition so you can edit `PANEL_SIZE`, `DISPLAY_SCALE`, and `ROTATION` from any computer before first boot.

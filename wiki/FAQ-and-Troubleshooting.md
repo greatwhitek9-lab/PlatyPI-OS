@@ -42,6 +42,18 @@ Follow the exact image's bundled instructions. Confirm the selected target is th
 
 Open **Device & OS → User Guide** for the in-app manual or see the [PDF user manual](https://github.com/greatwhitek9-lab/PlatyPI-OS/blob/main/public/PlatyPi-OS-1.1-User-Manual.pdf). For code, build commands, and current platform notes, see the repository [README](https://github.com/greatwhitek9-lab/PlatyPI-OS/blob/main/README.md). For exact downloadable artifacts, see [GitHub Releases](https://github.com/greatwhitek9-lab/PlatyPI-OS/releases).
 
+## How do I adjust scaling or rotation on Raspberry Pi Touch Display 2 (5" or 7")?
+
+Edit `/boot/firmware/platypi_os/touch2.conf` on the FAT32 `bootfs` partition to set `PANEL_SIZE=auto`, `5`, or `7`, optional `DISPLAY_SCALE`, and `ROTATION=270` (or `0`/`90`/`180`). Inside the running UI, you can also switch live between `Auto`, `5"`, and `7"` in the **Cockpit Quick-Start Card** or Touch Control Deck.
+
+## How do Free Monthly Tokens, AI Big Brain costs, and Zero-Overdraft work?
+
+Your **Free Monthly Tokens** (default `500`) strictly equal your monthly free AI Big Brain compute allowance and reset monthly (**$0.00 cash value**, non-redeemable). Billing spends Free Monthly Tokens first, then permanent purchased/received **UPC** (`$0.0100 USD` live default parity). Local AI costs **0 UPC**, standard cloud calls cost **15 UPC**, and heavy `--big` escalations cost **35 UPC**. Balances never overdraft—short tasks pause cleanly (`HTTP 402`) with a 1-click top-up flow.
+
+## Can I enter a raw card or bank account number for USD cash-out?
+
+No. For **PCI-DSS v4.0** safety, raw card PANs and bank routing numbers are blocked both client-side and server-side. Use only tokenized payout aliases, a PayPal email, or a `@venmo` handle. Only purchased or peer-received UPC are redeemable (`$1.00` min, `$500.00` single-tx cap, 0% platform fee).
+
 ## How do I report a bug?
 
 Use the repository's issue tracker and provide the version, platform, expected result, and a minimal reproduction. Remove secrets, tokens, private data, captures, and identifying details. Report security-sensitive issues through the project's current private reporting route rather than publishing sensitive details.

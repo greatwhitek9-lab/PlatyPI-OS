@@ -44,10 +44,19 @@ The build command creates distributable outputs and may regenerate release artif
 1. **Read the authorization notice.** Decide what system or training environment you are permitted to use.
 2. **Complete first boot.** Choose a starter companion and callsign, and review safe-mode and permission choices.
 3. **Start with the minimum permissions.** Network access, radio/device access, location, filesystem writes, script execution, and external tool launches are distinct capabilities. Leave anything unnecessary disabled.
-4. **Tour the Cockpit.** Explore the companion stage, preferences, gear inventory, and scripts area without attaching equipment.
+4. **Follow the Cockpit Quick-Start Card.** On first load, use the dismissible Quick-Start checklist at the top of **Cockpit → Overview** to pick your **Pi Touch Display 2** preset (`Auto`, `5"`, or `7"`), jump to **Pi 5 OS Studio**, verify **Drivers**, review your **Free Monthly AI Quota**, and open the **User Guide**.
 5. **Open Akademia.** Try a tutorial or a self-contained training activity to learn the interface.
 6. **Create a backup.** Export a workspace snapshot before importing data, switching devices, or testing a new image.
 7. **Add hardware only for a defined, authorized task.** Check the hardware inventory and driver view, then grant device access only when needed.
+
+## Raspberry Pi Touch Display 2 (5" & 7" DSI)
+
+Both the **5-inch (294 PPI)** and **7-inch (210 PPI)** `720×1280` DSI Touch Display 2 panels are configured automatically on the standalone Raspberry Pi 4/5 image via `/boot/firmware/platypi_os/touch2.conf`:
+
+- `PANEL_SIZE=auto|5|7` — Auto-detects panel size (`1.35×` HiDPI scale on `5"`, native `1.0×` on `7"`).
+- `ROTATION=270` — Rotates portrait `720×1280` to landscape (`0`, `90`, `180`, or `270`).
+- `ENABLE_OSK=1` — Enables `squeekboard` alongside PlatyPi’s built-in Touch OSK.
+- **Browser preset:** Switch live inside the **Cockpit Quick-Start Card** (`Auto` / `5"` / `7"`) or pass `?touch=pi2-5` / `?touch=pi2-7` in the kiosk URL.
 
 ## Navigation
 

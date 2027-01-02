@@ -183,9 +183,15 @@ export function saveDesktopSecurityConfig(
 }
 
 export function clearPersistentWorkspaceMemory(storage?: Pick<Storage, 'removeItem'>): number {
-  const target =
-    storage ??
-    (typeof window !== 'undefined' && window.localStorage ? window.localStorage : null);
+  let target: Pick<Storage, 'removeItem'> | null = storage ?? null;
+  if (!target) {
+    try {
+      target =
+        typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+    } catch {
+      target = null;
+    }
+  }
   if (!target) return 0;
   let cleared = 0;
   for (const key of WORKSPACE_PERSISTENT_MEMORY_KEYS) {

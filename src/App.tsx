@@ -113,6 +113,7 @@ import {
 } from './utils/capturesFolderEngine';
 import type { CapturesFolderStats } from './utils/capturesStoreServer';
 import { CyberBootSplashLock, type BootGateStage } from './components/CyberBootSplashLock';
+import { CockpitQuickStartCard } from './components/CockpitQuickStartCard';
 import {
   clearPersistentWorkspaceMemory,
   DEFAULT_DESKTOP_SECURITY_CONFIG,
@@ -4968,6 +4969,17 @@ export default function App() {
               }
             >
             {activeTab === 'studio' && (
+              <>
+              <CockpitQuickStartCard
+                canPersist={canPersistWorkspace}
+                touchSizePref={touchSizePref}
+                onSelectTouchSize={handleSelectTouchDisplaySize}
+                aiWallet={aiWallet}
+                onOpenPi5Studio={() => handleNavigateDevicePlatform('pi5')}
+                onOpenDrivers={() => setActiveTab('drivers')}
+                onOpenTokenStore={() => openTokenStore('store')}
+                onOpenUserGuide={() => setActiveTab('guide')}
+              />
               <Gotchi3DStage
                 activeCompanion={activeCompanion}
                 onSelectCompanion={setActiveCompanion}
@@ -5026,6 +5038,7 @@ export default function App() {
                 onOpenToolsHub={openToolsHubModal}
                 onNavigateTab={handleNavigateTabWithCommand}
               />
+              </>
             )}
 
             {activeTab === 'tools' && (

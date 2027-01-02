@@ -27,11 +27,13 @@ import {
   Ticket,
   X,
 } from 'lucide-react';
-import type {
-  PublicAiWalletSnapshot,
-  TokenOrderRequest,
-  UrbanPoacherTokenPack,
-  VoucherRecord,
+import {
+  HEAVY_CLOUD_AI_COIN_COST,
+  STANDARD_CLOUD_AI_COIN_COST,
+  type PublicAiWalletSnapshot,
+  type TokenOrderRequest,
+  type UrbanPoacherTokenPack,
+  type VoucherRecord,
 } from '../utils/aiCoinWalletLogic';
 import {
   POACHER_COIN_AGENTS,
@@ -1168,6 +1170,60 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                 </div>
               )}
 
+              {/* Plain-English Billing Order, Usage Rates & Redemption Clarity */}
+              <div
+                data-testid="token-store-billing-clarity"
+                className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
+                    <Scale className="w-3.5 h-3.5 text-teal-300" />
+                    How Billing, Free Monthly Quota &amp; Cash-Out Work
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="token-clarity-open-legal-btn"
+                    onClick={() => setActiveTab('cashout')}
+                    className="text-[11px] font-semibold text-teal-300 hover:text-teal-200 underline underline-offset-2"
+                  >
+                    Cash-Out &amp; 6-Pillar Legal →
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] leading-snug">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <div className="font-bold text-emerald-300 mb-0.5">1. Spend Order</div>
+                    <p className="text-slate-300">
+                      Free Monthly Allowance ({wallet?.monthlyFreeBigBrainAllowed ?? freeLimit} tokens,
+                      $0 cash value) draws first, then redeemable UPC (never expires).
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <div className="font-bold text-sky-300 mb-0.5">2. Typical AI Costs</div>
+                    <p className="text-slate-300">
+                      Local AI: <strong className="text-white">0 UPC</strong> · Standard Cloud:{' '}
+                      <strong className="text-white">{STANDARD_CLOUD_AI_COIN_COST} UPC</strong> (
+                      {formatUsdFromCents(upcToUsdCentsAtRate(STANDARD_CLOUD_AI_COIN_COST, liveRate))}) ·
+                      Heavy <span className="font-mono">--big</span>:{' '}
+                      <strong className="text-white">{HEAVY_CLOUD_AI_COIN_COST} UPC</strong>.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <div className="font-bold text-amber-300 mb-0.5">3. Zero Overdraft</div>
+                    <p className="text-slate-300">
+                      Balance never goes negative. Short tasks pause cleanly (HTTP 402) with the
+                      estimated top-up and a 1-click resume button.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <div className="font-bold text-teal-300 mb-0.5">4. Cash-Out &amp; Privacy</div>
+                    <p className="text-slate-300">
+                      0% fee redemption of purchased/received UPC ($1 min, $500/tx cap, IRS 1099 at
+                      $600/yr). Tokenized aliases only — never raw cards.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               {/* US Dollars ($ USD) -> Urban Poacher Tokens Instant Easy Checkout */}
               <form
                 onSubmit={handleUsdExchange}
@@ -1355,10 +1411,16 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
               {/* Token Packs Grid (USD Primary) */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                    <Store className="w-3.5 h-3.5 text-amber-400" />
-                    Urban Poacher Coin Packs (US Dollars)
-                  </h3>
+                  <div>
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                      <Store className="w-3.5 h-3.5 text-amber-400" />
+                      Urban Poacher Coin Packs (Discounted Bundles · US Dollars)
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Fixed bundle packs include volume discounts compared with the live USD parity
+                      exchange above ({liveRate.rateFormatted} / UPC). Packs never expire.
+                    </p>
+                  </div>
                   {wallet?.checkoutUrl && (
                     <a
                       href={wallet.checkoutUrl}

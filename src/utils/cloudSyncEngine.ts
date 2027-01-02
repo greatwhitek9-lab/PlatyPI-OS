@@ -180,10 +180,13 @@ export function summarizeCloudSnapshot(snapshot: WorkspaceBackupState): CloudSna
 
 export function loadStoredCloudSyncProfile(): CloudSyncProfile {
   const fallbackLabel = detectDefaultSyncDeviceLabel();
-  if (typeof window === 'undefined' || !window.localStorage) {
+  if (typeof window === 'undefined') {
     return { ...DEFAULT_CLOUD_SYNC_PROFILE, deviceLabel: fallbackLabel };
   }
   try {
+    if (!window.localStorage) {
+      return { ...DEFAULT_CLOUD_SYNC_PROFILE, deviceLabel: fallbackLabel };
+    }
     const raw = window.localStorage.getItem(PLATYPI_CLOUD_SYNC_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CLOUD_SYNC_PROFILE, deviceLabel: fallbackLabel };
     const parsed = JSON.parse(raw) as Partial<CloudSyncProfile>;
@@ -208,11 +211,13 @@ export function saveStoredCloudSyncProfile(profile: CloudSyncProfile): CloudSync
     lastSyncedAt: profile.lastSyncedAt ?? null,
     lastSnapshotDigest: profile.lastSnapshotDigest ?? null,
   };
-  if (typeof window !== 'undefined' && window.localStorage) {
+  if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(PLATYPI_CLOUD_SYNC_STORAGE_KEY, JSON.stringify(clean));
+      if (window.localStorage) {
+        window.localStorage.setItem(PLATYPI_CLOUD_SYNC_STORAGE_KEY, JSON.stringify(clean));
+      }
     } catch {
-      // ignore quota failures
+      // ignore quota failures or denied storage in strict iframes
     }
   }
   return clean;

@@ -343,7 +343,8 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
           { label: '1-Click Wi-Fi Monitor Button', text: 'Opens the Unified Wi-Fi Monitor (Packets, Handshakes, and Real-Time Deauth Detector) from anywhere without hunting across overlapping windows.' },
           { label: 'Pi 5, Hardware & Tools Popover', text: 'Header controls give single-row access to Pi 5 / Host Link, Hardware Manager (MT7921AU Monitor/Regular/Promiscuous state), Save USB, and the Tools popover (Touch Mode, Accessibility, All Tools Ctrl+K, and Quick Actions).' },
           { label: 'Touch / Touch ON Toggle', text: 'Switches the interface to 44–50 px thumb-friendly tap targets, enables the swipeable bottom Touch Control Dock, adds a one-tap 8-Gotchi Quick Deck, and offers a Fullscreen kiosk toggle.' },
-          { label: '5" & 7" Pi Touch Display 2 Presets', text: 'Switch density between 5" HiDPI, 7" Raspberry Pi Touch Display 2, and Auto detection directly inside the Touch Quick Control Deck.' },
+          { label: '5" & 7" Pi Touch Display 2 Presets', text: 'Switch density live between 5" HiDPI (1.35x), 7" native (1.0x), and Auto detection from the Cockpit Quick-Start Card or Touch Quick Control Deck. On Pi 4/5 standalone images, configure PANEL_SIZE, DISPLAY_SCALE, ROTATION=270, and ENABLE_OSK=1 in /boot/firmware/platypi_os/touch2.conf on the FAT32 bootfs partition.' },
+          { label: 'First-Run Quick-Start Cockpit Card', text: 'Provides a dismissible 4-step launch checklist at the top of Cockpit -> Overview covering Pi 5 & Touch Display 2 presets, Drivers check, live Free Monthly AI Quota (0 UPC local AI), and direct User Guide / Wiki access.' },
           { label: 'Built-In Hacker’s Virtual Keyboard', text: 'Provides Ctrl, Alt, Tab, Esc, arrows, and terminal symbols on touch screens without needing a physical keyboard.' },
           { label: 'Screen Fit Control', text: 'Fine-tune viewport padding, overscan compensation, and UI scaling for HDMI TVs, small field monitors, and tablets.' },
         ],
@@ -727,7 +728,8 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
       {
         type: 'bullets',
         items: [
-          { label: 'Easy Payment Checkout', text: 'Purchase Urban Poacher Tokens with 0% platform fee via Credit/Debit Card, Apple Pay / Google Pay, Bank ACH Transfer, or PayPal/Venmo (POST /api/ai-wallet/usd-exchange). Tokens credit immediately and generate a SHA-256 hash-chained 3rd-party receipt.' },
+          { label: 'Spend Order & Typical AI Costs', text: 'Billing draws from your synced Free Monthly Allowance first (resets monthly, $0.00 cash value), then permanent purchased/received UPC (never expires). Local AI (llama.cpp / Ollama): 0 UPC · Standard Cloud AI: 15 UPC (~$0.15) · Heavy --big Escalation: 35 UPC (~$0.35).' },
+          { label: 'Easy Payment Checkout & Bundle Packs', text: 'Purchase Urban Poacher Tokens at live parity with 0% platform fee via Credit/Debit Card, Apple Pay / Google Pay, Bank ACH Transfer, or PayPal/Venmo (POST /api/ai-wallet/usd-exchange), or pick discounted fixed bundles (Outback Scout 500 = $5.00, Netrunner Syndicate 1,500 = $12.00, Kaiju Fleet 5,000 = $30.00). Tokens credit immediately and generate a SHA-256 hash-chained 3rd-party receipt.' },
           { label: 'Live Parity Ticker', text: 'The Urban Poacher modal header shows the live USD/UPC rate and includes a 1-click Sync Rate button so buyers, AI billing, hardware checkout, and holder cash-outs always reflect the exact current AI Big Brain token dollar value.' },
         ],
       },
@@ -765,7 +767,7 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
       {
         type: 'bullets',
         items: [
-          { label: 'Eligible Redeemable Balance', text: 'Any holder or peer receiver of purchased/received Urban Poacher Tokens can redeem them for their current live AI Big Brain USD value at 0% platform fee (POST /api/ai-wallet/cashout). Free monthly compute tokens are non-redeemable ($0 cash surrender value).' },
+          { label: 'Eligible Redeemable Balance', text: 'Any holder or peer receiver of purchased/received Urban Poacher Tokens can redeem them for their current live AI Big Brain USD value at 0% platform fee ($1.00 min, $500.00 single-tx cap; POST /api/ai-wallet/cashout). Free monthly compute tokens are non-redeemable ($0 cash surrender value).' },
           { label: '4 Payout Rails', text: 'ACH Direct Deposit (1–2 business days), PayPal / Venmo (instant), Instant Debit Push (under 30 min), and USPS Certified Check (5–7 business days).' },
           { label: 'PCI-DSS v4.0 Input Guard', text: 'Raw 13–19 digit payment card PANs and raw bank routing/account numbers are strictly blocked client-side and server-side (HTTP 400 PCI_DSS_RAW_CARD_BLOCKED). Enter only tokenized payout aliases, PayPal emails, or @venmo handles.' },
         ],
