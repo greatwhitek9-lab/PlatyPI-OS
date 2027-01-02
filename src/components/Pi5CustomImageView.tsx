@@ -44,6 +44,7 @@ import {
 } from '../utils/pi5ImageBuilderLogic';
 import type { Pi5SshRemoteConfig } from '../utils/pi5StandaloneOsAssets';
 import type { Pi5ProvisionReceipt } from './Pi5QuickFlashView';
+import { InlineVerifiedSaveLinks } from './VerifiedDownloadDock';
 
 export interface Pi5CustomImageViewProps {
   config: Pi5OsBuildConfig;
@@ -721,8 +722,16 @@ export const Pi5CustomImageView: React.FC<Pi5CustomImageViewProps> = ({
                   </button>
                 </div>
                 {(directImageStatus || kitDownloadStatus) && (
-                  <div className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4]">
-                    {directImageStatus || kitDownloadStatus}
+                  <div className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4] space-y-2">
+                    <div>{directImageStatus || kitDownloadStatus}</div>
+                    <InlineVerifiedSaveLinks
+                      filenames={[
+                        directImageFilename,
+                        kitFilename,
+                        'platypi-pi5-imager.json',
+                        'build-platypi-standalone-os.sh',
+                      ]}
+                    />
                   </div>
                 )}
               </div>

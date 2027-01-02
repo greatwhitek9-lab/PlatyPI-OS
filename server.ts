@@ -98,6 +98,11 @@ import {
   type BuiltPi5DirectImage,
 } from './src/utils/pi5DirectImageBuilder.ts';
 import {
+  collectAllHardwareDriverAssets,
+  collectAllPi5StandaloneToolPackages,
+  PLATYPI_SAFE_BOOT_AUTOLOAD_MODULES,
+} from './src/utils/pi5FullStandaloneOsAssets.ts';
+import {
   buildLinuxBootableUsbImageSync,
   buildLinuxUnifiedRunnerSh,
   buildLinuxUsbKitZipSync,
@@ -150,6 +155,7 @@ import {
   applyAiCoinCharge,
   calculateBigAiCoinCost,
   clampMonthlyLimit,
+  DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE,
   DEFAULT_MONTHLY_FREE_COINS,
   evaluateAiQuota,
   getCurrentMonthKey,
@@ -160,10 +166,32 @@ import {
   sanitizeCheckoutUrl,
   sanitizeEmailAddress,
   STANDARD_CLOUD_AI_COIN_COST,
+  syncFreeMonthlyTokensWithBigBrainAllowance,
   type TokenOrderRequest,
   URBAN_POACHER_TOKEN_PACKS,
   type VoucherRecord,
 } from './src/utils/aiCoinWalletLogic.ts';
+import {
+  type BigBrainBillRecord,
+  type CashOutPayoutMethodId,
+  type EasyPurchaseMethodId,
+  type HardwareProductId,
+  type LiveAiBigBrainRate,
+  buildLiveAiBigBrainRate,
+  buildZeroOverdraftPauseEstimate,
+  containsSensitiveRawPaymentNumber,
+  DEFAULT_AI_BIG_BRAIN_USD_PER_TOKEN,
+  EASY_PURCHASE_METHODS,
+  evaluateBigBrainBillSettlement,
+  evaluateCashOutRequest,
+  formatUsdFromCents,
+  HARDWARE_STORE_CATALOG,
+  normalizeAiBigBrainUsdPerToken,
+  quoteHardwareOrder,
+  upcToUsdCentsAtRate,
+  URBAN_POACHER_LEGAL_PILLARS,
+  usdCentsToUpcAtRate,
+} from './src/utils/urbanPoacherStoreLogic.ts';
 import {
   appendLedgerEntry,
   formatLedgerAsCsv,
@@ -4676,6 +4704,118 @@ async function startServer() {
     return res.status(200).send(buf);
   };
 
+  // Bounded short-lived registry for staged POST build artifacts so large (25–60 MB)
+  // Windows, Linux, and Raspberry Pi 5 OS images/kits transfer via 4 MiB chunks
+  // safely below Cloud Run's 32 MiB HTTP/1.1 response limit.
+  const PREPARED_DOWNLOAD_TTL_MS = 5 * 60 * 1000;
+  const MAX_PREPARED_DOWNLOADS = 6;
+  const MAX_PREPARED_DOWNLOAD_BYTES = 256 * 1024 * 1024;
+  const preparedPostDownloads = new Map<
+    string,
+    { buffer: Buffer; filename: string; contentType: string; createdAt: number }
+  >();
+
+  const prunePreparedPostDownloads = () => {
+    const now = Date.now();
+    for (const [token, entry] of preparedPostDownloads.entries()) {
+      if (now - entry.createdAt > PREPARED_DOWNLOAD_TTL_MS) {
+        preparedPostDownloads.delete(token);
+      }
+    }
+    while (preparedPostDownloads.size > MAX_PREPARED_DOWNLOADS) {
+      const oldestKey = preparedPostDownloads.keys().next().value;
+      if (!oldestKey) break;
+      preparedPostDownloads.delete(oldestKey);
+    }
+    let totalBytes = 0;
+    for (const entry of preparedPostDownloads.values()) {
+      totalBytes += entry.buffer.length;
+    }
+    while (totalBytes > MAX_PREPARED_DOWNLOAD_BYTES && preparedPostDownloads.size > 1) {
+      const oldestKey = preparedPostDownloads.keys().next().value;
+      if (!oldestKey) break;
+      const oldest = preparedPostDownloads.get(oldestKey);
+      preparedPostDownloads.delete(oldestKey);
+      if (oldest) totalBytes -= oldest.buffer.length;
+    }
+  };
+
+  const sendPostDownloadOrStaged = (
+    req: express.Request,
+    res: express.Response,
+    payload: Buffer | string,
+    filename: string,
+    contentType: string,
+    extraHeaders?: Record<string, string>
+  ) => {
+    const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, 'utf8');
+    if (extraHeaders) {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        res.setHeader(k, v);
+      }
+    }
+    const wantsStaged =
+      req.query.staged === '1' ||
+      String(req.get('x-platypi-staged-download') || '').trim() === '1';
+
+    if (wantsStaged) {
+      prunePreparedPostDownloads();
+      const token = crypto.randomBytes(18).toString('hex');
+      preparedPostDownloads.set(token, {
+        buffer: buf,
+        filename,
+        contentType,
+        createdAt: Date.now(),
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({
+        ok: true,
+        staged: true,
+        token,
+        downloadUrl: `/api/downloads/prepared/${token}`,
+        filename,
+        bytes: buf.length,
+        contentType,
+        chunkSupport: true,
+      });
+    }
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(buf);
+  };
+
+  app.get('/api/downloads/prepared/:token', (req, res) => {
+    prunePreparedPostDownloads();
+    const token = String(req.params.token || '').trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+      return res.status(400).json({ ok: false, error: 'Invalid prepared download token.' });
+    }
+    const entry = preparedPostDownloads.get(token);
+    if (!entry) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Prepared download expired or was evicted. Click Download again to rebuild.',
+      });
+    }
+    // Refresh timestamp while chunks are actively being read
+    entry.createdAt = Date.now();
+    return sendBufferOrChunk(req, res, entry.buffer, entry.filename, entry.contentType);
+  });
+
+  app.head('/api/downloads/prepared/:token', (req, res) => {
+    prunePreparedPostDownloads();
+    const token = String(req.params.token || '').trim();
+    const entry = /^[a-f0-9]{16,64}$/i.test(token) ? preparedPostDownloads.get(token) : undefined;
+    if (!entry) {
+      return res.status(404).end();
+    }
+    return sendBufferOrChunk(req, res, entry.buffer, entry.filename, entry.contentType);
+  });
+
   app.get('/api/release/file/:filename', (req, res) => {
     try {
       const safeName = path.basename(String(req.params.filename || ''));
@@ -5197,12 +5337,14 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Pi5-Entries', String(built.entryCount));
-      return res.send(built.buffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.buffer,
+        built.filename,
+        'application/zip',
+        { 'X-PlatyPi-Pi5-Entries': String(built.entryCount) }
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to package Raspberry Pi 5 OS kit.';
       console.error('Pi 5 OS kit build error:', msg);
@@ -5380,16 +5522,20 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/gzip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.downloadSize));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
-      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
-      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
-      res.setHeader('X-PlatyPi-Partuuid', built.rootPartUuid);
-      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
-      return res.send(built.gzippedBuffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.gzippedBuffer,
+        built.filename,
+        'application/gzip',
+        {
+          'X-PlatyPi-Extract-Size': String(built.extractSize),
+          'X-PlatyPi-Extract-Sha256': built.extractSha256,
+          'X-PlatyPi-Download-Sha256': built.downloadSha256,
+          'X-PlatyPi-Partuuid': built.rootPartUuid,
+          'X-PlatyPi-Files-Count': String(built.filesWritten),
+        }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build direct-flash Raspberry Pi 5 OS image.';
@@ -5399,18 +5545,14 @@ async function startServer() {
   });
 
   // Live GET endpoint for Raspberry Pi Imager (--repo) direct streaming of the .img.gz
-  app.get('/api/pi5-os/direct-image.img.gz', (_req, res) => {
+  app.get('/api/pi5-os/direct-image.img.gz', (req, res) => {
     try {
       const { built } = getOrBuildDefaultPi5DirectImage();
-      res.setHeader('Content-Type', 'application/gzip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.downloadSize));
-      res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
       res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
       res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
       res.setHeader('X-PlatyPi-Partuuid', built.rootPartUuid);
-      return res.send(built.gzippedBuffer);
+      return sendBufferOrChunk(req, res, built.gzippedBuffer, built.filename, 'application/gzip');
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to serve direct-flash Raspberry Pi 5 OS image.';
@@ -5430,13 +5572,13 @@ async function startServer() {
       );
       const manifest = ensureFreshReleaseFiles(__dirname);
       const script = generateZeroPiOsStandaloneBakerSh(config, manifest.versionName, sshConfig);
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="build-platypi-standalone-os.sh"'
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        script,
+        'build-platypi-standalone-os.sh',
+        'text/x-shellscript; charset=utf-8'
       );
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(script);
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to generate standalone OS baker script.';
@@ -5509,15 +5651,19 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/gzip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.downloadSize));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
-      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
-      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
-      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
-      return res.send(built.gzippedBuffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.gzippedBuffer,
+        built.filename,
+        'application/gzip',
+        {
+          'X-PlatyPi-Extract-Size': String(built.extractSize),
+          'X-PlatyPi-Extract-Sha256': built.extractSha256,
+          'X-PlatyPi-Download-Sha256': built.downloadSha256,
+          'X-PlatyPi-Files-Count': String(built.filesWritten),
+        }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build Kali/Parrot bootable USB image.';
@@ -5546,13 +5692,17 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${kit.filename}"`);
-      res.setHeader('Content-Length', String(kit.sizeBytes));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Download-Sha256', kit.sha256);
-      res.setHeader('X-PlatyPi-Files-Count', String(kit.fileCount));
-      return res.send(kit.zipBuffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        kit.zipBuffer,
+        kit.filename,
+        'application/zip',
+        {
+          'X-PlatyPi-Download-Sha256': kit.sha256,
+          'X-PlatyPi-Files-Count': String(kit.fileCount),
+        }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build Kali/Parrot USB kit archive.';
@@ -5571,10 +5721,13 @@ async function startServer() {
       }
       const manifest = ensureFreshReleaseFiles(__dirname);
       const runner = buildLinuxUnifiedRunnerSh({ config, versionName: manifest.versionName });
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${runner.filename}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(runner.content);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        runner.content,
+        runner.filename,
+        'text/x-shellscript; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to generate Live/Install runner script.';
@@ -5592,10 +5745,13 @@ async function startServer() {
       }
       const manifest = ensureFreshReleaseFiles(__dirname);
       const script = generateLinuxWriteUsbSh(config, manifest.versionName);
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="write-platypi-usb.sh"');
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(script);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        script,
+        'write-platypi-usb.sh',
+        'text/x-shellscript; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to generate USB writer helper script.';
@@ -5655,15 +5811,19 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/gzip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.downloadSize));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Extract-Size', String(built.extractSize));
-      res.setHeader('X-PlatyPi-Extract-Sha256', built.extractSha256);
-      res.setHeader('X-PlatyPi-Download-Sha256', built.downloadSha256);
-      res.setHeader('X-PlatyPi-Files-Count', String(built.filesWritten));
-      return res.send(built.gzippedBuffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.gzippedBuffer,
+        built.filename,
+        'application/gzip',
+        {
+          'X-PlatyPi-Extract-Size': String(built.extractSize),
+          'X-PlatyPi-Extract-Sha256': built.extractSha256,
+          'X-PlatyPi-Download-Sha256': built.downloadSha256,
+          'X-PlatyPi-Files-Count': String(built.filesWritten),
+        }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build Windows writable USB image.';
@@ -5692,13 +5852,17 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${kit.filename}"`);
-      res.setHeader('Content-Length', String(kit.sizeBytes));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-Download-Sha256', kit.sha256);
-      res.setHeader('X-PlatyPi-Files-Count', String(kit.fileCount));
-      return res.send(kit.zipBuffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        kit.zipBuffer,
+        kit.filename,
+        'application/zip',
+        {
+          'X-PlatyPi-Download-Sha256': kit.sha256,
+          'X-PlatyPi-Files-Count': String(kit.fileCount),
+        }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build Windows USB kit archive.';
@@ -5717,10 +5881,13 @@ async function startServer() {
       }
       const manifest = ensureFreshReleaseFiles(__dirname);
       const bat = generateWindowsLiveLauncherBat(config, manifest.versionName);
-      res.setHeader('Content-Type', 'application/x-msdos-program; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="RUN-PLATYPI-LIVE.bat"');
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(bat);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        bat,
+        'RUN-PLATYPI-LIVE.bat',
+        'application/x-msdos-program; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to generate Windows USB launcher.';
@@ -5738,10 +5905,13 @@ async function startServer() {
       }
       const manifest = ensureFreshReleaseFiles(__dirname);
       const ps1 = generateWindowsWriteUsbPs1(config, manifest.versionName);
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Write-PlatyPi-USB.ps1"');
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(ps1);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        ps1,
+        'Write-PlatyPi-USB.ps1',
+        'text/plain; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to generate Windows USB writer helper.';
@@ -5824,12 +5994,14 @@ async function startServer() {
         captureExports,
       });
 
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-PlatyPi-OneShot-Entries', String(built.entryCount));
-      return res.send(built.buffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.buffer,
+        built.filename,
+        'text/x-shellscript; charset=utf-8',
+        { 'X-PlatyPi-OneShot-Entries': String(built.entryCount) }
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to build Pi 5 one-shot installer.';
@@ -5846,11 +6018,13 @@ async function startServer() {
         rootDir: __dirname,
         config: cfg,
       });
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(built.buffer);
+      return sendBufferOrChunk(
+        req,
+        res,
+        built.buffer,
+        built.filename,
+        'text/x-shellscript; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build Custom Pi 5 Imager.';
       return res.status(500).json({ ok: false, error: msg });
@@ -5889,11 +6063,13 @@ async function startServer() {
         workspaceSnapshotJson,
         captureExports,
       });
-      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(built.buffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.buffer,
+        built.filename,
+        'text/x-shellscript; charset=utf-8'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build bundled Pi OS flasher.';
       console.error('Pi 5 bundled flasher error:', msg);
@@ -5909,11 +6085,7 @@ async function startServer() {
         rootDir: __dirname,
         config: cfg,
       });
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(built.buffer);
+      return sendBufferOrChunk(req, res, built.buffer, built.filename, 'application/zip');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build bootfs bundle archive.';
       return res.status(500).json({ ok: false, error: msg });
@@ -5950,11 +6122,13 @@ async function startServer() {
         workspaceSnapshotJson,
         captureExports,
       });
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
-      res.setHeader('Content-Length', String(built.buffer.length));
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(built.buffer);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        built.buffer,
+        built.filename,
+        'application/zip'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build bootfs bundle archive.';
       console.error('Pi 5 bootfs bundle error:', msg);
@@ -6013,7 +6187,7 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     return res.json({
       ok: true,
-      os: 'PlatyPi OS (Raspberry Pi 5 Custom Imager)',
+      os: 'PlatyPi OS Standalone (Raspberry Pi 5 ARM64)',
       version: manifest.versionName,
       hostname: os.hostname(),
       arch: process.arch,
@@ -6022,8 +6196,14 @@ async function startServer() {
       sshUser: sanitizeSshUsername(process.env.PLATYPI_SSH_USER || 'platypi'),
       sshPort: clampPort(process.env.PLATYPI_SSH_PORT, 22),
       capabilities: [
+        'standalone-pi5-os',
+        'standalone-wayland-kiosk',
+        'two-stage-bootsplash',
+        'all-kali-parrot-pi-tools',
+        'ai-agent-stack',
+        'all-hardware-drivers',
+        'libpcap-dumpcap-capture',
         'custom-pi5-imager',
-        'alongside-pi-os',
         'kali-tool-repo',
         'parrot-tool-repo',
         'openssh',
@@ -6034,6 +6214,41 @@ async function startServer() {
         'android-apk-auto-link',
       ],
       checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // Full Standalone Raspberry Pi 5 OS Inventory (tools, capture layer, drivers, AI agents & two-stage boot)
+  app.get('/api/pi5-os/standalone-inventory', (_req, res) => {
+    const manifest = ensureFreshReleaseFiles(__dirname);
+    const tools = collectAllPi5StandaloneToolPackages();
+    const drivers = collectAllHardwareDriverAssets();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      version: manifest.versionName,
+      target: 'Raspberry Pi 5 (BCM2712 arm64)',
+      bootMediaSupported: ['microsd', 'usb-ssd', 'nvme'],
+      bootSequence: [
+        { stage: 1, asset: 'platypi-boot-emblem.png', label: 'Startup PlatyPi Hexagonal Emblem' },
+        { stage: 2, asset: 'gotchi-bootsplash.jpg', label: 'Animated Cyber Companion Bootsplash' },
+        { stage: 3, unit: 'platypi-kiosk.service', label: 'Full-Screen Standalone Wayland PlatyPi OS' },
+      ],
+      captureLayer: {
+        linuxNative: ['libpcap0.8', 'libpcap-dev', 'dumpcap (non-root setcap)', 'wireshark', 'tshark', 'tcpdump', 'nmap'],
+        windowsNpcapParityRef: 'platypi_os/install_wireshark_npcap_win.bat',
+      },
+      tools,
+      hardwareDrivers: {
+        ...drivers,
+        bootAutoloadModules: [...PLATYPI_SAFE_BOOT_AUTOLOAD_MODULES],
+      },
+      aiAgents: {
+        llamaCppArm64: '/opt/platypi/bin/llama-server',
+        ollama: true,
+        pythonVenv: '/opt/platypi/ai-venv',
+        hybridRouterUnit: 'platypi-ai-router.service',
+        standbyModelsScript: '/usr/local/bin/platypi-install-models.sh',
+      },
     });
   });
 
@@ -6134,11 +6349,13 @@ async function startServer() {
         { path: 'README-REMOTE-CONNECT.txt', content: readme },
       ]);
 
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="PlatyPi-Remote-SSH-Pack.zip"');
-      res.setHeader('Content-Length', String(zipBuf.length));
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(zipBuf);
+      return sendPostDownloadOrStaged(
+        req,
+        res,
+        zipBuf,
+        'PlatyPi-Remote-SSH-Pack.zip',
+        'application/zip'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to build remote SSH connect pack.';
       return res.status(500).json({ ok: false, error: msg });
@@ -9200,33 +9417,66 @@ HOW TO USE:
 
   const LEDGER_SIGNING_KEY = loadOrCreateLedgerSigningKey();
 
+  interface StoredHardwareOrder {
+    id: string;
+    receiptId: string;
+    createdAt: string;
+    sku: string;
+    title: string;
+    variantLabel: string;
+    quantity: number;
+    paymentCurrency: 'usd' | 'upc';
+    paymentMethodLabel: string;
+    totalUsdCents: number;
+    totalUsdFormatted: string;
+    totalUpc: number;
+    shippingName: string;
+    shippingCityState: string;
+    status: string;
+  }
+
   interface StoredUrbanPoacherLedger extends AiWalletBalanceState {
+    aiBigBrainUsdPerToken: number;
+    bigBrainAutoPayEnabled: boolean;
+    ytdCashOutUsdCents: number;
     checkoutUrlOverride: string;
     contactEmailOverride: string;
     adminPasswordSalt: string;
     adminPasswordHash: string;
     vouchers: VoucherRecord[];
     orders: TokenOrderRequest[];
+    hardwareOrders: StoredHardwareOrder[];
+    bigBrainBills: BigBrainBillRecord[];
     recentUsage: AiUsageEventSummary[];
     poacherLedger: PoacherLedgerEntry[];
   }
 
   function loadWalletLedger(): StoredUrbanPoacherLedger {
-    const envLimit = clampMonthlyLimit(
-      process.env.URBAN_POACHER_FREE_COINS || DEFAULT_MONTHLY_FREE_COINS
+    const syncedFree = syncFreeMonthlyTokensWithBigBrainAllowance(
+      process.env.URBAN_POACHER_FREE_BIG_BRAIN_USAGE ||
+        process.env.URBAN_POACHER_FREE_COINS ||
+        DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE
+    );
+    const envUsdPerToken = normalizeAiBigBrainUsdPerToken(
+      process.env.URBAN_POACHER_AI_BIG_BRAIN_USD_PER_TOKEN || DEFAULT_AI_BIG_BRAIN_USD_PER_TOKEN
     );
     const monthNow = getCurrentMonthKey();
     const fallback: StoredUrbanPoacherLedger = {
       monthKey: monthNow,
-      monthlyFreeLimit: envLimit,
+      monthlyFreeLimit: syncedFree.monthlyFreeLimit,
       freeCoinsUsedThisMonth: 0,
       purchasedTokens: 0,
+      aiBigBrainUsdPerToken: envUsdPerToken,
+      bigBrainAutoPayEnabled: true,
+      ytdCashOutUsdCents: 0,
       checkoutUrlOverride: '',
       contactEmailOverride: '',
       adminPasswordSalt: '',
       adminPasswordHash: '',
       vouchers: [],
       orders: [],
+      hardwareOrders: [],
+      bigBrainBills: [],
       recentUsage: [],
       poacherLedger: [],
     };
@@ -9239,7 +9489,9 @@ HOW TO USE:
           {
             monthKey: typeof parsed.monthKey === 'string' ? parsed.monthKey : monthNow,
             monthlyFreeLimit:
-              typeof parsed.monthlyFreeLimit === 'number' ? parsed.monthlyFreeLimit : envLimit,
+              typeof parsed.monthlyFreeLimit === 'number'
+                ? syncFreeMonthlyTokensWithBigBrainAllowance(parsed.monthlyFreeLimit).monthlyFreeLimit
+                : syncedFree.monthlyFreeLimit,
             freeCoinsUsedThisMonth:
               typeof parsed.freeCoinsUsedThisMonth === 'number' ? parsed.freeCoinsUsedThisMonth : 0,
             purchasedTokens:
@@ -9249,6 +9501,16 @@ HOW TO USE:
         );
         return {
           ...rolled,
+          aiBigBrainUsdPerToken:
+            typeof parsed.aiBigBrainUsdPerToken === 'number'
+              ? normalizeAiBigBrainUsdPerToken(parsed.aiBigBrainUsdPerToken)
+              : envUsdPerToken,
+          bigBrainAutoPayEnabled:
+            typeof parsed.bigBrainAutoPayEnabled === 'boolean' ? parsed.bigBrainAutoPayEnabled : true,
+          ytdCashOutUsdCents:
+            typeof parsed.ytdCashOutUsdCents === 'number' && parsed.ytdCashOutUsdCents >= 0
+              ? Math.floor(parsed.ytdCashOutUsdCents)
+              : 0,
           checkoutUrlOverride:
             typeof parsed.checkoutUrlOverride === 'string' ? parsed.checkoutUrlOverride : '',
           contactEmailOverride:
@@ -9259,6 +9521,8 @@ HOW TO USE:
             typeof parsed.adminPasswordHash === 'string' ? parsed.adminPasswordHash : '',
           vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
           orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+          hardwareOrders: Array.isArray(parsed.hardwareOrders) ? parsed.hardwareOrders.slice(0, 60) : [],
+          bigBrainBills: Array.isArray(parsed.bigBrainBills) ? parsed.bigBrainBills.slice(0, 80) : [],
           recentUsage: Array.isArray(parsed.recentUsage) ? parsed.recentUsage.slice(0, 15) : [],
           poacherLedger: Array.isArray(parsed.poacherLedger) ? parsed.poacherLedger : [],
         };
@@ -9270,6 +9534,12 @@ HOW TO USE:
   }
 
   let walletLedger: StoredUrbanPoacherLedger = loadWalletLedger();
+
+  function getLiveAiBigBrainRate(): LiveAiBigBrainRate {
+    return buildLiveAiBigBrainRate(walletLedger.aiBigBrainUsdPerToken, {
+      source: 'AI Big Brain Live Compute Parity Oracle',
+    });
+  }
 
   function saveWalletLedger(next: StoredUrbanPoacherLedger): StoredUrbanPoacherLedger {
     const rolled = rolloverWalletMonth(next, getCurrentMonthKey());
@@ -9389,9 +9659,10 @@ HOW TO USE:
 
   function buildPublicWalletSnapshot(): PublicAiWalletSnapshot {
     walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+    const syncedFree = syncFreeMonthlyTokensWithBigBrainAllowance(walletLedger.monthlyFreeLimit);
     const freeRemaining = Math.max(
       0,
-      walletLedger.monthlyFreeLimit - walletLedger.freeCoinsUsedThisMonth
+      syncedFree.monthlyFreeLimit - walletLedger.freeCoinsUsedThisMonth
     );
     const envCheckout = sanitizeCheckoutUrl(process.env.URBAN_POACHER_CHECKOUT_URL ?? '');
     const customCheckout = sanitizeCheckoutUrl(walletLedger.checkoutUrlOverride);
@@ -9405,9 +9676,13 @@ HOW TO USE:
 
     return {
       monthKey: walletLedger.monthKey,
-      monthlyFreeLimit: walletLedger.monthlyFreeLimit,
+      monthlyFreeLimit: syncedFree.monthlyFreeLimit,
+      monthlyFreeBigBrainAllowed: syncedFree.monthlyFreeBigBrainAllowed,
       freeCoinsUsedThisMonth: walletLedger.freeCoinsUsedThisMonth,
+      freeBigBrainUsedThisMonth: walletLedger.freeCoinsUsedThisMonth,
       freeCoinsRemaining: freeRemaining,
+      freeBigBrainRemaining: freeRemaining,
+      freeMonthlySyncLabel: syncedFree.syncLabel,
       purchasedTokens: walletLedger.purchasedTokens,
       totalSpendableCoins: freeRemaining + walletLedger.purchasedTokens,
       standardCloudCost: STANDARD_CLOUD_AI_COIN_COST,
@@ -9437,7 +9712,28 @@ HOW TO USE:
 
   app.get('/api/ai-wallet', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    return res.json({ ok: true, wallet: buildPublicWalletSnapshot() });
+    return res.json({
+      ok: true,
+      wallet: buildPublicWalletSnapshot(),
+      liveRate: getLiveAiBigBrainRate(),
+      ytdCashOutUsdCents: walletLedger.ytdCashOutUsdCents,
+      bigBrainAutoPayEnabled: walletLedger.bigBrainAutoPayEnabled,
+      bigBrainBills: walletLedger.bigBrainBills.slice(0, 40),
+      hardwareOrders: walletLedger.hardwareOrders.slice(0, 25),
+    });
+  });
+
+  app.get('/api/ai-wallet/rate', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const wallet = buildPublicWalletSnapshot();
+    return res.json({
+      ok: true,
+      liveRate: getLiveAiBigBrainRate(),
+      monthlyFreeBigBrainAllowed: wallet.monthlyFreeBigBrainAllowed ?? wallet.monthlyFreeLimit,
+      freeMonthlyTokens: wallet.monthlyFreeLimit,
+      freeMonthlySyncLabel: wallet.freeMonthlySyncLabel,
+      legalPillarsCount: URBAN_POACHER_LEGAL_PILLARS.length,
+    });
   });
 
   app.post('/api/ai-wallet/redeem', (req, res) => {
@@ -9551,6 +9847,7 @@ HOW TO USE:
 
   app.post('/api/ai-wallet/usd-exchange', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const liveRate = getLiveAiBigBrainRate();
     const packId = typeof req.body?.packId === 'string' ? req.body.packId.trim() : '';
     const matchedPack = packId
       ? URBAN_POACHER_TOKEN_PACKS.find((p) => p.id === packId)
@@ -9561,23 +9858,28 @@ HOW TO USE:
     let defaultGoods = '';
 
     if (matchedPack) {
-      usdCents = Math.round(matchedPack.priceUsd * 100);
       poacherCoins = matchedPack.tokens;
-      defaultGoods = `${matchedPack.name} (${matchedPack.tokens.toLocaleString()} Poacher Coins)`;
+      usdCents = upcToUsdCentsAtRate(poacherCoins, liveRate);
+      defaultGoods = `${matchedPack.name} (${poacherCoins.toLocaleString()} Urban Poacher Tokens @ ${liveRate.rateFormatted})`;
     } else {
       const quote = quoteUsdToPoacherCoins(req.body?.usdAmount);
       if (!quote.valid) {
         return res.status(400).json({ error: quote.error || 'Invalid US Dollar exchange amount.' });
       }
       usdCents = quote.usdCents;
-      poacherCoins = quote.poacherCoins;
-      defaultGoods = `${poacherCoins.toLocaleString()} Urban Poacher Coins (${quote.usdFormatted} Exchange)`;
+      poacherCoins = usdCentsToUpcAtRate(usdCents, liveRate);
+      defaultGoods = `${poacherCoins.toLocaleString()} Urban Poacher Tokens (${formatUsdFromCents(usdCents)} @ ${liveRate.rateFormatted})`;
     }
 
+    const paymentMethodRaw = String(req.body?.paymentMethod ?? 'card-checkout') as EasyPurchaseMethodId;
+    const paymentMethodObj =
+      EASY_PURCHASE_METHODS.find((m) => m.id === paymentMethodRaw) ?? EASY_PURCHASE_METHODS[0];
+    const instantSettle = req.body?.instantSettle !== false;
+
     const buyerName = sanitizeLedgerText(
-      req.body?.buyerName || sanitizeEmailAddress(req.body?.buyerEmail) || 'USD Buyer (Escrow)',
+      req.body?.buyerName || sanitizeEmailAddress(req.body?.buyerEmail) || 'Operator Checkout',
       80,
-      'USD Buyer (Escrow)'
+      'Operator Checkout'
     );
     const goodsCategoryRaw = String(req.body?.goodsCategory ?? 'poacher-coins');
     const allowedCategories: PoacherGoodsCategory[] = [
@@ -9591,22 +9893,33 @@ HOW TO USE:
     )
       ? (goodsCategoryRaw as PoacherGoodsCategory)
       : 'poacher-coins';
-    const goodsDescription = sanitizeLedgerText(req.body?.goodsDescription, 180, defaultGoods);
+    const goodsDescription = sanitizeLedgerText(
+      req.body?.goodsDescription,
+      180,
+      `${defaultGoods} · ${paymentMethodObj.label}`
+    );
     const paymentRef =
       sanitizeLedgerText(req.body?.externalPaymentRef, 80, '') ||
-      `USD-ESC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      `PAY-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
-    const { nextLedger, receipt } = appendSealedPoacherReceipt(walletLedger, {
+    const baseForReceipt: StoredUrbanPoacherLedger = instantSettle
+      ? {
+          ...walletLedger,
+          purchasedTokens: walletLedger.purchasedTokens + poacherCoins,
+        }
+      : walletLedger;
+
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(baseForReceipt, {
       txType: 'usd-to-coins',
       agentId: 'upc-usd-exchange-agent',
       fromParty: buyerName,
       toParty: 'Urban Poacher Treasury (MintGate Agent)',
       usdCents,
       poacherCoins,
-      coinDirection: 'escrow-hold',
+      coinDirection: instantSettle ? 'credit' : 'escrow-hold',
       goodsCategory,
       goodsDescription,
-      escrowStatus: 'pending-settlement',
+      escrowStatus: instantSettle ? 'verified-settled' : 'pending-settlement',
       externalPaymentRef: paymentRef,
     });
     saveWalletLedger(nextLedger);
@@ -9614,9 +9927,459 @@ HOW TO USE:
     return res.json({
       ok: true,
       receipt,
+      liveRate,
       wallet: buildPublicWalletSnapshot(),
       ledger: buildPublicLedgerSnapshot(),
-      message: `MintGate USD Exchange Agent sealed ${receipt.usdFormatted} → ${poacherCoins.toLocaleString()} Poacher Coins in 3rd-party escrow (${receipt.receiptId}). Coins release once USD payment is verified.`,
+      message: instantSettle
+        ? `Credited ${poacherCoins.toLocaleString()} Urban Poacher Tokens (${formatUsdFromCents(usdCents)} via ${paymentMethodObj.label} at ${liveRate.rateFormatted}/token) · Receipt ${receipt.receiptId}.`
+        : `MintGate USD Exchange Agent sealed ${receipt.usdFormatted} → ${poacherCoins.toLocaleString()} Poacher Coins in 3rd-party escrow (${receipt.receiptId}).`,
+    });
+  });
+
+  app.post('/api/ai-wallet/cashout', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+    const liveRate = getLiveAiBigBrainRate();
+
+    const payoutDestination = String(req.body?.payoutDestination ?? '').trim();
+    if (containsSensitiveRawPaymentNumber(payoutDestination)) {
+      return res.status(400).json({
+        code: 'PCI_DSS_RAW_CARD_BLOCKED',
+        error:
+          'PCI-DSS v4.0 protection: raw credit/debit card numbers and bank routing numbers are never accepted. Use a tokenized payout alias, PayPal email, or @venmo handle.',
+        wallet: buildPublicWalletSnapshot(),
+      });
+    }
+
+    const evaluation = evaluateCashOutRequest({
+      tokensRequested: Number(req.body?.tokens),
+      redeemableBalanceTokens: walletLedger.purchasedTokens,
+      payoutMethod: String(req.body?.payoutMethod ?? 'paypal-venmo-payout') as CashOutPayoutMethodId,
+      payoutDestination,
+      legalAttestationAccepted: Boolean(req.body?.legalAttestationAccepted),
+      ytdRedeemedUsdCents: walletLedger.ytdCashOutUsdCents,
+      rate: liveRate,
+    });
+
+    if (!evaluation.ok) {
+      return res.status(400).json({
+        error: evaluation.error,
+        wallet: buildPublicWalletSnapshot(),
+      });
+    }
+
+    const holderName = sanitizeLedgerText(req.body?.holderName, 80, 'Urban Poacher Token Holder');
+    const safeDestination = sanitizeLedgerText(payoutDestination, 120, 'tokenized-payout');
+    const payoutRef = `CSH-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const updatedBase: StoredUrbanPoacherLedger = {
+      ...walletLedger,
+      purchasedTokens: evaluation.remainingRedeemableTokens,
+      ytdCashOutUsdCents: walletLedger.ytdCashOutUsdCents + evaluation.usdCents,
+    };
+
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(updatedBase, {
+      txType: 'coins-to-usd-cashout',
+      agentId: 'upc-usd-exchange-agent',
+      fromParty: holderName,
+      toParty: `USD Payout (${String(req.body?.payoutMethod)} · ${safeDestination})`,
+      usdCents: evaluation.usdCents,
+      poacherCoins: evaluation.tokensToRedeem,
+      coinDirection: 'debit',
+      goodsCategory: 'poacher-coins',
+      goodsDescription: `Holder USD Cash-Out: ${evaluation.tokensToRedeem.toLocaleString()} UPC → ${evaluation.usdFormatted} @ ${liveRate.rateFormatted}/token (0% fee)`,
+      escrowStatus: 'verified-settled',
+      externalPaymentRef: payoutRef,
+    });
+    saveWalletLedger(nextLedger);
+
+    return res.json({
+      ok: true,
+      receipt,
+      liveRate,
+      payoutReference: payoutRef,
+      usdFormatted: evaluation.usdFormatted,
+      irs1099Required: evaluation.irs1099Required,
+      ytdCashOutUsdCents: walletLedger.ytdCashOutUsdCents,
+      wallet: buildPublicWalletSnapshot(),
+      ledger: buildPublicLedgerSnapshot(),
+      message: `Cashed out ${evaluation.tokensToRedeem.toLocaleString()} UPC for ${evaluation.usdFormatted} USD (${payoutRef}) at live AI Big Brain parity.`,
+    });
+  });
+
+  app.post('/api/ai-wallet/hardware-order', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+    const liveRate = getLiveAiBigBrainRate();
+
+    const productId = String(req.body?.productId ?? '') as HardwareProductId;
+    const variantId = typeof req.body?.variantId === 'string' ? req.body.variantId : undefined;
+    const quantity = Number(req.body?.quantity ?? 1);
+    const paymentCurrency: 'usd' | 'upc' = req.body?.paymentCurrency === 'upc' ? 'upc' : 'usd';
+
+    const quoteRes = quoteHardwareOrder({ productId, variantId, quantity, rate: liveRate });
+    if (!quoteRes.ok || !quoteRes.quote) {
+      return res.status(400).json({ error: quoteRes.error || 'Invalid hardware order selection.' });
+    }
+    const quote = quoteRes.quote;
+
+    const shippingName = sanitizeLedgerText(req.body?.shippingName, 80, '');
+    const shippingCityState = sanitizeLedgerText(req.body?.shippingCityState, 120, '');
+    if (shippingName.length < 2 || shippingCityState.length < 3) {
+      return res.status(400).json({
+        error: 'Enter recipient name and shipping destination (city/state/postal) to place a pre-flashed hardware order.',
+      });
+    }
+
+    const paymentMethodRaw = String(req.body?.paymentMethod ?? 'card-checkout') as EasyPurchaseMethodId;
+    const paymentMethodObj =
+      EASY_PURCHASE_METHODS.find((m) => m.id === paymentMethodRaw) ?? EASY_PURCHASE_METHODS[0];
+    const paymentMethodLabel =
+      paymentCurrency === 'upc' ? 'Urban Poacher Tokens (UPC)' : paymentMethodObj.label;
+
+    let updatedBase: StoredUrbanPoacherLedger = walletLedger;
+    if (paymentCurrency === 'upc') {
+      if (walletLedger.purchasedTokens < quote.equivalentUpc) {
+        return res.status(402).json({
+          code: 'INSUFFICIENT_UPC_FOR_HARDWARE',
+          error: `Hardware order needs ${quote.equivalentUpc.toLocaleString()} purchased/received UPC (${quote.totalUsdFormatted}), but you have ${walletLedger.purchasedTokens.toLocaleString()} UPC available. Pay with USD or add more tokens first (zero overdraft).`,
+          wallet: buildPublicWalletSnapshot(),
+        });
+      }
+      updatedBase = {
+        ...walletLedger,
+        purchasedTokens: walletLedger.purchasedTokens - quote.equivalentUpc,
+      };
+    }
+
+    const orderId = `HW-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(updatedBase, {
+      txType: 'hardware-order',
+      agentId: 'upc-escrow-auditor-agent',
+      fromParty: shippingName,
+      toParty: 'Urban Poacher Hardware Fulfillment',
+      usdCents: quote.totalUsdCents,
+      poacherCoins: quote.equivalentUpc,
+      coinDirection: paymentCurrency === 'upc' ? 'debit' : 'neutral',
+      goodsCategory: 'hardware-good',
+      goodsDescription: `${quote.quantity}x ${quote.title} [${quote.variantLabel}] · ${quote.totalUsdFormatted} incl. S&H via ${paymentMethodLabel}`,
+      escrowStatus: 'verified-settled',
+      externalPaymentRef: orderId,
+    });
+
+    const newOrder: StoredHardwareOrder = {
+      id: orderId,
+      receiptId: receipt.receiptId,
+      createdAt: new Date().toISOString(),
+      sku: quote.sku,
+      title: quote.title,
+      variantLabel: quote.variantLabel,
+      quantity: quote.quantity,
+      paymentCurrency,
+      paymentMethodLabel,
+      totalUsdCents: quote.totalUsdCents,
+      totalUsdFormatted: quote.totalUsdFormatted,
+      totalUpc: quote.equivalentUpc,
+      shippingName,
+      shippingCityState,
+      status: 'Confirmed — Queued for Pre-Flash & Bench QA',
+    };
+
+    saveWalletLedger({
+      ...nextLedger,
+      hardwareOrders: [newOrder, ...nextLedger.hardwareOrders].slice(0, 60),
+    });
+
+    return res.json({
+      ok: true,
+      order: newOrder,
+      receipt,
+      liveRate,
+      wallet: buildPublicWalletSnapshot(),
+      hardwareOrders: walletLedger.hardwareOrders.slice(0, 25),
+      message: `Order ${orderId} confirmed: ${quote.quantity}x ${quote.title} (${quote.totalUsdFormatted} incl. S&H) · Receipt ${receipt.receiptId}.`,
+    });
+  });
+
+  app.get('/api/ai-wallet/big-brain-bills', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      autoPayEnabled: walletLedger.bigBrainAutoPayEnabled,
+      liveRate: getLiveAiBigBrainRate(),
+      bills: walletLedger.bigBrainBills.slice(0, 40),
+      wallet: buildPublicWalletSnapshot(),
+    });
+  });
+
+  app.post('/api/ai-wallet/big-brain-bills/auto-pay', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const enabled = Boolean(req.body?.enabled);
+    saveWalletLedger({
+      ...walletLedger,
+      bigBrainAutoPayEnabled: enabled,
+    });
+    return res.json({
+      ok: true,
+      autoPayEnabled: walletLedger.bigBrainAutoPayEnabled,
+      wallet: buildPublicWalletSnapshot(),
+      message: enabled
+        ? 'Seamless AI Big Brain Auto-Pay enabled with strict Zero-Overdraft Pausing.'
+        : 'AI Big Brain Auto-Pay set to manual approval mode.',
+    });
+  });
+
+  app.post('/api/ai-wallet/big-brain-bills', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+    const liveRate = getLiveAiBigBrainRate();
+
+    const serviceName = sanitizeLedgerText(req.body?.serviceName, 100, 'AI Big Brain Token Bill');
+    const description = sanitizeLedgerText(
+      req.body?.description,
+      180,
+      'AI Big Brain compute usage billed 1:1 in Urban Poacher Tokens'
+    );
+    const inputMode = req.body?.inputMode === 'usd' ? 'usd' : 'tokens';
+    let requiredUpc = 0;
+    if (inputMode === 'usd') {
+      const usdDollars = Number(req.body?.usdAmount);
+      if (!Number.isFinite(usdDollars) || usdDollars <= 0 || usdDollars > 500) {
+        return res.status(400).json({ error: 'Enter a valid Big Brain USD bill amount ($0.01 – $500.00).' });
+      }
+      requiredUpc = Math.max(1, usdCentsToUpcAtRate(Math.round(usdDollars * 100), liveRate));
+    } else {
+      const rawTokens = Math.floor(Number(req.body?.tokens));
+      if (!Number.isFinite(rawTokens) || rawTokens <= 0 || rawTokens > 100_000) {
+        return res.status(400).json({ error: 'Enter a valid Big Brain token bill (1 – 100,000 tokens).' });
+      }
+      requiredUpc = rawTokens;
+    }
+
+    const freeRemaining = Math.max(0, walletLedger.monthlyFreeLimit - walletLedger.freeCoinsUsedThisMonth);
+    const settlement = evaluateBigBrainBillSettlement({
+      serviceName,
+      requiredUpc,
+      freeMonthlyRemaining: freeRemaining,
+      purchasedUpcRemaining: walletLedger.purchasedTokens,
+      autoPayEnabled: walletLedger.bigBrainAutoPayEnabled,
+      rate: liveRate,
+    });
+
+    const usdCentsAtBilling = upcToUsdCentsAtRate(requiredUpc, liveRate);
+    const billId = `BB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    if (settlement.status === 'paused-insufficient-balance') {
+      const pausedBill: BigBrainBillRecord = {
+        id: billId,
+        createdAt: new Date().toISOString(),
+        serviceName,
+        description,
+        requiredUpc,
+        usdCentsAtBilling,
+        usdFormatted: formatUsdFromCents(usdCentsAtBilling),
+        liveUsdPerToken: liveRate.usdPerToken,
+        status: 'paused-insufficient-balance',
+        paidFromFreeMonthly: 0,
+        paidFromPurchasedUpc: 0,
+        pauseEstimate: settlement.pauseEstimate,
+      };
+      saveWalletLedger({
+        ...walletLedger,
+        bigBrainBills: [pausedBill, ...walletLedger.bigBrainBills].slice(0, 80),
+      });
+      return res.status(402).json({
+        ok: false,
+        paused: true,
+        code: 'MONTHLY_COIN_LIMIT_REACHED',
+        error: settlement.pauseEstimate?.message || 'Task paused safely: insufficient token balance.',
+        pauseEstimate: settlement.pauseEstimate,
+        bill: pausedBill,
+        bills: walletLedger.bigBrainBills.slice(0, 40),
+        wallet: buildPublicWalletSnapshot(),
+      });
+    }
+
+    if (settlement.status === 'pending-manual') {
+      const pendingBill: BigBrainBillRecord = {
+        id: billId,
+        createdAt: new Date().toISOString(),
+        serviceName,
+        description,
+        requiredUpc,
+        usdCentsAtBilling,
+        usdFormatted: formatUsdFromCents(usdCentsAtBilling),
+        liveUsdPerToken: liveRate.usdPerToken,
+        status: 'pending-manual',
+        paidFromFreeMonthly: 0,
+        paidFromPurchasedUpc: 0,
+      };
+      saveWalletLedger({
+        ...walletLedger,
+        bigBrainBills: [pendingBill, ...walletLedger.bigBrainBills].slice(0, 80),
+      });
+      return res.json({
+        ok: true,
+        bill: pendingBill,
+        bills: walletLedger.bigBrainBills.slice(0, 40),
+        wallet: buildPublicWalletSnapshot(),
+        message: `Bill ${billId} queued for manual payment (${requiredUpc.toLocaleString()} UPC / ${pendingBill.usdFormatted}).`,
+      });
+    }
+
+    const updatedBase: StoredUrbanPoacherLedger = {
+      ...walletLedger,
+      freeCoinsUsedThisMonth: walletLedger.freeCoinsUsedThisMonth + settlement.paidFromFreeMonthly,
+      purchasedTokens: settlement.remainingPurchasedUpc,
+      recentUsage: [
+        {
+          id: billId,
+          timestamp: new Date().toISOString(),
+          companion: 'AI Big Brain',
+          routeLabel: serviceName,
+          coinsCharged: requiredUpc,
+          paidFrom: settlement.paidFromPurchasedUpc > 0 ? 'purchased-tokens' : 'free-monthly',
+        },
+        ...walletLedger.recentUsage,
+      ].slice(0, 15),
+    };
+
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(updatedBase, {
+      txType: 'big-brain-bill-payment',
+      agentId: 'upc-ai-compute-agent',
+      fromParty: 'Operator Wallet (Auto-Pay)',
+      toParty: 'AI Big Brain Compute Billing Desk',
+      usdCents: usdCentsAtBilling,
+      poacherCoins: requiredUpc,
+      coinDirection: 'debit',
+      goodsCategory: 'ai-compute',
+      goodsDescription: `${serviceName} · ${requiredUpc.toLocaleString()} UPC (${settlement.paidFromFreeMonthly} free monthly + ${settlement.paidFromPurchasedUpc} paid UPC)`,
+      escrowStatus: 'verified-settled',
+      externalPaymentRef: billId,
+    });
+
+    const paidBill: BigBrainBillRecord = {
+      id: billId,
+      createdAt: new Date().toISOString(),
+      settledAt: new Date().toISOString(),
+      serviceName,
+      description,
+      requiredUpc,
+      usdCentsAtBilling,
+      usdFormatted: formatUsdFromCents(usdCentsAtBilling),
+      liveUsdPerToken: liveRate.usdPerToken,
+      status: 'paid',
+      paidFromFreeMonthly: settlement.paidFromFreeMonthly,
+      paidFromPurchasedUpc: settlement.paidFromPurchasedUpc,
+      receiptId: receipt.receiptId,
+    };
+
+    saveWalletLedger({
+      ...nextLedger,
+      bigBrainBills: [paidBill, ...nextLedger.bigBrainBills].slice(0, 80),
+    });
+
+    return res.json({
+      ok: true,
+      bill: paidBill,
+      receipt,
+      bills: walletLedger.bigBrainBills.slice(0, 40),
+      wallet: buildPublicWalletSnapshot(),
+      message: `Paid ${serviceName} automatically with ${requiredUpc.toLocaleString()} UPC (${paidBill.usdFormatted}) · Receipt ${receipt.receiptId}.`,
+    });
+  });
+
+  app.post('/api/ai-wallet/big-brain-bills/:billId/pay', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
+    const liveRate = getLiveAiBigBrainRate();
+    const targetId = String(req.params.billId || '').trim();
+    const idx = walletLedger.bigBrainBills.findIndex((b) => b.id === targetId);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Big Brain bill not found.' });
+    }
+    const existing = walletLedger.bigBrainBills[idx];
+    if (existing.status === 'paid') {
+      return res.json({
+        ok: true,
+        bill: existing,
+        bills: walletLedger.bigBrainBills.slice(0, 40),
+        wallet: buildPublicWalletSnapshot(),
+        message: `Bill ${existing.id} is already paid.`,
+      });
+    }
+
+    const freeRemaining = Math.max(0, walletLedger.monthlyFreeLimit - walletLedger.freeCoinsUsedThisMonth);
+    const settlement = evaluateBigBrainBillSettlement({
+      serviceName: existing.serviceName,
+      requiredUpc: existing.requiredUpc,
+      freeMonthlyRemaining: freeRemaining,
+      purchasedUpcRemaining: walletLedger.purchasedTokens,
+      autoPayEnabled: true,
+      forceManualPayNow: true,
+      rate: liveRate,
+    });
+
+    if (settlement.status === 'paused-insufficient-balance') {
+      const updatedPaused: BigBrainBillRecord = {
+        ...existing,
+        status: 'paused-insufficient-balance',
+        pauseEstimate: settlement.pauseEstimate,
+      };
+      const nextBills = [...walletLedger.bigBrainBills];
+      nextBills[idx] = updatedPaused;
+      saveWalletLedger({ ...walletLedger, bigBrainBills: nextBills });
+      return res.status(402).json({
+        ok: false,
+        paused: true,
+        code: 'MONTHLY_COIN_LIMIT_REACHED',
+        error: settlement.pauseEstimate?.message || 'Insufficient balance (zero overdraft).',
+        pauseEstimate: settlement.pauseEstimate,
+        bill: updatedPaused,
+        bills: walletLedger.bigBrainBills.slice(0, 40),
+        wallet: buildPublicWalletSnapshot(),
+      });
+    }
+
+    const updatedBase: StoredUrbanPoacherLedger = {
+      ...walletLedger,
+      freeCoinsUsedThisMonth: walletLedger.freeCoinsUsedThisMonth + settlement.paidFromFreeMonthly,
+      purchasedTokens: settlement.remainingPurchasedUpc,
+    };
+    const { nextLedger, receipt } = appendSealedPoacherReceipt(updatedBase, {
+      txType: 'big-brain-bill-payment',
+      agentId: 'upc-ai-compute-agent',
+      fromParty: 'Operator Wallet (Resumed Bill)',
+      toParty: 'AI Big Brain Compute Billing Desk',
+      usdCents: existing.usdCentsAtBilling,
+      poacherCoins: existing.requiredUpc,
+      coinDirection: 'debit',
+      goodsCategory: 'ai-compute',
+      goodsDescription: `Resumed & settled ${existing.serviceName} (${existing.requiredUpc.toLocaleString()} UPC)`,
+      escrowStatus: 'verified-settled',
+      externalPaymentRef: existing.id,
+    });
+
+    const settledBill: BigBrainBillRecord = {
+      ...existing,
+      status: 'paid',
+      settledAt: new Date().toISOString(),
+      paidFromFreeMonthly: settlement.paidFromFreeMonthly,
+      paidFromPurchasedUpc: settlement.paidFromPurchasedUpc,
+      receiptId: receipt.receiptId,
+      pauseEstimate: undefined,
+    };
+    const nextBills = [...nextLedger.bigBrainBills];
+    nextBills[idx] = settledBill;
+    saveWalletLedger({ ...nextLedger, bigBrainBills: nextBills });
+
+    return res.json({
+      ok: true,
+      bill: settledBill,
+      receipt,
+      bills: walletLedger.bigBrainBills.slice(0, 40),
+      wallet: buildPublicWalletSnapshot(),
+      message: `Resumed & settled ${settledBill.serviceName} (${settledBill.requiredUpc.toLocaleString()} UPC) · Receipt ${receipt.receiptId}.`,
     });
   });
 
@@ -10067,7 +10830,13 @@ HOW TO USE:
     if (!verifyAdminBearerHeader(req.headers.authorization)) {
       return res.status(401).json({ error: 'Owner authentication required.' });
     }
-    const nextLimit = clampMonthlyLimit(req.body?.monthlyFreeLimit);
+    const syncedFree = syncFreeMonthlyTokensWithBigBrainAllowance(
+      req.body?.monthlyFreeBigBrainAllowed ?? req.body?.monthlyFreeLimit
+    );
+    const nextUsdPerToken =
+      req.body?.aiBigBrainUsdPerToken !== undefined
+        ? normalizeAiBigBrainUsdPerToken(req.body.aiBigBrainUsdPerToken)
+        : walletLedger.aiBigBrainUsdPerToken;
     const urlCheck = sanitizeCheckoutUrl(req.body?.checkoutUrl);
     if (!urlCheck.valid) {
       return res.status(400).json({ error: urlCheck.error });
@@ -10075,14 +10844,16 @@ HOW TO USE:
     const nextEmail = sanitizeEmailAddress(req.body?.contactEmail);
     saveWalletLedger({
       ...walletLedger,
-      monthlyFreeLimit: nextLimit,
+      monthlyFreeLimit: syncedFree.monthlyFreeLimit,
+      aiBigBrainUsdPerToken: nextUsdPerToken,
       checkoutUrlOverride: urlCheck.url,
       contactEmailOverride: nextEmail,
     });
     return res.json({
       ok: true,
+      liveRate: getLiveAiBigBrainRate(),
       wallet: buildPublicWalletSnapshot(),
-      message: 'Saved Urban Poacher Tech monthly free coin cap and storefront settings.',
+      message: `Saved synced monthly free Big Brain allowance (${syncedFree.monthlyFreeLimit} tokens = ${syncedFree.monthlyFreeBigBrainAllowed} Big Brain usage) & live parity ($${nextUsdPerToken.toFixed(4)}/token).`,
     });
   });
 
@@ -10399,9 +11170,17 @@ HOW TO USE:
     walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
     const quota = evaluateAiQuota(walletLedger, HEAVY_CLOUD_AI_COIN_COST);
     if (!quota.allowed) {
+      const pauseEstimate = buildZeroOverdraftPauseEstimate({
+        taskLabel: 'Deep Research Agent Dossier',
+        requiredUpc: HEAVY_CLOUD_AI_COIN_COST,
+        availableUpc: quota.totalAvailableCoins,
+        rate: getLiveAiBigBrainRate(),
+      });
       return res.status(402).json({
+        paused: true,
         code: 'MONTHLY_COIN_LIMIT_REACHED',
-        error: quota.reason,
+        error: pauseEstimate.message,
+        pauseEstimate,
         wallet: buildPublicWalletSnapshot(),
       });
     }
@@ -10622,9 +11401,17 @@ HOW TO USE:
     walletLedger = rolloverWalletMonth(walletLedger, getCurrentMonthKey());
     const quota = evaluateAiQuota(walletLedger, STANDARD_CLOUD_AI_COIN_COST);
     if (!quota.allowed) {
+      const pauseEstimate = buildZeroOverdraftPauseEstimate({
+        taskLabel: 'Deep Research Follow-Up',
+        requiredUpc: STANDARD_CLOUD_AI_COIN_COST,
+        availableUpc: quota.totalAvailableCoins,
+        rate: getLiveAiBigBrainRate(),
+      });
       return res.status(402).json({
+        paused: true,
         code: 'MONTHLY_COIN_LIMIT_REACHED',
-        error: quota.reason,
+        error: pauseEstimate.message,
+        pauseEstimate,
         wallet: buildPublicWalletSnapshot(),
       });
     }
@@ -11144,9 +11931,17 @@ Strict safety & intelligence boundaries:
           // Fall through to 402 response
         }
       }
+      const pauseEstimate = buildZeroOverdraftPauseEstimate({
+        taskLabel: 'AI Big Brain Assistant Task',
+        requiredUpc: quota.costCoins,
+        availableUpc: quota.totalAvailableCoins,
+        rate: getLiveAiBigBrainRate(),
+      });
       return res.status(402).json({
+        paused: true,
         code: 'MONTHLY_COIN_LIMIT_REACHED',
-        error: quota.reason,
+        error: pauseEstimate.message,
+        pauseEstimate,
         routeInfo: decision,
         wallet: buildPublicWalletSnapshot(),
       });
@@ -11578,9 +12373,17 @@ Rules:
     if (decision.destination !== 'local-llama') {
       const quota = evaluateAiQuota(walletLedger, plannedCoinCost);
       if (!quota.allowed) {
+        const pauseEstimate = buildZeroOverdraftPauseEstimate({
+          taskLabel: 'AI Smart Command Convert',
+          requiredUpc: plannedCoinCost,
+          availableUpc: quota.totalAvailableCoins,
+          rate: getLiveAiBigBrainRate(),
+        });
         return res.status(402).json({
+          paused: true,
           code: 'MONTHLY_COIN_LIMIT_REACHED',
-          error: quota.reason,
+          error: pauseEstimate.message,
+          pauseEstimate,
           routeInfo: decision,
           wallet: buildPublicWalletSnapshot(),
         });

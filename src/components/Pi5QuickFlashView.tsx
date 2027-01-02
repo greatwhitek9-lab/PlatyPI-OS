@@ -27,12 +27,14 @@ import {
 } from '../utils/pi5OneShotInstaller';
 import {
   formatPi5DirectImageFilename,
+  formatPi5KitFilename,
   getPi5BrowserAccessUrls,
   type Pi5OsBuildConfig,
 } from '../utils/pi5ImageBuilderLogic';
 import type { Pi5SshRemoteConfig } from '../utils/pi5StandaloneOsAssets';
 import { PiImagerGuideCard } from './PiImagerGuideCard';
 import { Pi5ConnectHubCard } from './Pi5ConnectHubCard';
+import { InlineVerifiedSaveLinks } from './VerifiedDownloadDock';
 
 export interface Pi5ProvisionReceipt {
   targetDir: string;
@@ -360,9 +362,16 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
         {bundledFlashStatus && (
           <div
             data-testid="pi5-bundled-flash-status"
-            className="p-2.5 rounded-lg bg-[#090D12] border border-[#14B8A6]/40 text-xs font-mono text-[#5EEAD4]"
+            className="p-2.5 rounded-lg bg-[#090D12] border border-[#14B8A6]/40 text-xs font-mono text-[#5EEAD4] space-y-2"
           >
-            {bundledFlashStatus}
+            <div>{bundledFlashStatus}</div>
+            <InlineVerifiedSaveLinks
+              filenames={[
+                PI5_BUNDLED_FLASH_FILENAME,
+                PI5_BOOTFS_BUNDLE_FILENAME,
+                'platypi-pi5-imager.json',
+              ]}
+            />
           </div>
         )}
         {provisionProgressText && !provisionError && (
@@ -630,9 +639,10 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
             {oneShotStatus && (
               <div
                 data-testid="pi5-oneshot-status"
-                className="p-2.5 rounded-lg bg-[#090D12] border border-[#14B8A6]/40 text-xs font-mono text-[#5EEAD4]"
+                className="p-2.5 rounded-lg bg-[#090D12] border border-[#14B8A6]/40 text-xs font-mono text-[#5EEAD4] space-y-2"
               >
-                {oneShotStatus}
+                <div>{oneShotStatus}</div>
+                <InlineVerifiedSaveLinks filenames={[PI5_ONE_SHOT_FILENAME]} />
               </div>
             )}
           </div>
@@ -779,9 +789,12 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
           {apkDownloadStatus && (
             <div
               data-testid="pi5-android-apk-status"
-              className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4]"
+              className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4] space-y-2"
             >
-              {apkDownloadStatus}
+              <div>{apkDownloadStatus}</div>
+              <InlineVerifiedSaveLinks
+                filenames={['PlatyPi.apk', 'PlatyPi-Android-APK-Kit.zip']}
+              />
             </div>
           )}
         </div>
@@ -886,9 +899,17 @@ export const Pi5QuickFlashView: React.FC<Pi5QuickFlashViewProps> = ({
               {(directImageStatus || kitDownloadStatus) && (
                 <div
                   data-testid="pi5-kit-download-status"
-                  className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4]"
+                  className="p-2.5 rounded-lg bg-[#090D12] border border-[#1E293B] text-xs font-mono text-[#5EEAD4] space-y-2"
                 >
-                  {directImageStatus || kitDownloadStatus}
+                  <div>{directImageStatus || kitDownloadStatus}</div>
+                  <InlineVerifiedSaveLinks
+                    filenames={[
+                      directImageFilename,
+                      formatPi5KitFilename(config),
+                      'build-platypi-standalone-os.sh',
+                      'platypi-pi5-imager.json',
+                    ]}
+                  />
                 </div>
               )}
             </div>

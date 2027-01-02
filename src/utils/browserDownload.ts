@@ -31,6 +31,18 @@ export interface DownloadEndpointOptions {
   concurrency?: number;
 }
 
+export type BrowserDownloadResult =
+  | {
+      ok: true;
+      filename: string;
+      bytes: number;
+      objectUrl: string;
+      zipFallbackObjectUrl?: string | null;
+      zipFallbackFilename?: string | null;
+      needsManualSave?: boolean;
+    }
+  | { ok: false; error: string };
+
 export interface VerifiedDownloadItem {
   id: string;
   filename: string;
@@ -54,8 +66,10 @@ export interface VerifiedDownloadItem {
 
 type DownloadStoreListener = (items: VerifiedDownloadItem[]) => void;
 
+const MAX_VERIFIED_DOWNLOAD_ENTRIES = 4;
 const verifiedDownloadStore = new Map<string, VerifiedDownloadItem>();
 const verifiedBlobCache = new Map<string, { blob: Blob; zipBlob?: Blob | null }>();
+const activeDownloadControllers = new Map<string, AbortController>();
 const storeListeners = new Set<DownloadStoreListener>();
 let nativeSaveQueue: Promise<unknown> = Promise.resolve();
 
@@ -93,6 +107,35 @@ function safeRevokeObjectUrl(url: string | null | undefined): void {
   }
 }
 
+function evictOldVerifiedDownloads(preserveId?: string): void {
+  if (verifiedDownloadStore.size <= MAX_VERIFIED_DOWNLOAD_ENTRIES) return;
+  const oldestFirst = Array.from(verifiedDownloadStore.values()).sort(
+    (a, b) => a.updatedAt - b.updatedAt
+  );
+  for (const candidate of oldestFirst) {
+    if (verifiedDownloadStore.size <= MAX_VERIFIED_DOWNLOAD_ENTRIES) break;
+    if (candidate.id === preserveId || candidate.status === 'downloading') continue;
+    safeRevokeObjectUrl(candidate.objectUrl);
+    safeRevokeObjectUrl(candidate.zipFallbackObjectUrl);
+    verifiedBlobCache.delete(candidate.id);
+    verifiedDownloadStore.delete(candidate.id);
+  }
+}
+
+function cacheVerifiedBlob(
+  storeId: string,
+  entry: { blob: Blob; zipBlob?: Blob | null }
+): void {
+  verifiedBlobCache.set(storeId, entry);
+  while (verifiedBlobCache.size > MAX_VERIFIED_DOWNLOAD_ENTRIES) {
+    const oldestKey = verifiedBlobCache.keys().next().value as string | undefined;
+    if (!oldestKey || oldestKey === storeId) break;
+    const item = verifiedDownloadStore.get(oldestKey);
+    if (item?.status === 'downloading') break;
+    verifiedBlobCache.delete(oldestKey);
+  }
+}
+
 function upsertVerifiedDownload(item: VerifiedDownloadItem): void {
   const previous = verifiedDownloadStore.get(item.id);
   if (previous?.objectUrl && previous.objectUrl !== item.objectUrl) {
@@ -105,10 +148,16 @@ function upsertVerifiedDownload(item: VerifiedDownloadItem): void {
     safeRevokeObjectUrl(previous.zipFallbackObjectUrl);
   }
   verifiedDownloadStore.set(item.id, item);
+  evictOldVerifiedDownloads(item.id);
   emitDownloadStore();
 }
 
 export function dismissVerifiedDownload(idOrFilename: string): void {
+  const ctrl = activeDownloadControllers.get(idOrFilename);
+  if (ctrl) {
+    ctrl.abort('cancelled-by-user');
+    activeDownloadControllers.delete(idOrFilename);
+  }
   const existing = verifiedDownloadStore.get(idOrFilename);
   if (!existing) return;
   safeRevokeObjectUrl(existing.objectUrl);
@@ -119,10 +168,15 @@ export function dismissVerifiedDownload(idOrFilename: string): void {
 }
 
 export function clearVerifiedDownloadsStoreForTests(): void {
+  for (const ctrl of activeDownloadControllers.values()) {
+    ctrl.abort('cleared');
+  }
+  activeDownloadControllers.clear();
   for (const item of verifiedDownloadStore.values()) {
     safeRevokeObjectUrl(item.objectUrl);
     safeRevokeObjectUrl(item.zipFallbackObjectUrl);
   }
+  verifiedBlobCache.clear();
   verifiedDownloadStore.clear();
   emitDownloadStore();
 }
@@ -822,6 +876,24 @@ export function inferMimeTypeForFilename(filename: string, serverContentType?: s
   return 'application/octet-stream';
 }
 
+export function selectSafeBlobMimeType(filename: string, semanticMimeType: string): string {
+  const lower = filename.toLowerCase();
+  if (
+    lower.endsWith('.apk') ||
+    lower.endsWith('.bat') ||
+    lower.endsWith('.ps1') ||
+    lower.endsWith('.sh') ||
+    lower.endsWith('.run') ||
+    lower.endsWith('.command') ||
+    lower.endsWith('.exe') ||
+    lower.endsWith('.img') ||
+    lower.endsWith('.gz')
+  ) {
+    return 'application/octet-stream';
+  }
+  return semanticMimeType;
+}
+
 export function hasActiveUserGesture(): boolean {
   if (typeof navigator === 'undefined') return true;
   const nav = navigator as Navigator & { userActivation?: { isActive?: boolean } };
@@ -829,6 +901,15 @@ export function hasActiveUserGesture(): boolean {
     return nav.userActivation.isActive;
   }
   return true;
+}
+
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
 }
 
 export function canUseTopLevelSavePicker(locWindow?: {
@@ -1003,6 +1084,9 @@ const PROXY_AUTH_REDIRECT_ERROR =
 
 function formatFetchNetworkError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback;
+  if (/timed out/i.test(msg)) {
+    return msg;
+  }
   if (/failed to fetch|load failed|networkerror/i.test(msg)) {
     return 'Network transfer interrupted (preview connection reset or session expired). Reload the page if needed and retry Download.';
   }
@@ -1011,7 +1095,9 @@ function formatFetchNetworkError(err: unknown, fallback: string): string {
 
 async function fetchWithProxyCheck(
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  timeoutMs = 30_000,
+  externalSignal?: AbortSignal
 ): Promise<Response> {
   const isCrossOriginAbsolute =
     /^https?:\/\//i.test(url) &&
@@ -1019,26 +1105,67 @@ async function fetchWithProxyCheck(
       !window.location?.origin ||
       window.location.origin === 'null' ||
       !url.startsWith(window.location.origin));
-  const res = await fetch(url, {
-    credentials: isCrossOriginAbsolute ? 'omit' : 'same-origin',
-    cache: 'no-store',
-    redirect: 'manual',
-    ...init,
-  });
-  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
-    throw new Error(PROXY_AUTH_REDIRECT_ERROR);
+
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => timeoutController.abort(externalSignal?.reason ?? 'cancelled');
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException('Download cancelled.', 'AbortError');
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
-  return res;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort('timeout');
+  }, Math.max(5_000, timeoutMs));
+
+  try {
+    const res = await fetch(url, {
+      credentials: isCrossOriginAbsolute ? 'omit' : 'same-origin',
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: timeoutController.signal,
+      ...init,
+    });
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      throw new Error(PROXY_AUTH_REDIRECT_ERROR);
+    }
+    return res;
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new Error(
+        `Transfer timed out after ${Math.round(Math.max(5_000, timeoutMs) / 1000)}s waiting for server response — click Download to retry.`
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
-async function fetchChunkWithRetry(chunkUrl: string): Promise<Uint8Array> {
+async function fetchChunkWithRetry(
+  chunkUrl: string,
+  signal?: AbortSignal
+): Promise<Uint8Array> {
   let lastError: Error | null = null;
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (signal?.aborted) {
+      throw new DOMException('Download cancelled.', 'AbortError');
+    }
     try {
-      const res = await fetchWithProxyCheck(chunkUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/octet-stream, */*' },
-      });
+      const res = await fetchWithProxyCheck(
+        chunkUrl,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/octet-stream, */*' },
+        },
+        30_000,
+        signal
+      );
       if (!res.ok) {
         throw new Error(`Chunk request returned HTTP ${res.status}.`);
       }
@@ -1052,6 +1179,9 @@ async function fetchChunkWithRetry(chunkUrl: string): Promise<Uint8Array> {
       }
       return buf;
     } catch (err: unknown) {
+      if (signal?.aborted) {
+        throw err;
+      }
       if (err instanceof Error && err.message === PROXY_AUTH_REDIRECT_ERROR) {
         throw err;
       }
@@ -1074,17 +1204,26 @@ interface EndpointMetadata {
 
 async function probeEndpointMetadata(
   endpoint: string,
-  safeFallback: string
+  safeFallback: string,
+  signal?: AbortSignal
 ): Promise<{ ok: true; meta: EndpointMetadata } | { ok: false; error: string; networkFailure?: boolean }> {
   // Prefer tiny JSON GET ?meta=1 (completely immune to HTTP HEAD stripping/timeouts on Cloud Run proxies)
   const metaUrl = appendQueryParams(endpoint, { meta: '1' });
   let metaNetworkErr: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) {
+      return { ok: false, error: 'Download cancelled.' };
+    }
     try {
-      const metaRes = await fetchWithProxyCheck(metaUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
+      const metaRes = await fetchWithProxyCheck(
+        metaUrl,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        },
+        30_000,
+        signal
+      );
       if (metaRes.ok) {
         const ctype = metaRes.headers.get('content-type') || '';
         if (/\bapplication\/json\b/i.test(ctype)) {
@@ -1160,8 +1299,11 @@ async function probeEndpointMetadata(
 
   // Fallback HEAD probe for external endpoints or HEAD-based mocks
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) {
+      return { ok: false, error: 'Download cancelled.' };
+    }
     try {
-      const headRes = await fetchWithProxyCheck(endpoint, { method: 'HEAD' });
+      const headRes = await fetchWithProxyCheck(endpoint, { method: 'HEAD' }, 20_000, signal);
       if (!headRes.ok) {
         return {
           ok: false,
@@ -1200,6 +1342,9 @@ async function probeEndpointMetadata(
         },
       };
     } catch (err: unknown) {
+      if (signal?.aborted) {
+        return { ok: false, error: 'Download cancelled.' };
+      }
       if (err instanceof Error && err.message === PROXY_AUTH_REDIRECT_ERROR) {
         return { ok: false, error: err.message };
       }
@@ -1221,7 +1366,7 @@ export async function downloadFromEndpoint(
   endpoint: string,
   fallbackFilename: string,
   options?: DownloadEndpointOptions
-): Promise<{ ok: true; filename: string; bytes: number; needsManualSave?: boolean } | { ok: false; error: string }> {
+): Promise<BrowserDownloadResult> {
   const safeFallback = sanitizeDownloadFilename(fallbackFilename);
   const chunkSize = Math.max(
     256 * 1024,
@@ -1231,6 +1376,11 @@ export async function downloadFromEndpoint(
   const storeId = safeFallback;
   const lowerFallback = safeFallback.toLowerCase();
   const isStrictArchive = lowerFallback.endsWith('.zip') || lowerFallback.endsWith('.apk');
+
+  activeDownloadControllers.get(storeId)?.abort('superseded');
+  const downloadController = new AbortController();
+  activeDownloadControllers.set(storeId, downloadController);
+  const { signal } = downloadController;
 
   upsertVerifiedDownload({
     id: storeId,
@@ -1259,7 +1409,7 @@ export async function downloadFromEndpoint(
       typeof window !== 'undefined' &&
       Boolean((window as unknown as { __PLATYPI_ONLINE_BASE_URL__?: string })?.__PLATYPI_ONLINE_BASE_URL__);
     if (!isOfflineFileRuntime() || hasLinkedOnlineOrigin) {
-      const probe = await probeEndpointMetadata(endpoint, safeFallback);
+      const probe = await probeEndpointMetadata(endpoint, safeFallback, signal);
       if (!probe.ok) {
         if (!probe.networkFailure || isStrictArchive) {
           upsertVerifiedDownload({
@@ -1323,7 +1473,8 @@ export async function downloadFromEndpoint(
 
           const firstPlan = chunkPlans[0];
           const firstChunk = await fetchChunkWithRetry(
-            appendQueryParams(endpoint, { chunkOffset: firstPlan.offset, chunkLength: firstPlan.length })
+            appendQueryParams(endpoint, { chunkOffset: firstPlan.offset, chunkLength: firstPlan.length }),
+            signal
           );
           const headerCheck = validateDownloadedHeader(filename, firstChunk, totalBytes, contentType);
           if (!headerCheck.ok) {
@@ -1357,7 +1508,8 @@ export async function downloadFromEndpoint(
             while (nextPlanIdx < chunkPlans.length) {
               const plan = chunkPlans[nextPlanIdx++];
               const chunk = await fetchChunkWithRetry(
-                appendQueryParams(endpoint, { chunkOffset: plan.offset, chunkLength: plan.length })
+                appendQueryParams(endpoint, { chunkOffset: plan.offset, chunkLength: plan.length }),
+                signal
               );
               chunks[plan.index] = chunk;
               loadedBytes += chunk.length;
@@ -1420,16 +1572,17 @@ export async function downloadFromEndpoint(
             return trailerCheck;
           }
 
-          const blobMimeType = filename.toLowerCase().endsWith('.apk')
-            ? 'application/octet-stream'
-            : mimeType;
+          const blobMimeType = selectSafeBlobMimeType(filename, mimeType);
           const blob = new Blob(chunks as BlobPart[], { type: blobMimeType });
           const objectUrl = URL.createObjectURL(blob);
-          const zipFallback = buildApkZipFallback(filename, chunks);
-          verifiedBlobCache.set(storeId, { blob });
+          cacheVerifiedBlob(storeId, { blob });
+          const sanitizedFilename = sanitizeDownloadFilename(filename);
+          const triggerRes = triggerBlobDownload(blob, sanitizedFilename, 600_000, objectUrl, storeId);
+          const autoSaveLikely = triggerRes.hadActiveGesture && !isEmbeddedIframe();
+          const zipFallback = buildApkZipFallback(sanitizedFilename, chunks);
           upsertVerifiedDownload({
             id: storeId,
-            filename: sanitizeDownloadFilename(filename),
+            filename: sanitizedFilename,
             endpoint,
             status: 'ready',
             loadedBytes: blob.size,
@@ -1440,18 +1593,20 @@ export async function downloadFromEndpoint(
             zipFallbackFilename: zipFallback?.zipFilename ?? null,
             mimeType,
             verifiedMagic: true,
-            savedAutomatically: hasActiveUserGesture(),
+            savedAutomatically: autoSaveLikely,
             savedViaFilePicker: false,
             nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
             error: null,
             updatedAt: Date.now(),
           });
-          const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
           return {
             ok: true,
             filename: triggerRes.filename,
             bytes: blob.size,
-            needsManualSave: !triggerRes.hadActiveGesture,
+            objectUrl,
+            zipFallbackObjectUrl: zipFallback?.zipUrl ?? null,
+            zipFallbackFilename: zipFallback?.zipFilename ?? null,
+            needsManualSave: !autoSaveLikely,
           };
         }
       }
@@ -1464,7 +1619,7 @@ export async function downloadFromEndpoint(
     if (directPayload) {
       bytes = directPayload;
     } else {
-      const res = await fetchWithProxyCheck(endpoint, { method: 'GET' });
+      const res = await fetchWithProxyCheck(endpoint, { method: 'GET' }, 45_000, signal);
       if (!res.ok) {
         const error = `Server returned HTTP ${res.status} while preparing ${safeFallback}.`;
         upsertVerifiedDownload({
@@ -1559,16 +1714,17 @@ export async function downloadFromEndpoint(
     const mimeType = inferMimeTypeForFilename(filename, contentType);
     options?.onProgress?.({ loadedBytes: bytes.length, totalBytes: bytes.length, percent: 100 });
 
-    const blobMimeType = filename.toLowerCase().endsWith('.apk')
-      ? 'application/octet-stream'
-      : mimeType;
+    const blobMimeType = selectSafeBlobMimeType(filename, mimeType);
     const blob = new Blob([bytes as BlobPart], { type: blobMimeType });
     const objectUrl = URL.createObjectURL(blob);
-    const zipFallback = buildApkZipFallback(filename, [bytes]);
-    verifiedBlobCache.set(storeId, { blob });
+    cacheVerifiedBlob(storeId, { blob });
+    const sanitizedFilename = sanitizeDownloadFilename(filename);
+    const triggerRes = triggerBlobDownload(blob, sanitizedFilename, 600_000, objectUrl, storeId);
+    const autoSaveLikely = triggerRes.hadActiveGesture && !isEmbeddedIframe();
+    const zipFallback = buildApkZipFallback(sanitizedFilename, [bytes]);
     upsertVerifiedDownload({
       id: storeId,
-      filename: sanitizeDownloadFilename(filename),
+      filename: sanitizedFilename,
       endpoint,
       status: 'ready',
       loadedBytes: blob.size,
@@ -1579,20 +1735,25 @@ export async function downloadFromEndpoint(
       zipFallbackFilename: zipFallback?.zipFilename ?? null,
       mimeType,
       verifiedMagic: true,
-      savedAutomatically: hasActiveUserGesture(),
+      savedAutomatically: autoSaveLikely,
       savedViaFilePicker: false,
       nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
       error: null,
       updatedAt: Date.now(),
     });
-    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
     return {
       ok: true,
       filename: triggerRes.filename,
       bytes: blob.size,
-      needsManualSave: !triggerRes.hadActiveGesture,
+      objectUrl,
+      zipFallbackObjectUrl: zipFallback?.zipUrl ?? null,
+      zipFallbackFilename: zipFallback?.zipFilename ?? null,
+      needsManualSave: !autoSaveLikely,
     };
   } catch (err: unknown) {
+    if (signal.aborted && !verifiedDownloadStore.has(storeId)) {
+      return { ok: false, error: 'Download cancelled.' };
+    }
     const msg = formatFetchNetworkError(err, 'Network error during download.');
     upsertVerifiedDownload({
       id: storeId,
@@ -1611,17 +1772,32 @@ export async function downloadFromEndpoint(
       updatedAt: Date.now(),
     });
     return { ok: false, error: msg };
+  } finally {
+    if (activeDownloadControllers.get(storeId) === downloadController) {
+      activeDownloadControllers.delete(storeId);
+    }
   }
 }
 
 export async function downloadFromPostEndpoint(
   endpoint: string,
   fallbackFilename: string,
-  jsonBody: unknown
-): Promise<{ ok: true; filename: string; bytes: number; needsManualSave?: boolean } | { ok: false; error: string }> {
+  jsonBody: unknown,
+  options?: DownloadEndpointOptions
+): Promise<BrowserDownloadResult> {
   const safeFallback = sanitizeDownloadFilename(fallbackFilename);
   const storeId = safeFallback;
   const fallbackMime = inferMimeTypeForFilename(safeFallback);
+  const chunkSize = Math.max(
+    256 * 1024,
+    Math.min(options?.chunkSizeBytes ?? DOWNLOAD_CHUNK_SIZE_BYTES, DOWNLOAD_CHUNK_SIZE_BYTES)
+  );
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? DOWNLOAD_CHUNK_CONCURRENCY, 4));
+
+  activeDownloadControllers.get(storeId)?.abort('superseded');
+  const downloadController = new AbortController();
+  activeDownloadControllers.set(storeId, downloadController);
+  const { signal } = downloadController;
 
   upsertVerifiedDownload({
     id: storeId,
@@ -1630,7 +1806,7 @@ export async function downloadFromPostEndpoint(
     status: 'downloading',
     loadedBytes: 0,
     totalBytes: 0,
-    percent: 10,
+    percent: 5,
     objectUrl: null,
     mimeType: fallbackMime,
     verifiedMagic: false,
@@ -1641,14 +1817,21 @@ export async function downloadFromPostEndpoint(
   });
 
   try {
-    const res = await fetchWithProxyCheck(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/zip, application/octet-stream, */*',
+    const stagedEndpoint = appendQueryParams(endpoint, { staged: '1' });
+    const res = await fetchWithProxyCheck(
+      stagedEndpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, application/zip, application/octet-stream, */*',
+          'X-PlatyPi-Staged-Download': '1',
+        },
+        body: JSON.stringify(jsonBody),
       },
-      body: JSON.stringify(jsonBody),
-    });
+      60_000,
+      signal
+    );
 
     if (!res.ok) {
       let error = `Server returned HTTP ${res.status} while building ${safeFallback}.`;
@@ -1677,6 +1860,264 @@ export async function downloadFromPostEndpoint(
       return { ok: false, error };
     }
 
+    const resContentType = res.headers.get('content-type') || '';
+
+    // Fast path: server staged the build artifact for verified 4 MiB chunked transfer
+    if (/\bapplication\/json\b/i.test(resContentType)) {
+      const staged = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        staged?: boolean;
+        downloadUrl?: string;
+        filename?: string;
+        bytes?: number;
+        contentType?: string;
+        chunkSupport?: boolean;
+        error?: string;
+      } | null;
+
+      if (!staged || staged.ok === false || !staged.staged || !staged.downloadUrl) {
+        const error = staged?.error || `Server did not return a valid staged artifact for ${safeFallback}.`;
+        upsertVerifiedDownload({
+          id: storeId,
+          filename: safeFallback,
+          endpoint,
+          status: 'error',
+          loadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          objectUrl: null,
+          mimeType: fallbackMime,
+          verifiedMagic: false,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error,
+          updatedAt: Date.now(),
+        });
+        return { ok: false, error };
+      }
+
+      const filename = sanitizeDownloadFilename(staged.filename || safeFallback, safeFallback);
+      const totalBytes = Number(staged.bytes || 0);
+      const contentType = staged.contentType || null;
+      const mimeType = inferMimeTypeForFilename(filename, contentType);
+      const downloadUrl = staged.downloadUrl;
+
+      if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+        const error = `Server staged an empty file for ${filename}.`;
+        upsertVerifiedDownload({
+          id: storeId,
+          filename,
+          endpoint: downloadUrl,
+          status: 'error',
+          loadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          objectUrl: null,
+          mimeType,
+          verifiedMagic: false,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error,
+          updatedAt: Date.now(),
+        });
+        return { ok: false, error };
+      }
+
+      const reportProgress = (loaded: number) => {
+        const percent = Math.min(100, Math.max(5, Math.round((loaded / totalBytes) * 100)));
+        options?.onProgress?.({ loadedBytes: loaded, totalBytes, percent });
+        upsertVerifiedDownload({
+          id: storeId,
+          filename,
+          endpoint: downloadUrl,
+          status: 'downloading',
+          loadedBytes: loaded,
+          totalBytes,
+          percent,
+          objectUrl: null,
+          mimeType,
+          verifiedMagic: loaded > 0,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error: null,
+          updatedAt: Date.now(),
+        });
+      };
+
+      const chunks: Uint8Array[] = [];
+      if (staged.chunkSupport !== false && totalBytes > chunkSize) {
+        const chunkPlans: Array<{ index: number; offset: number; length: number }> = [];
+        for (let offset = 0, index = 0; offset < totalBytes; offset += chunkSize, index++) {
+          chunkPlans.push({
+            index,
+            offset,
+            length: Math.min(chunkSize, totalBytes - offset),
+          });
+        }
+        reportProgress(0);
+        const firstPlan = chunkPlans[0];
+        const firstChunk = await fetchChunkWithRetry(
+          appendQueryParams(downloadUrl, { chunkOffset: firstPlan.offset, chunkLength: firstPlan.length }),
+          signal
+        );
+        const headerCheck = validateDownloadedHeader(filename, firstChunk, totalBytes, contentType);
+        if (!headerCheck.ok) {
+          upsertVerifiedDownload({
+            id: storeId,
+            filename,
+            endpoint: downloadUrl,
+            status: 'error',
+            loadedBytes: 0,
+            totalBytes,
+            percent: 0,
+            objectUrl: null,
+            mimeType,
+            verifiedMagic: false,
+            savedAutomatically: false,
+            savedViaFilePicker: false,
+            error: headerCheck.error,
+            updatedAt: Date.now(),
+          });
+          return headerCheck;
+        }
+
+        const ordered = new Array<Uint8Array>(chunkPlans.length);
+        ordered[0] = firstChunk;
+        let loadedBytes = firstChunk.length;
+        reportProgress(loadedBytes);
+
+        let nextPlanIdx = 1;
+        const workerCount = Math.min(concurrency, Math.max(1, chunkPlans.length - 1));
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (nextPlanIdx < chunkPlans.length) {
+            const plan = chunkPlans[nextPlanIdx++];
+            const chunk = await fetchChunkWithRetry(
+              appendQueryParams(downloadUrl, { chunkOffset: plan.offset, chunkLength: plan.length }),
+              signal
+            );
+            ordered[plan.index] = chunk;
+            loadedBytes += chunk.length;
+            reportProgress(loadedBytes);
+          }
+        });
+        await Promise.all(workers);
+        chunks.push(...ordered);
+      } else {
+        const singleChunk = await fetchChunkWithRetry(
+          appendQueryParams(downloadUrl, { chunkOffset: 0, chunkLength: totalBytes }),
+          signal
+        );
+        const headerCheck = validateDownloadedHeader(filename, singleChunk, totalBytes, contentType);
+        if (!headerCheck.ok) {
+          upsertVerifiedDownload({
+            id: storeId,
+            filename,
+            endpoint: downloadUrl,
+            status: 'error',
+            loadedBytes: 0,
+            totalBytes,
+            percent: 0,
+            objectUrl: null,
+            mimeType,
+            verifiedMagic: false,
+            savedAutomatically: false,
+            savedViaFilePicker: false,
+            error: headerCheck.error,
+            updatedAt: Date.now(),
+          });
+          return headerCheck;
+        }
+        chunks.push(singleChunk);
+        reportProgress(singleChunk.length);
+      }
+
+      const receivedTotal = chunks.reduce((sum, part) => sum + (part?.length ?? 0), 0);
+      if (receivedTotal !== totalBytes) {
+        const error = `Incomplete download for ${filename} (${receivedTotal} of ${totalBytes} bytes received). Please retry.`;
+        upsertVerifiedDownload({
+          id: storeId,
+          filename,
+          endpoint: downloadUrl,
+          status: 'error',
+          loadedBytes: receivedTotal,
+          totalBytes,
+          percent: Math.round((receivedTotal / totalBytes) * 100),
+          objectUrl: null,
+          mimeType,
+          verifiedMagic: false,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error,
+          updatedAt: Date.now(),
+        });
+        return { ok: false, error };
+      }
+
+      const lastChunk = chunks[chunks.length - 1];
+      const trailerSample =
+        lastChunk.length >= 65557 || chunks.length === 1
+          ? lastChunk
+          : (() => {
+              const prevChunk = chunks[chunks.length - 2];
+              const combined = new Uint8Array(prevChunk.length + lastChunk.length);
+              combined.set(prevChunk, 0);
+              combined.set(lastChunk, prevChunk.length);
+              return combined;
+            })();
+      const trailerCheck = validateCompletedArchiveTrailer(filename, trailerSample, receivedTotal);
+      if (!trailerCheck.ok) {
+        upsertVerifiedDownload({
+          id: storeId,
+          filename,
+          endpoint: downloadUrl,
+          status: 'error',
+          loadedBytes: receivedTotal,
+          totalBytes,
+          percent: 100,
+          objectUrl: null,
+          mimeType,
+          verifiedMagic: false,
+          savedAutomatically: false,
+          savedViaFilePicker: false,
+          error: trailerCheck.error,
+          updatedAt: Date.now(),
+        });
+        return trailerCheck;
+      }
+
+      const blobMimeType = selectSafeBlobMimeType(filename, mimeType);
+      const blob = new Blob(chunks as BlobPart[], { type: blobMimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      cacheVerifiedBlob(storeId, { blob });
+      const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
+      const autoSaveLikely = triggerRes.hadActiveGesture && !isEmbeddedIframe();
+      upsertVerifiedDownload({
+        id: storeId,
+        filename,
+        endpoint: downloadUrl,
+        status: 'ready',
+        loadedBytes: blob.size,
+        totalBytes: blob.size,
+        percent: 100,
+        objectUrl,
+        mimeType,
+        verifiedMagic: true,
+        savedAutomatically: autoSaveLikely,
+        savedViaFilePicker: false,
+        nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
+        error: null,
+        updatedAt: Date.now(),
+      });
+      return {
+        ok: true,
+        filename: triggerRes.filename,
+        bytes: blob.size,
+        objectUrl,
+        needsManualSave: !autoSaveLikely,
+      };
+    }
+
+    // Fallback: direct binary POST response (for non-staged endpoints or test mocks)
     const contentType = res.headers.get('content-type');
     const filename = extractFilenameFromDisposition(
       res.headers.get('content-disposition'),
@@ -1727,12 +2168,17 @@ export async function downloadFromPostEndpoint(
     }
 
     const mimeType = inferMimeTypeForFilename(filename, contentType);
-    const blob = new Blob([bytes as BlobPart], { type: mimeType });
+    options?.onProgress?.({ loadedBytes: bytes.length, totalBytes: bytes.length, percent: 100 });
+    const blobMimeType = selectSafeBlobMimeType(filename, mimeType);
+    const blob = new Blob([bytes as BlobPart], { type: blobMimeType });
     const objectUrl = URL.createObjectURL(blob);
-    verifiedBlobCache.set(storeId, { blob });
+    cacheVerifiedBlob(storeId, { blob });
+    const sanitizedFilename = sanitizeDownloadFilename(filename);
+    const triggerRes = triggerBlobDownload(blob, sanitizedFilename, 600_000, objectUrl, storeId);
+    const autoSaveLikely = triggerRes.hadActiveGesture && !isEmbeddedIframe();
     upsertVerifiedDownload({
       id: storeId,
-      filename: sanitizeDownloadFilename(filename),
+      filename: sanitizedFilename,
       endpoint,
       status: 'ready',
       loadedBytes: blob.size,
@@ -1741,20 +2187,23 @@ export async function downloadFromPostEndpoint(
       objectUrl,
       mimeType,
       verifiedMagic: true,
-      savedAutomatically: hasActiveUserGesture(),
+      savedAutomatically: autoSaveLikely,
       savedViaFilePicker: false,
       nativeSaveStatus: getNativeAndroidStorageBridge() ? 'saving' : null,
       error: null,
       updatedAt: Date.now(),
     });
-    const triggerRes = triggerBlobDownload(blob, filename, 600_000, objectUrl, storeId);
     return {
       ok: true,
       filename: triggerRes.filename,
       bytes: blob.size,
-      needsManualSave: !triggerRes.hadActiveGesture,
+      objectUrl,
+      needsManualSave: !autoSaveLikely,
     };
   } catch (err: unknown) {
+    if (signal.aborted && !verifiedDownloadStore.has(storeId)) {
+      return { ok: false, error: 'Download cancelled.' };
+    }
     const msg = formatFetchNetworkError(err, `Network error downloading ${safeFallback}.`);
     upsertVerifiedDownload({
       id: storeId,
@@ -1773,6 +2222,10 @@ export async function downloadFromPostEndpoint(
       updatedAt: Date.now(),
     });
     return { ok: false, error: msg };
+  } finally {
+    if (activeDownloadControllers.get(storeId) === downloadController) {
+      activeDownloadControllers.delete(storeId);
+    }
   }
 }
 

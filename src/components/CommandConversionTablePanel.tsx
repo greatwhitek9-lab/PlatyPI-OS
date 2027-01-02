@@ -32,7 +32,10 @@ interface CommandConversionTablePanelProps {
   activeCompanion: CompanionId;
   ollamaModelOverrides?: Partial<Record<GotchiActorId, string>>;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  onOpenTokenStore: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   onLoadInSandbox: (code: string, targetLang: StudioTargetLanguage, summary: string) => void;
   onEarnGuardedXp: (
     companionId: CompanionId,
@@ -172,8 +175,13 @@ export const CommandConversionTablePanel: React.FC<CommandConversionTablePanelPr
       }
       if (!resp.ok || !data) {
         if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') {
-          setErrorMessage(data.error || 'Monthly free Big AI coin limit reached.');
-          onOpenTokenStore('store');
+          const est = data?.pauseEstimate as
+            | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+            | undefined;
+          setErrorMessage(
+            est?.message || data.error || 'Task paused safely: insufficient Urban Poacher Tokens.'
+          );
+          onOpenTokenStore('store', est ?? null);
           return;
         }
         setErrorMessage(

@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Banknote,
   BookOpen,
+  Brain,
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Coins,
   Cpu,
   ExternalLink,
   Flag,
+  HardDrive,
   Laptop,
   Network,
   Radio,
+  Scale,
   Shield,
   ShieldAlert,
   Swords,
@@ -23,13 +28,19 @@ import {
   RANGE_SCENARIOS,
   SECURITY_TOOL_CATALOG,
 } from '../utils/cyberRangeEngine';
+import {
+  HARDWARE_STORE_CATALOG,
+  URBAN_POACHER_LEGAL_PILLARS,
+  formatUsdFromCents,
+} from '../utils/urbanPoacherStoreLogic';
 import { ArenaTopologyTutorialDiagram } from './ArenaTopologyTutorialDiagram';
 
 export interface TutorialsLabProps {
   onNavigateTab?: (tabId: string) => void;
+  onOpenTokenStore?: (tab?: 'store' | 'hardware' | 'bills' | 'cashout' | 'ledger' | 'owner') => void;
 }
 
-type TutorialTopic = 'all' | 'pvp-6v6' | 'two-player' | 'os-setup';
+type TutorialTopic = 'all' | 'pvp-6v6' | 'two-player' | 'os-setup' | 'tokens-billing';
 
 interface WalkthroughStep {
   step: string;
@@ -168,7 +179,7 @@ const WORKSPACE_OVERVIEW = [
   },
 ];
 
-export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => {
+export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab, onOpenTokenStore }) => {
   const [topic, setTopic] = useState<TutorialTopic>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [beaconTab, setBeaconTab] = useState<'linux' | 'windows'>('linux');
@@ -176,6 +187,7 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
   const showPvp6v6 = topic === 'all' || topic === 'pvp-6v6';
   const showTwoPlayer = topic === 'all' || topic === 'two-player';
   const showOsSetup = topic === 'all' || topic === 'os-setup';
+  const showTokensBilling = topic === 'all' || topic === 'tokens-billing';
 
   const copyCommand = async (key: string, text: string) => {
     try {
@@ -272,6 +284,7 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
               { id: 'pvp-6v6', label: '6v6 & PvP Arena' },
               { id: 'two-player', label: '2-Player Sandbox' },
               { id: 'os-setup', label: 'Windows & Pi 5 Setup' },
+              { id: 'tokens-billing', label: 'Urban Poacher Tokens & Billing' },
             ] as const
           ).map((item) => {
             const active = topic === item.id;
@@ -872,6 +885,158 @@ export const TutorialsLab: React.FC<TutorialsLabProps> = ({ onNavigateTab }) => 
                   In <strong className="text-white">Tools &amp; CLI &rarr; Kali CLI</strong>, describe a defensive audit task in plain English to generate and run read-only Bash, Python 3, or Node scripts inside <code className="font-mono">~/</code> while blocking offensive prompts.
                 </p>
               </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* SECTION 4: Urban Poacher Token System, AI Big Brain Billing, Storefront & Legal Compliance */}
+      {showTokensBilling && (
+        <section
+          aria-labelledby="tutorial-tokens-heading"
+          data-testid="tutorial-section-tokens-billing"
+          className="rounded-2xl border border-amber-500/35 bg-[#0E141B] p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#1E293B] pb-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-mono text-amber-300">
+                <Coins className="w-4 h-4" aria-hidden="true" />
+                <span>TUTORIAL 04 · URBAN POACHER TOKENS, AI BIG BRAIN BILLING &amp; STOREFRONT</span>
+              </div>
+              <h2
+                id="tutorial-tokens-heading"
+                className="text-lg sm:text-xl font-display font-bold text-[#F8FAFC]"
+              >
+                Urban Poacher Token Economy, Zero-Overdraft Billing, Pre-Flashed Hardware &amp; Legal Guide
+              </h2>
+            </div>
+            {onOpenTokenStore && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenTokenStore('bills')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-500/20 text-xs font-semibold"
+                >
+                  <Brain className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open Big Brain Bills</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenTokenStore('hardware')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/50 bg-amber-950/35 text-amber-200 hover:bg-amber-500/20 text-xs font-semibold"
+                >
+                  <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open Hardware Store ($20+)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenTokenStore('cashout')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-500/50 bg-sky-950/35 text-sky-200 hover:bg-sky-500/20 text-xs font-semibold"
+                >
+                  <Banknote className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Cash Out &amp; Legal</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 4-Step Token & Billing Guide */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 text-xs">
+            <div className="rounded-xl border border-emerald-500/35 bg-[#0A1715] p-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-bold text-emerald-300">
+                1. LIVE AI BIG BRAIN PARITY &amp; FREE TIER
+              </div>
+              <h3 className="text-sm font-bold text-white">1 UPC = 1 AI Big Brain Token</h3>
+              <p className="text-[#CBD5E1] leading-relaxed">
+                Every Urban Poacher Token tracks the live USD value of an AI Big Brain Token
+                (default <strong>$0.0100 USD</strong>, 100 UPC = $1.00). Your{' '}
+                <strong>Free Monthly Tokens</strong> strictly equal your monthly free AI Big Brain
+                usage allowed (1:1, compute-only, $0 cash surrender value).
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/35 bg-[#16130A] p-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-bold text-amber-300">
+                2. SEAMLESS ZERO-OVERDRAFT BILLING
+              </div>
+              <h3 className="text-sm font-bold text-white">Auto-Pay That Never Runs Negative</h3>
+              <p className="text-[#CBD5E1] leading-relaxed">
+                Big Brain token bills automatically settle 1:1 from Free Monthly allowance first,
+                then purchased UPC. If a task exceeds your balance, it{' '}
+                <strong>pauses cleanly (HTTP 402)</strong> with zero overdraft, displays the exact
+                shortfall and approximate tokens needed to finish, and gives a 1-click Top-Up
+                button.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-rose-500/35 bg-[#170D12] p-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-bold text-rose-300">
+                3. PRE-FLASHED HARDWARE ($20+ S&amp;H)
+              </div>
+              <h3 className="text-sm font-bold text-white">Plug &amp; Play OS Drives &amp; T114</h3>
+              <p className="text-[#CBD5E1] leading-relaxed">
+                Order separate pre-flashed <strong>ZERO=TRACE</strong> USB/SSD drives for Windows,
+                Kali, and Parrot ($20 + S&amp;H), the <strong>FULL OPERATING SYSTEM</strong> Pi 5
+                standalone media ($20 + S&amp;H), or a <strong>Heltec T114 v2</strong> pre-flashed
+                with <strong>Naughty Platypus</strong> ($59 + S&amp;H).
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-sky-500/35 bg-[#0A131F] p-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-bold text-sky-300">
+                4. HOLDER USD CASH-OUT (0% FEE)
+              </div>
+              <h3 className="text-sm font-bold text-white">Redeem Anytime at Live Parity</h3>
+              <p className="text-[#CBD5E1] leading-relaxed">
+                Holders and receivers can cash out purchased or received UPC for their live USD
+                value via ACH Direct Deposit, PayPal/Venmo, Instant Debit Push, or Certified Check
+                ($500 FinCEN single-tx cap; $600/yr IRS 1099 notice; zero raw card storage).
+              </p>
+            </div>
+          </div>
+
+          {/* 5-SKU Hardware Quick Table */}
+          <div className="rounded-xl border border-[#223040] bg-[#0B0F14] p-4 space-y-2.5">
+            <div className="text-xs font-mono font-bold text-amber-300">
+              PRE-FLASHED HARDWARE STOREFRONT CATALOG (5 SEPARATE LISTINGS)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+              {HARDWARE_STORE_CATALOG.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#1E293B] bg-[#11161D] p-3 space-y-1"
+                >
+                  <div className="font-mono text-[10px] font-bold text-emerald-300">
+                    {item.badgeText}
+                  </div>
+                  <div className="font-bold text-white leading-snug">{item.title}</div>
+                  <div className="font-mono text-[11px] text-amber-300 font-bold">
+                    {formatUsdFromCents(item.basePriceCents)} + S&amp;H
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 6 Legal Pillars Summary */}
+          <div className="rounded-xl border border-sky-500/30 bg-[#08101A] p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-mono font-bold text-sky-300">
+              <Scale className="w-4 h-4" aria-hidden="true" />
+              <span>6-PILLAR LEGAL &amp; REGULATORY COMPLIANCE SUMMARY</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {URBAN_POACHER_LEGAL_PILLARS.map((pillar) => (
+                <div
+                  key={pillar.id}
+                  className="rounded-lg border border-[#1E293B] bg-[#0D1622] p-3 space-y-1"
+                >
+                  <div className="font-mono text-[10px] font-bold text-amber-300">
+                    {pillar.code}
+                  </div>
+                  <div className="font-bold text-white">{pillar.title}</div>
+                  <p className="text-[11px] text-[#9FB0C3] leading-relaxed">{pillar.summary}</p>
+                </div>
+              ))}
             </div>
           </div>
         </section>

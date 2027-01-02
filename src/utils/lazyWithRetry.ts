@@ -189,7 +189,7 @@ export function lazyWithRetry<T extends React.ComponentType<any>>(
   return React.lazy(() =>
     retryModuleImport(loader, options?.delaysMs ?? DEFAULT_RETRY_DELAYS_MS, {
       exportName: options?.exportName,
-      allowUrlFallback: options?.allowUrlFallback ?? false,
+      allowUrlFallback: options?.allowUrlFallback ?? true,
       autoReloadOnFailure: options?.autoReloadOnFailure ?? true,
     })
   );

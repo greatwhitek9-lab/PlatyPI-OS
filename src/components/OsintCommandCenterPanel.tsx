@@ -92,7 +92,10 @@ interface OsintCommandCenterPanelProps {
   activeCompanion?: CompanionId;
   aiWallet?: PublicAiWalletSnapshot | null;
   onWalletUpdated?: (wallet: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore?: () => void;
+  onOpenTokenStore?: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   onEarnTrainingXp?: (rewardKey: string, amount: number, reason: string) => void;
   onDispatchToStudio?: (promptText: string) => void;
 }
@@ -272,10 +275,15 @@ export const OsintCommandCenterPanel: React.FC<OsintCommandCenterPanelProps> = (
         onWalletUpdated(data.wallet);
       }
       if (res.status === 402 && data.code === 'MONTHLY_COIN_LIMIT_REACHED') {
+        const est = data?.pauseEstimate as
+          | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+          | undefined;
         setAiBriefError(
-          data.error || 'Monthly free Big Model AI coin limit reached. Top up Urban Poacher Tokens or use Local llama.cpp.'
+          est?.message ||
+            data.error ||
+            'Task paused safely (zero overdraft). Add Urban Poacher Tokens or use Local llama.cpp.'
         );
-        onOpenTokenStore?.();
+        onOpenTokenStore?.('store', est ?? null);
         return;
       }
       if (!res.ok) {

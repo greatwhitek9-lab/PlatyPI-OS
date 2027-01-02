@@ -26,6 +26,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { downloadFromEndpoint, downloadTextFile, formatDownloadSize } from '../utils/browserDownload';
+import { InlineVerifiedSaveLinks } from './VerifiedDownloadDock';
 import { parseWorkspaceBackup, type WorkspaceBackupState } from '../utils/workbenchLogic';
 import {
   PLATYPI_OS_EDITION,
@@ -668,7 +669,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
       {/* Feedback Banner */}
       {actionFeedback && (
         <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
             actionFeedback.tone === 'ok'
               ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
               : actionFeedback.tone === 'warn'
@@ -676,7 +677,16 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                 : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
           }`}
         >
-          <span>{actionFeedback.text}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{actionFeedback.text}</span>
+            <InlineVerifiedSaveLinks
+              filenames={[
+                'PlatyPi-Pi5-OS-Kit.zip',
+                'PlatyPi.apk',
+                'PlatyPi-GalaxyWatch.apk',
+              ]}
+            />
+          </div>
           <button
             type="button"
             onClick={() => setActionFeedback(null)}
@@ -1041,8 +1051,16 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                       text: 'Packaging verified signed PlatyPi.apk for Android...',
                     });
                     const res = await downloadFromEndpoint(
-                      '/api/android-apk?mode=offline-local',
-                      'PlatyPi.apk'
+                      '/api/android-apk?mode=offline-static',
+                      'PlatyPi.apk',
+                      {
+                        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+                          setActionFeedback({
+                            tone: 'ok',
+                            text: `Downloading PlatyPi.apk: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+                          });
+                        },
+                      }
                     );
                     if (res.ok) {
                       const sizeLabel = formatDownloadSize(res.bytes);
@@ -1069,7 +1087,15 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                     });
                     const res = await downloadFromEndpoint(
                       '/api/watch-apk',
-                      'PlatyPi-GalaxyWatch.apk'
+                      'PlatyPi-GalaxyWatch.apk',
+                      {
+                        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+                          setActionFeedback({
+                            tone: 'ok',
+                            text: `Downloading PlatyPi-GalaxyWatch.apk: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+                          });
+                        },
+                      }
                     );
                     if (res.ok) {
                       const sizeLabel = formatDownloadSize(res.bytes);
@@ -1097,6 +1123,14 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
                 </button>
               </div>
             </div>
+            <InlineVerifiedSaveLinks
+              filenames={[
+                'PlatyPi-Pi5-OS-Kit.zip',
+                'PlatyPi.apk',
+                'PlatyPi-GalaxyWatch.apk',
+              ]}
+              className="mt-3"
+            />
 
             <div className="mt-3 grid gap-3 border-t border-slate-800 pt-3 sm:grid-cols-2">
               <div>

@@ -205,7 +205,10 @@ interface Gotchi3DStageProps {
   recentLog: string;
   aiWallet: PublicAiWalletSnapshot | null;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  onOpenTokenStore: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   cyberBondState: CyberBondWorkspaceState;
   onUpdateCallsign: (callsign: string) => void;
   onSelectHatLens: (companionId: CompanionId, lens: CyberHatLens) => void;
@@ -878,10 +881,15 @@ export const Gotchi3DStage: React.FC<Gotchi3DStageProps> = ({
           `Hybrid AI router returned HTTP ${resp.status}. Retry shortly or open Script Studio offline recipes.`;
         setAiError(fallbackMsg);
         if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') {
+          const est = data?.pauseEstimate as
+            | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+            | undefined;
           setReactionText(
-            `${profile.name}: Monthly free AI coins reached — buy Urban Poacher tokens or run local :8080.`
+            est
+              ? `${profile.name}: Task paused safely (zero overdraft) — add ~${est.recommendedTopUpUpc} UPC (${est.recommendedTopUpUsdFormatted}) to finish.`
+              : `${profile.name}: Task paused safely (zero overdraft) — add Urban Poacher tokens or run local :8080.`
           );
-          onOpenTokenStore('store');
+          onOpenTokenStore('store', est ?? null);
         } else if (data?.code === 'GEMINI_PREPAYMENT_DEPLETED') {
           setReactionText(
             `${profile.name}: Cloud AI credits depleted — top up in AI Studio (ai.studio/projects) or run local :8080.`

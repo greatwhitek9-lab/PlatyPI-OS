@@ -23,6 +23,7 @@ import {
   type VerifiedDownloadItem,
 } from '../utils/browserDownload';
 import { PWAInstallButton } from './PWAInstallButton';
+import { InlineVerifiedSaveLinks } from './VerifiedDownloadDock';
 
 export interface UserGuideLabProps {
   onNavigateTab?: (tabId: string) => void;
@@ -406,7 +407,13 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
   const handleDownloadWatchKit = async () => {
     setIsDownloadingApkKit(true);
     setApkStatus('Packaging PlatyPi-GalaxyWatch-Source-Kit.zip...');
-    const result = await downloadFromEndpoint('/api/watch-apk-kit', 'PlatyPi-GalaxyWatch-Source-Kit.zip');
+    const result = await downloadFromEndpoint('/api/watch-apk-kit', 'PlatyPi-GalaxyWatch-Source-Kit.zip', {
+      onProgress: ({ loadedBytes, totalBytes, percent }) => {
+        setApkStatus(
+          `Downloading PlatyPi-GalaxyWatch-Source-Kit.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`
+        );
+      },
+    });
     setIsDownloadingApkKit(false);
     if (result.ok) {
       const sizeLabel = formatDownloadSize(result.bytes);
@@ -425,7 +432,14 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
     setManualStatus('Downloading PlatyPi-OS-1.1-User-Manual.pdf...');
     const res = await downloadFromEndpoint(
       '/api/manual/pdf',
-      'PlatyPi-OS-1.1-User-Manual.pdf'
+      'PlatyPi-OS-1.1-User-Manual.pdf',
+      {
+        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+          setManualStatus(
+            `Downloading PlatyPi-OS-1.1-User-Manual.pdf: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`
+          );
+        },
+      }
     );
     setIsDownloadingManual(false);
     if (res.ok) {
@@ -443,7 +457,14 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
     setManualStatus('Packaging PlatyPi-OS-1.1-User-Manual-PDF.zip...');
     const res = await downloadFromEndpoint(
       '/api/manual/pdf?wrap=zip',
-      'PlatyPi-OS-1.1-User-Manual-PDF.zip'
+      'PlatyPi-OS-1.1-User-Manual-PDF.zip',
+      {
+        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+          setManualStatus(
+            `Downloading PlatyPi-OS-1.1-User-Manual-PDF.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`
+          );
+        },
+      }
     );
     setIsDownloadingManual(false);
     if (res.ok) {
@@ -473,6 +494,13 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
           {manualStatus && (
             <p className="text-xs font-mono text-[#5EEAD4] pt-1">{manualStatus}</p>
           )}
+          <InlineVerifiedSaveLinks
+            filenames={[
+              'PlatyPi-OS-1.1-User-Manual.pdf',
+              'PlatyPi-OS-1.1-User-Manual-PDF.zip',
+            ]}
+            className="pt-1"
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
           <button
@@ -602,6 +630,7 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
             {logoStatus && (
               <p className="text-xs font-mono text-[#5EEAD4] pt-1">{logoStatus}</p>
             )}
+            <InlineVerifiedSaveLinks filenames={['PlatyPi-Firmware-Logo.jpg']} className="pt-1" />
           </div>
         </div>
         <button
@@ -969,9 +998,19 @@ export const UserGuideLab: React.FC<UserGuideLabProps> = ({
         </div>
 
         {apkStatus && (
-          <p className="text-xs font-mono text-[#5EEAD4] bg-[#0B0F14] border border-[#1E293B] rounded-lg px-3 py-2">
-            {apkStatus}
-          </p>
+          <div className="text-xs font-mono text-[#5EEAD4] bg-[#0B0F14] border border-[#1E293B] rounded-lg px-3 py-2 space-y-2">
+            <p>{apkStatus}</p>
+            <InlineVerifiedSaveLinks
+              filenames={[
+                'PlatyPi.apk',
+                'PlatyPi-Online.apk',
+                'PlatyPi-APK.zip',
+                'PlatyPi-Android-APK-Kit.zip',
+                'PlatyPi-GalaxyWatch.apk',
+                'PlatyPi-GalaxyWatch-Source-Kit.zip',
+              ]}
+            />
+          </div>
         )}
       </div>
 

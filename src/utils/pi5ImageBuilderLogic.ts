@@ -791,19 +791,27 @@ if [ "${config.enableUsbGadget ? '1' : '0'}" = "1" ] && [ -f "$BOOT_DIR/cmdline.
   fi
 fi
 
-# 6. Install udev rules, hardened OpenSSH (:${sshPort}), Avahi mDNS, firewall, CLI & systemd services
-mkdir -p /etc/ssh/sshd_config.d /etc/avahi/services /etc/profile.d /etc/xdg/autostart /usr/local/bin /etc/systemd/system
+# 6. Install udev rules, hardware drivers/blacklists, hardened OpenSSH (:${sshPort}), Avahi mDNS, firewall, AI/kiosk units & CLI
+mkdir -p /etc/ssh/sshd_config.d /etc/avahi/services /etc/profile.d /etc/xdg/autostart /etc/modprobe.d /etc/modules-load.d /etc/systemd/system/getty@tty1.service.d /usr/local/bin /etc/systemd/system
 [ -f "$BOOT_DIR/platypi_os/99-platypi-t114.rules" ] && cp -f "$BOOT_DIR/platypi_os/99-platypi-t114.rules" /etc/udev/rules.d/
+[ -f "$BOOT_DIR/platypi_os/99-platypi-hardware.rules" ] && cp -f "$BOOT_DIR/platypi_os/99-platypi-hardware.rules" /etc/udev/rules.d/
+[ -f "$BOOT_DIR/platypi_os/platypi-hardware-blacklist.conf" ] && cp -f "$BOOT_DIR/platypi_os/platypi-hardware-blacklist.conf" /etc/modprobe.d/
+[ -f "$BOOT_DIR/platypi_os/platypi-hardware.conf" ] && cp -f "$BOOT_DIR/platypi_os/platypi-hardware.conf" /etc/modules-load.d/
 [ -f "$BOOT_DIR/platypi_os/platypi.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi.service" /etc/systemd/system/
+[ -f "$BOOT_DIR/platypi_os/platypi-kiosk.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi-kiosk.service" /etc/systemd/system/
+[ -f "$BOOT_DIR/platypi_os/platypi-ai-router.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi-ai-router.service" /etc/systemd/system/
 [ -f "$BOOT_DIR/platypi_os/platypi-pi5-network.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi-pi5-network.service" /etc/systemd/system/
 [ -f "$BOOT_DIR/platypi_os/platypi-resize-rootfs.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi-resize-rootfs.service" /etc/systemd/system/
 [ -f "$BOOT_DIR/platypi_os/platypi-t114-ble.service" ] && cp -f "$BOOT_DIR/platypi_os/platypi-t114-ble.service" /etc/systemd/system/
+[ -f "$BOOT_DIR/platypi_os/tty1-autologin.conf" ] && cp -f "$BOOT_DIR/platypi_os/tty1-autologin.conf" /etc/systemd/system/getty@tty1.service.d/autologin.conf
 [ -f "$BOOT_DIR/platypi_os/50-platypi-os.conf" ] && cp -f "$BOOT_DIR/platypi_os/50-platypi-os.conf" /etc/ssh/sshd_config.d/
 [ -f "$BOOT_DIR/platypi_os/avahi-platypi-ssh.service" ] && cp -f "$BOOT_DIR/platypi_os/avahi-platypi-ssh.service" /etc/avahi/services/platypi-ssh.service
 [ -f "$BOOT_DIR/platypi_os/avahi-platypi-web.service" ] && cp -f "$BOOT_DIR/platypi_os/avahi-platypi-web.service" /etc/avahi/services/platypi-web.service
 [ -f "$BOOT_DIR/platypi_os/99-platypi-motd.sh" ] && cp -f "$BOOT_DIR/platypi_os/99-platypi-motd.sh" /etc/profile.d/
 [ -f "$BOOT_DIR/platypi_os/platypi-kiosk.desktop" ] && cp -f "$BOOT_DIR/platypi_os/platypi-kiosk.desktop" /etc/xdg/autostart/
-for bin_name in platypi-pi5-network.sh platypi-launch.sh platypi-resize-rootfs.sh platypi-firewall-port80.sh platypi-ctl platypi-t114-flash platypi-touch2-setup.sh platypi-kiosk.sh platypi-boot-setup.sh; do
+[ -f "$BOOT_DIR/platypi_os/standalone-os-manifest.json" ] && cp -f "$BOOT_DIR/platypi_os/standalone-os-manifest.json" /opt/platypi/
+[ -f "$BOOT_DIR/platypi_os/tools-manifest.json" ] && cp -f "$BOOT_DIR/platypi_os/tools-manifest.json" /opt/platypi/
+for bin_name in platypi-pi5-network.sh platypi-launch.sh platypi-resize-rootfs.sh platypi-firewall-port80.sh platypi-ctl platypi-t114-flash platypi-touch2-setup.sh platypi-kiosk.sh platypi-boot-setup.sh platypi-install-all-tools.sh platypi-install-drivers.sh platypi-install-ai-agents.sh platypi-install-models.sh platypi-os-verify.sh install_wireshark_pi5.sh; do
   if [ -f "$BOOT_DIR/platypi_os/$bin_name" ]; then
     cp -f "$BOOT_DIR/platypi_os/$bin_name" "/usr/local/bin/$bin_name"
     chmod +x "/usr/local/bin/$bin_name"
@@ -823,12 +831,12 @@ fi
 udevadm control --reload-rules || true
 udevadm trigger || true
 
-# 7. Configure safely pinned Kali Linux (kali-rolling) & Parrot OS (lory) ARM64 repos + dependencies
+# 7. Configure safely pinned Kali Linux (kali-rolling) & Parrot OS (lory) ARM64 repos + ALL tools, drivers & AI agents
 mkdir -p /etc/apt/keyrings /etc/apt/sources.list.d /etc/apt/preferences.d /etc/platypi
 cat > /etc/platypi/repos.env <<REPO_ENV_EOF
 ENABLE_KALI_REPO=${enableKali ? '1' : '0'}
 ENABLE_PARROT_REPO=${enableParrot ? '1' : '0'}
-TOOL_PROFILE=essential-rf-net
+TOOL_PROFILE=full-standalone-pi5
 REPO_ENV_EOF
 
 cat > /etc/apt/preferences.d/99-platypi-sec-repos <<'PIN_EOF'
@@ -882,14 +890,18 @@ if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq || true
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${aptPkgs.join(' ')} || true
 fi
+[ -x /usr/local/bin/platypi-install-all-tools.sh ] && PLATYPI_USER="${sshUser}" /usr/local/bin/platypi-install-all-tools.sh || true
+[ -x /usr/local/bin/platypi-install-drivers.sh ] && /usr/local/bin/platypi-install-drivers.sh || true
+[ -x /usr/local/bin/platypi-install-ai-agents.sh ] && /usr/local/bin/platypi-install-ai-agents.sh || true
 command -v ssh-keygen >/dev/null 2>&1 && ssh-keygen -A 2>/dev/null || true
 
-# 8. Enable & start SSH, Firewall/Port-80 redirect, mDNS, Hotspot/USB-C & free-standing PlatyPiOS
+# 8. Enable & start two-stage boot splash, full-screen Wayland kiosk, AI router, SSH, Firewall & PlatyPiOS
 [ -x /usr/local/bin/platypi-boot-setup.sh ] && /usr/local/bin/platypi-boot-setup.sh || true
 [ -x /usr/local/bin/platypi-firewall-port80.sh ] && /usr/local/bin/platypi-firewall-port80.sh || true
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
-  systemctl enable ssh.service bluetooth.service avahi-daemon.service platypi-resize-rootfs.service platypi.service platypi-pi5-network.service || true
+  systemctl enable ssh.service bluetooth.service avahi-daemon.service seatd.service platypi-resize-rootfs.service platypi.service platypi-pi5-network.service platypi-ai-router.service || true
+  ${config.displayMode === 'headless' ? '# Headless display mode selected' : 'systemctl enable platypi-kiosk.service || true\n  systemctl set-default graphical.target || true'}
   [ -f /etc/systemd/system/platypi-t114-ble.service ] && systemctl enable platypi-t114-ble.service || true
   systemctl restart ssh.service avahi-daemon.service platypi-pi5-network.service platypi.service || true
 fi
@@ -900,7 +912,7 @@ if [ -f "$BOOT_DIR/cmdline.txt" ]; then
 fi
 date -u +"%Y-%m-%dT%H:%M:%SZ" > "$SENTINEL"
 
-echo "[PlatyPi OS Pi 5] Free-standing PlatyPiOS ready! Open http://${host}.local (or :${PI5_APP_PORT}), http://${config.hotspotIp} (Wi-Fi), http://${config.usbGadgetIp} (USB-C), or SSH: ssh ${sshUser}@${host}.local"
+echo "[PlatyPi OS Pi 5] Standalone PlatyPiOS ready! Launching full-screen Wayland OS + http://${host}.local (or :${PI5_APP_PORT}), http://${config.hotspotIp}, http://${config.usbGadgetIp}"
 `;
 }
 

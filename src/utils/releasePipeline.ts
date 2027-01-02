@@ -2941,33 +2941,59 @@ export function buildAllReleaseFiles(
     2
   );
 
+  const writeAtomic = (targetPath: string, data: Buffer | string) => {
+    const tmpPath = `${targetPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, data);
+    fs.renameSync(tmpPath, targetPath);
+  };
+
+  const signedArtifacts: SignedArtifactEntry[] = [];
+  const emitArtifact = (
+    filename: string,
+    os: string,
+    kind: SignedArtifactEntry['kind'],
+    buffer: Buffer
+  ) => {
+    writeAtomic(path.join(releasesDir, filename), buffer);
+    signedArtifacts.push({
+      filename,
+      os,
+      kind,
+      bytes: buffer.length,
+      sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+    });
+  };
+
+  emitArtifact('PlatyPi.apk', 'android', 'apk', apk.buffer);
+
   const portableCoreEntries = buildPortableSystemEntries(rootDir, false, apk.buffer, undefined, releaseInfoJson).map(
     (entry) => ({ ...entry, compress: shouldCompressZipPath(entry.path) })
   );
-  const corePayloadZip = buildZipArchive(portableCoreEntries);
+  let corePayloadZip: Buffer | null = buildZipArchive(portableCoreEntries);
 
   const winExe = buildSingleFileOsInstaller('windows', corePayloadZip);
+  emitArtifact('PlatyPi.exe', 'windows', 'installer', winExe.buffer);
   const macCmd = buildSingleFileOsInstaller('macos', corePayloadZip);
+  emitArtifact('PlatyPi-macOS.command', 'macos', 'installer', macCmd.buffer);
   const kaliRun = buildSingleFileOsInstaller('kali', corePayloadZip);
+  emitArtifact('PlatyPi-Kali.run', 'kali', 'installer', kaliRun.buffer);
   const parrotRun = buildSingleFileOsInstaller('parrot', corePayloadZip);
+  emitArtifact('PlatyPi-Parrot.run', 'parrot', 'installer', parrotRun.buffer);
   const piosRun = buildSingleFileOsInstaller('pios', corePayloadZip);
+  emitArtifact('PlatyPi-PiOS.run', 'pios', 'installer', piosRun.buffer);
   const termuxSh = buildSingleFileOsInstaller('android', corePayloadZip);
+  emitArtifact('PlatyPi-Termux.sh', 'android-termux', 'launcher', termuxSh.buffer);
 
-  const prebuiltInstallers: PrebuiltOsInstallers = {
-    windows: winExe.buffer,
-    macos: macCmd.buffer,
-    kali: kaliRun.buffer,
-    parrot: parrotRun.buffer,
-    pios: piosRun.buffer,
-    android: termuxSh.buffer,
-  };
+  corePayloadZip = null;
 
-  const usbZip = buildZipArchive(
-    buildPortableSystemEntries(rootDir, true, apk.buffer, prebuiltInstallers, releaseInfoJson).map((entry) => ({
-      ...entry,
-      compress: shouldCompressZipPath(entry.path),
-    }))
+  emitArtifact('Launch-PlatyPi.sh', 'auto-unix', 'launcher', Buffer.from(LAUNCH_PLATYPI_AUTO_SH, 'utf8'));
+  emitArtifact(
+    'Launch-PlatyPi.bat',
+    'auto-windows',
+    'launcher',
+    Buffer.from(toWindowsCrlf(LAUNCH_PLATYPI_WIN_BAT), 'utf8')
   );
+
   const rpiSdKitZip = buildZipArchive(
     buildRpiSdKitEntries(apk.versionName, [
       ...portableCoreEntries,
@@ -2977,46 +3003,35 @@ export function buildAllReleaseFiles(
       compress: shouldCompressZipPath(entry.path),
     }))
   );
+  emitArtifact(PLATYPI_RPI_SD_KIT_FILENAME, 'rpi4-rpi5-sd', 'pi-sd-kit', rpiSdKitZip);
+  portableCoreEntries.length = 0;
+
   const rpiImagerJson = buildRpiImagerManifestJson({ versionName: apk.versionName, releaseDateIso: builtAt });
+  emitArtifact(
+    PLATYPI_RPI_IMAGER_MANIFEST_FILENAME,
+    'rpi-imager',
+    'manifest',
+    Buffer.from(rpiImagerJson, 'utf8')
+  );
+
   const androidKitZip = buildAndroidApkKitZip(rootDir, { mode: 'offline-static' });
+  emitArtifact('PlatyPi-Android-APK-Kit.zip', 'android-studio', 'apk-kit', androidKitZip);
 
-  const baseOutputs: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }> = [
-    { filename: 'PlatyPi.apk', os: 'android', kind: 'apk', buffer: apk.buffer },
-    { filename: 'PlatyPi.exe', os: 'windows', kind: 'installer', buffer: winExe.buffer },
-    { filename: 'PlatyPi-macOS.command', os: 'macos', kind: 'installer', buffer: macCmd.buffer },
-    { filename: 'PlatyPi-Kali.run', os: 'kali', kind: 'installer', buffer: kaliRun.buffer },
-    { filename: 'PlatyPi-Parrot.run', os: 'parrot', kind: 'installer', buffer: parrotRun.buffer },
-    { filename: 'PlatyPi-PiOS.run', os: 'pios', kind: 'installer', buffer: piosRun.buffer },
-    { filename: 'PlatyPi-Termux.sh', os: 'android-termux', kind: 'launcher', buffer: termuxSh.buffer },
-    { filename: 'Launch-PlatyPi.sh', os: 'auto-unix', kind: 'launcher', buffer: Buffer.from(LAUNCH_PLATYPI_AUTO_SH, 'utf8') },
-    { filename: 'Launch-PlatyPi.bat', os: 'auto-windows', kind: 'launcher', buffer: Buffer.from(toWindowsCrlf(LAUNCH_PLATYPI_WIN_BAT), 'utf8') },
-    { filename: PLATYPI_RPI_SD_KIT_FILENAME, os: 'rpi4-rpi5-sd', kind: 'pi-sd-kit', buffer: rpiSdKitZip },
-    { filename: PLATYPI_RPI_IMAGER_MANIFEST_FILENAME, os: 'rpi-imager', kind: 'manifest', buffer: Buffer.from(rpiImagerJson, 'utf8') },
-    { filename: 'PlatyPi-Android-APK-Kit.zip', os: 'android-studio', kind: 'apk-kit', buffer: androidKitZip },
-    { filename: 'PlatyPi-USB.zip', os: 'all-usb', kind: 'usb-bundle', buffer: usbZip },
-  ];
-
-  const outputs: Array<{ filename: string; os: string; kind: SignedArtifactEntry['kind']; buffer: Buffer }> = [
-    ...baseOutputs,
-  ];
-
-  const writeAtomic = (targetPath: string, data: Buffer | string) => {
-    const tmpPath = `${targetPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, data);
-    fs.renameSync(tmpPath, targetPath);
+  const prebuiltInstallers: PrebuiltOsInstallers = {
+    windows: winExe.buffer,
+    macos: macCmd.buffer,
+    kali: kaliRun.buffer,
+    parrot: parrotRun.buffer,
+    pios: piosRun.buffer,
+    android: termuxSh.buffer,
   };
-
-  for (const out of outputs) {
-    writeAtomic(path.join(releasesDir, out.filename), out.buffer);
-  }
-
-  const signedArtifacts: SignedArtifactEntry[] = outputs.map((o) => ({
-    filename: o.filename,
-    os: o.os,
-    kind: o.kind,
-    bytes: o.buffer.length,
-    sha256: crypto.createHash('sha256').update(o.buffer).digest('hex'),
-  }));
+  const usbZip = buildZipArchive(
+    buildPortableSystemEntries(rootDir, true, apk.buffer, prebuiltInstallers, releaseInfoJson).map((entry) => ({
+      ...entry,
+      compress: shouldCompressZipPath(entry.path),
+    }))
+  );
+  emitArtifact('PlatyPi-USB.zip', 'all-usb', 'usb-bundle', usbZip);
 
   const signingIdentity = loadOrCreateReleaseSigningIdentity(rootDir);
   const unsignedManifest: Omit<ReleaseManifest, 'manifestSignature'> = {

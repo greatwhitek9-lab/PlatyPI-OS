@@ -103,7 +103,10 @@ interface HybridRouterPanelProps {
   liveDecision: HybridRouteDecision;
   lastRouteSummary: string;
   aiWallet: PublicAiWalletSnapshot | null;
-  onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  onOpenTokenStore: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   preferredOllamaModels: Partial<Record<GotchiActorId, string>>;
   onChangeGotchiOllamaModel: (gotchiId: GotchiActorId, modelTag: string) => void;
   onResetGotchiOllamaModels: () => void;

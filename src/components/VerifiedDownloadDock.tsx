@@ -26,7 +26,7 @@ export const VerifiedDownloadDock: React.FC = () => {
     <aside
       aria-label="Verified file downloads"
       data-testid="verified-download-dock"
-      className="fixed bottom-16 right-3 sm:right-4 z-[88] w-[min(390px,calc(100vw-1.5rem))] space-y-1.5 pointer-events-auto"
+      className="fixed bottom-16 right-3 sm:right-4 z-[95] w-[min(410px,calc(100vw-1.5rem))] space-y-1.5 pointer-events-auto"
     >
       {secondaryItems.length > 0 && (
         <div className="rounded-xl border border-[#14B8A6]/45 bg-[#081617]/95 backdrop-blur-md px-3 py-2 shadow-xl space-y-1.5">
@@ -135,12 +135,21 @@ export const VerifiedDownloadDock: React.FC = () => {
                         style={{ width: `${Math.max(4, primaryItem.percent)}%` }}
                       />
                     </div>
-                    <p className="font-mono text-[11px] text-[#5EEAD4]">
-                      Verified chunked transfer: {primaryItem.percent}%{' '}
-                      {primaryItem.totalBytes > 0
-                        ? `(${formatDownloadSize(primaryItem.loadedBytes)} / ${formatDownloadSize(primaryItem.totalBytes)})`
-                        : ''}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-mono text-[11px] text-[#5EEAD4]">
+                        Verified transfer: {primaryItem.percent}%{' '}
+                        {primaryItem.totalBytes > 0
+                          ? `(${formatDownloadSize(primaryItem.loadedBytes)} / ${formatDownloadSize(primaryItem.totalBytes)})`
+                          : 'staging build...'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => dismissVerifiedDownload(primaryItem.id)}
+                        className="text-[10px] font-mono text-rose-300 hover:text-rose-200 underline shrink-0"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -171,7 +180,7 @@ export const VerifiedDownloadDock: React.FC = () => {
                           ? 'Verified signed APK ready! Tap Save PlatyPi.apk — or use Save as .zip if your browser or preview blocks direct .apk saves:'
                           : primaryItem.savedAutomatically
                             ? 'Binary header verified & saved. Tap below anytime if your browser blocked the auto-save prompt:'
-                            : 'Binary archive verified & ready! Tap below to save the true file immediately:'}
+                            : 'Verified & ready! Click Save below to write the file to your Downloads folder immediately:'}
                       </p>
                     )}
                   </div>
@@ -184,7 +193,7 @@ export const VerifiedDownloadDock: React.FC = () => {
 
               <button
                 type="button"
-                aria-label={`Dismiss ${primaryItem.filename}`}
+                aria-label={`${primaryItem.status === 'downloading' ? 'Cancel' : 'Dismiss'} ${primaryItem.filename}`}
                 onClick={() => dismissVerifiedDownload(primaryItem.id)}
                 className="p-1 rounded-md text-[#8A9DB2] hover:text-white hover:bg-white/10 shrink-0"
               >
@@ -247,3 +256,69 @@ export const VerifiedDownloadDock: React.FC = () => {
     </aside>
   );
 };
+
+export interface InlineVerifiedSaveLinksProps {
+  filenames: string[];
+  className?: string;
+}
+
+export const InlineVerifiedSaveLinks: React.FC<InlineVerifiedSaveLinksProps> = ({
+  filenames,
+  className = '',
+}) => {
+  const [items, setItems] = useState<VerifiedDownloadItem[]>(() => getVerifiedDownloads());
+
+  useEffect(() => {
+    return subscribeVerifiedDownloads(setItems);
+  }, []);
+
+  const readyMatches = items.filter(
+    (item) =>
+      item.status === 'ready' &&
+      Boolean(item.objectUrl) &&
+      filenames.some((name) => name === item.filename)
+  );
+
+  if (readyMatches.length === 0) return null;
+
+  return (
+    <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+      {readyMatches.map((item) => (
+        <React.Fragment key={item.id}>
+          <a
+            href={item.objectUrl!}
+            download={item.filename}
+            data-testid={`inline-save-verified-${item.filename}`}
+            onClick={(e) => {
+              if (getNativeAndroidStorageBridge()) {
+                e.preventDefault();
+                saveVerifiedDownloadNow(item.id, false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] transition-colors whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Save {item.filename}</span>
+          </a>
+          {item.zipFallbackObjectUrl && item.zipFallbackFilename && (
+            <a
+              href={item.zipFallbackObjectUrl}
+              download={item.zipFallbackFilename}
+              onClick={(e) => {
+                if (getNativeAndroidStorageBridge()) {
+                  e.preventDefault();
+                  saveVerifiedDownloadNow(item.id, true);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[#14B8A6]/50 bg-[#0D2523] hover:bg-[#133532] text-[#5EEAD4] transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Save {item.zipFallbackFilename}</span>
+            </a>
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+};
+

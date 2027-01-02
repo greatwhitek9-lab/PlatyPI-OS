@@ -52,7 +52,10 @@ interface DeepResearchAgentPanelProps {
   activeCompanion?: CompanionId;
   aiWallet?: PublicAiWalletSnapshot | null;
   onWalletUpdated?: (wallet: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore?: () => void;
+  onOpenTokenStore?: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   onEarnTrainingXp?: (rewardKey: string, amount: number, reason: string) => void;
   onDispatchToStudio?: (promptText: string) => void;
   incomingQuery?: string;
@@ -500,7 +503,10 @@ export const DeepResearchAgentPanel: React.FC<DeepResearchAgentPanelProps> = ({
         setPhase('failed');
         setErrorMessage(data?.error || `Could not launch Deep Research agent (HTTP ${resp.status}).`);
         if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') {
-          onOpenTokenStore?.();
+          const est = data?.pauseEstimate as
+            | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+            | undefined;
+          onOpenTokenStore?.('store', est ?? null);
         }
         return;
       }
@@ -639,7 +645,12 @@ export const DeepResearchAgentPanel: React.FC<DeepResearchAgentPanelProps> = ({
       }
       if (!resp.ok || !data) {
         setFollowUpError(data?.error || `Follow-up interrogation failed (HTTP ${resp.status}).`);
-        if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') onOpenTokenStore?.();
+        if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') {
+          const est = data?.pauseEstimate as
+            | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+            | undefined;
+          onOpenTokenStore?.('store', est ?? null);
+        }
         return;
       }
 

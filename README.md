@@ -178,6 +178,46 @@ Optional: copy `.env.example` to `.env` and set `GEMINI_API_KEY` (server-side pr
 
 ---
 
+## Urban Poacher Token System, AI Big Brain Billing & Hardware Storefront
+
+PlatyPi OS integrates the **Urban Poacher Token (UPC)** utility credit, live AI Big Brain billing engine, **Pre-Flashed Plug-and-Play Hardware Storefront**, and **Holder USD Cash-Out Desk**—accessible from the top **Plain-English Search Bar**, header wallet pill, or footer **Urban Poacher AI Tokens** button.
+
+### 1. Live AI Big Brain Token Parity & 1:1 Free Monthly Allowance
+- **Live Dollar Parity (`GET /api/ai-wallet/rate`):** `1 Urban Poacher Token (UPC) = 1 AI Big Brain Token = $0.0100 USD` (`100 UPC = $1.00 USD` default, dynamically synced with `URBAN_POACHER_AI_BIG_BRAIN_USD_PER_TOKEN` or updated in the Owner Admin Console).
+- **Free Monthly Tokens = Monthly Free AI Big Brain Usage Allowed (1:1):** Every month's free token allotment (default `500` via `URBAN_POACHER_FREE_BIG_BRAIN_USAGE`) strictly equals the monthly free AI Big Brain compute usage allowed. Free monthly tokens are compute-only and carry **$0.00 cash surrender value**.
+- **Easy Payment Checkout (`POST /api/ai-wallet/usd-exchange`):** Purchase additional Urban Poacher Tokens with **0% platform fee** via **Credit/Debit Card**, **Apple Pay / Google Pay**, **Bank ACH Transfer**, or **PayPal / Venmo**—credited immediately and sealed to the SHA-256 3rd-party audit ledger.
+
+### 2. Seamless Automatic AI Big Brain Billing & Strict Zero-Overdraft Pausing
+- **Seamless Auto-Pay (`POST /api/ai-wallet/big-brain-bills`):** Any AI Big Brain token bill (Deep Research, Gotchi Squad Sprints, Script Alchemist, Command Conversion, OSINT Briefs, or custom invoices) settles automatically 1:1 from your synced Free Monthly Allowance first, then your purchased/received UPC balance.
+- **Strict Zero-Overdraft Guarantee (`HTTP 402`):** PlatyPi OS **never runs negative or overdrafts** your balance. If a Big Brain task or bill exceeds your available tokens, the workload pauses cleanly (`status: paused-insufficient-balance`), displays the exact shortfall and **approximate UPC & USD needed to finish**, and offers a 1-click **Add Tokens to Finish** button that pre-fills the checkout form. Once topped up, click **Resume & Pay** (`POST /api/ai-wallet/big-brain-bills/:billId/pay`).
+
+### 3. Pre-Flashed Plug & Play Hardware Storefront (`POST /api/ai-wallet/hardware-order`)
+Payable in **USD** or **live-pegged Urban Poacher Tokens** with itemized shipping & handling (S&H) and a **30-day DOA replacement warranty**:
+
+| SKU | Pre-Flashed Hardware Listing | Highlight / Architecture | Base Price | Media / Radio Options |
+| :--- | :--- | :--- | :--- | :--- |
+| `PLTY-WIN-ZT20` | **PlatyPi OS — Windows Edition (Pre-Flashed)** | **ZERO=TRACE · PLUG & PLAY** (zero host registry or disk writes) | **$20.00 + S&H** | 64GB USB 3.2 Flash Drive / 256GB NVMe SSD |
+| `PLTY-KALI-ZT20` | **PlatyPi OS — Kali Linux Edition (Pre-Flashed)** | **ZERO=TRACE · PLUG & PLAY** (live overlay, zero host partition edits) | **$20.00 + S&H** | 64GB USB 3.2 Flash Drive / 256GB NVMe SSD |
+| `PLTY-PARROT-ZT20` | **PlatyPi OS — Parrot OS Edition (Pre-Flashed)** | **ZERO=TRACE · PLUG & PLAY** (privacy-first isolated workspace) | **$20.00 + S&H** | 64GB USB 3.2 Flash Drive / 256GB NVMe SSD |
+| `PLTY-PI5-FULLOS20` | **PlatyPi OS — Raspberry Pi 5 Full Operating System** | **FULL OPERATING SYSTEM · STANDALONE** (boots directly into PlatyPi OS) | **$20.00 + S&H** | 64GB A2 microSD / 256GB PCIe M.2 NVMe SSD |
+| `PLTY-T114-NP59` | **Heltec Mesh Node T114 v2 — Naughty Platypus** | **PRE-FLASHED · NAUGHTY PLATYPUS** (`nRF52840 + SX1262 + L76K GNSS`) | **$59.00 + S&H** | US 915 MHz / EU 868 MHz / Tactical Shell Kit |
+
+### 4. Easy Holder & Receiver USD Cash-Out (`POST /api/ai-wallet/cashout`)
+- Purchased or peer-received Urban Poacher Tokens held in good standing are redeemable anytime for their **current live AI Big Brain Token dollar value** at **0% platform fee**.
+- **4 Payout Rails:** **ACH Direct Deposit** (1–2 business days), **PayPal / Venmo** (instant), **Instant Debit Push** (under 30 min), and **USPS Certified Check** (5–7 business days).
+- **PCI-DSS v4.0 Protection:** Client-side and server-side guards reject raw 13–19 digit payment card PANs and raw bank routing/account numbers—only tokenized payout aliases or PayPal/Venmo handles are accepted.
+
+### 5. Legal, Regulatory & Compliance Disclosures (6-Pillar Framework)
+1. **SEC / Howey Non-Security Utility Token:** Urban Poacher Token (UPC) is a closed-loop software utility credit pegged 1:1 to live AI Big Brain compute value. It is **not** a security, investment contract, equity share, or legal tender, and carries zero expectation of speculative profit.
+2. **FinCEN BSA / AML / OFAC & IRS 1099 Compliance:** USD cash-out redemptions are capped at **$500.00 per single transaction**, screened for OFAC sanctions & BSA/AML compliance, and subject to **IRS Form W-9 / 1099-K or 1099-MISC** tax reporting at **$600.00+ per calendar year**.
+3. **UCC Stored-Value Redemption Rights:** Purchased and peer-received UPC are redeemable for USD at live parity with 0% platform fee. Free monthly Big Brain compute tokens strictly mirror monthly free Big Brain usage allowed and have **$0.00 cash surrender value**.
+4. **FTC Act § 5 Consumer Protection, Zero Overdraft & 30-Day Hardware Warranty:** Every purchase, Big Brain bill, and hardware checkout shows live parity and itemized S&H before confirmation. Auto-Pay strictly pauses with zero overdraft. All pre-flashed drives and Heltec T114 v2 units include a 30-day DOA replacement warranty.
+5. **PCI-DSS v4.0 & GLBA Data Minimization:** PlatyPi OS never collects, logs, or stores raw credit/debit card numbers, CVVs, or raw bank routing numbers—only tokenized aliases and SHA-256 ledger receipt hashes.
+6. **CFAA (`18 U.S.C. § 1030`) & FCC Part 15 / ETSI ISM Hardware Compliance:** Pre-flashed Windows, Kali, Parrot, and Pi 5 drives and Heltec T114 v2 Naughty Platypus units are provided strictly for authorized defensive auditing, education, and regional ISM radio compliance (US 915 MHz / EU 868 MHz).
+
+---
+
 ## Safety Boundary
 
 PlatyPi OS is strictly **defensive, receive-only, and educational**. RF analyzers operate in passive inspection mode with zero deauth/jamming transmission or replay injection. The `/captures` workbench exports strictly defensive formats (**Wireshark `.pcap`**, **Wireshark display filter `.txt`**, **JSON**, **CSV**, and **Markdown** study reports); **Hashcat (`.hc22000`) and John the Ripper credential-cracking exports are disabled**. The Kali CLI sandbox and AI Script Builder block offensive pentesting or exploitation generation and execute validated read-only audit scripts inside jailed workspace bounds.
+

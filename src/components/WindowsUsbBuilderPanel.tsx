@@ -81,6 +81,9 @@ export function WindowsUsbBuilderPanel({
   const [statusMessage, setStatusMessage] = useState<{
     kind: 'info' | 'ok' | 'error';
     text: string;
+    downloadUrl?: string;
+    downloadFilename?: string;
+    downloadBytes?: number;
   } | null>(null);
 
   const validation = useMemo(() => validateWindowsUsbConfig(config), [config]);
@@ -181,12 +184,23 @@ export function WindowsUsbBuilderPanel({
       const result = await downloadFromPostEndpoint(
         '/api/windows-usb/build-image',
         imgFilename,
-        buildPayload()
+        buildPayload(),
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setStatusMessage({
+              kind: 'info',
+              text: `Downloading ${imgFilename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+            });
+          },
+        }
       );
       if (!result.ok) throw new Error(result.error);
       setStatusMessage({
         kind: 'ok',
-        text: `Downloaded ${result.filename} (${formatDownloadSize(result.bytes)} compressed · 69 MB raw FAT32). Write to a USB stick with Rufus, balenaEtcher, or Raspberry Pi Imager, then double-click RUN-PLATYPI-LIVE.bat on Windows.`,
+        text: `Ready & verified: ${result.filename} (${formatDownloadSize(result.bytes)} compressed · 69 MB raw FAT32). Write to a USB stick with Rufus, balenaEtcher, or Raspberry Pi Imager, then double-click RUN-PLATYPI-LIVE.bat on Windows.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
       if (config.includeWorkspaceSnapshot && onMarkUsbBackupDone) onMarkUsbBackupDone();
     } catch (err: unknown) {
@@ -210,12 +224,23 @@ export function WindowsUsbBuilderPanel({
       const result = await downloadFromPostEndpoint(
         '/api/windows-usb/build-kit',
         kitFilename,
-        buildPayload()
+        buildPayload(),
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setStatusMessage({
+              kind: 'info',
+              text: `Downloading ${kitFilename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+            });
+          },
+        }
       );
       if (!result.ok) throw new Error(result.error);
       setStatusMessage({
         kind: 'ok',
-        text: `Downloaded ${result.filename} (${formatDownloadSize(result.bytes)}). Unzip directly onto any USB drive root and double-click RUN-PLATYPI-LIVE.bat.`,
+        text: `Ready & verified: ${result.filename} (${formatDownloadSize(result.bytes)}). Unzip directly onto any USB drive root and double-click RUN-PLATYPI-LIVE.bat.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -240,6 +265,9 @@ export function WindowsUsbBuilderPanel({
       setStatusMessage({
         kind: 'ok',
         text: `Saved ${result.filename} (${formatDownloadSize(result.bytes)}). Supports --persistent, --temp, --install, and --check.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -264,6 +292,9 @@ export function WindowsUsbBuilderPanel({
       setStatusMessage({
         kind: 'ok',
         text: `Saved Write-PlatyPi-USB.ps1 (${formatDownloadSize(result.bytes)}). Lists USB drives and walks through flashing with Rufus, balenaEtcher, or RPi Imager.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -370,6 +401,7 @@ export function WindowsUsbBuilderPanel({
                 type="button"
                 disabled={isBuildingKit}
                 onClick={() => void handleDownloadKit()}
+                data-testid="btn-download-win-usb-kit"
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#17202B] hover:bg-[#1E293B] text-slate-100 border border-[#24303D] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <Package className="w-4 h-4 text-[#5EEAD4]" />
@@ -380,6 +412,7 @@ export function WindowsUsbBuilderPanel({
                 type="button"
                 disabled={isBuildingBat}
                 onClick={() => void handleDownloadBat()}
+                data-testid="btn-download-win-usb-bat"
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#17202B] hover:bg-[#1E293B] text-slate-100 border border-[#24303D] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <Terminal className="w-4 h-4 text-slate-300" />
@@ -453,7 +486,8 @@ export function WindowsUsbBuilderPanel({
       {statusMessage && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs flex items-start gap-2.5 ${
+          data-testid="win-usb-download-status"
+          className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 ${
             statusMessage.kind === 'ok'
               ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
               : statusMessage.kind === 'error'
@@ -461,14 +495,29 @@ export function WindowsUsbBuilderPanel({
                 : 'bg-slate-900/70 border-[#24303D] text-slate-200'
           }`}
         >
-          {statusMessage.kind === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-          ) : statusMessage.kind === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          ) : (
-            <Download className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
-          )}
-          <span className="leading-relaxed">{statusMessage.text}</span>
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            {statusMessage.kind === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : statusMessage.kind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            ) : (
+              <Download className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
+            )}
+            <span className="leading-relaxed">{statusMessage.text}</span>
+          </div>
+          {statusMessage.kind === 'ok' &&
+            statusMessage.downloadUrl &&
+            statusMessage.downloadFilename && (
+              <a
+                href={statusMessage.downloadUrl}
+                download={statusMessage.downloadFilename}
+                data-testid="win-usb-inline-save-link"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Save {statusMessage.downloadFilename}</span>
+              </a>
+            )}
         </div>
       )}
 

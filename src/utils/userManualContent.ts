@@ -714,6 +714,77 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
     blocks: buildHardwareMatrixBlocks(),
   },
   {
+    id: 'ch-12',
+    number: '12',
+    title: 'Urban Poacher Token System, AI Big Brain Billing, Storefront & Legal Guide',
+    summary: 'Complete reference for live AI Big Brain Token parity, 1:1 monthly free allowance, seamless zero-overdraft auto-pay, 5-SKU pre-flashed hardware storefront, 0% fee holder USD cash-out, and all 6 regulatory compliance pillars.',
+    blocks: [
+      { type: 'heading', level: 2, text: '1. Live AI Big Brain Token Parity & 1:1 Monthly Free Allowance' },
+      {
+        type: 'paragraph',
+        text: 'Urban Poacher Token (UPC) is PlatyPi OS’s closed-loop utility credit pegged 1:1 to the current dollar value of an AI Big Brain Token (default $0.0100 USD per token / 100 UPC = $1.00 USD, synchronized via GET /api/ai-wallet/rate and configurable via URBAN_POACHER_AI_BIG_BRAIN_USD_PER_TOKEN or the Owner Admin Console). Your monthly Free Tokens strictly equal the monthly free AI Big Brain usage allowed (1:1 via URBAN_POACHER_FREE_BIG_BRAIN_USAGE, default 500). Free monthly compute tokens are for AI compute only and have $0.00 cash surrender value.',
+      },
+      {
+        type: 'bullets',
+        items: [
+          { label: 'Easy Payment Checkout', text: 'Purchase Urban Poacher Tokens with 0% platform fee via Credit/Debit Card, Apple Pay / Google Pay, Bank ACH Transfer, or PayPal/Venmo (POST /api/ai-wallet/usd-exchange). Tokens credit immediately and generate a SHA-256 hash-chained 3rd-party receipt.' },
+          { label: 'Live Parity Ticker', text: 'The Urban Poacher modal header shows the live USD/UPC rate and includes a 1-click Sync Rate button so buyers, AI billing, hardware checkout, and holder cash-outs always reflect the exact current AI Big Brain token dollar value.' },
+        ],
+      },
+      { type: 'heading', level: 2, text: '2. Seamless Automatic AI Big Brain Billing & Strict Zero-Overdraft Pausing' },
+      {
+        type: 'paragraph',
+        text: 'All AI Big Brain workloads (Deep Research Agent, Gotchi Squad Sprints, Script Alchemist, Command Conversion Table, OSINT Command Center, and custom Big Brain invoices) accept Urban Poacher Tokens seamlessly and automatically when Auto-Pay is enabled. Billing draws from your synced Free Monthly Big Brain allowance first, then your purchased/received UPC balance.',
+      },
+      {
+        type: 'callout',
+        tone: 'tip',
+        title: 'Strict Zero-Overdraft Guarantee (HTTP 402 Pause & Resume)',
+        text: 'PlatyPi OS never deducts below 0 UPC and never overdrafts your wallet. If a Big Brain task or bill exceeds your available balance, it pauses safely (status paused-insufficient-balance), shows the exact shortfall plus the approximate UPC & USD needed to finish, and provides a 1-click Add Tokens to Finish button that pre-fills the Buy Tokens checkout. After adding tokens, click Resume & Pay to finish cleanly.',
+      },
+      { type: 'heading', level: 2, text: '3. Pre-Flashed Plug & Play Hardware Storefront (5 Separate Listings)' },
+      {
+        type: 'paragraph',
+        text: 'Open Urban Poacher Token Store -> Hardware ($20+) to order separate bench-flashed, plug-and-play drives and RF hardware payable in USD or live-pegged Urban Poacher Tokens. Every listing includes itemized Shipping & Handling (S&H), SHA-256 manifest verification, and a 30-day DOA replacement warranty.',
+      },
+      {
+        type: 'table',
+        table: {
+          headers: ['SKU', 'Hardware Listing', 'Positioning & Highlight', 'Base Price'],
+          colWeights: [1.1, 2.0, 2.1, 0.9],
+          rows: [
+            ['PLTY-WIN-ZT20', 'PlatyPi OS — Windows Edition (USB 3.2 / NVMe SSD)', 'ZERO=TRACE · PLUG & PLAY — zero host Windows Registry or disk writes.', '$20.00 + S&H'],
+            ['PLTY-KALI-ZT20', 'PlatyPi OS — Kali Linux Edition (USB 3.2 / NVMe SSD)', 'ZERO=TRACE · PLUG & PLAY — live overlay with zero host partition changes.', '$20.00 + S&H'],
+            ['PLTY-PARROT-ZT20', 'PlatyPi OS — Parrot OS Edition (USB 3.2 / NVMe SSD)', 'ZERO=TRACE · PLUG & PLAY — privacy-first isolated Tor & security kit.', '$20.00 + S&H'],
+            ['PLTY-PI5-FULLOS20', 'PlatyPi OS — Raspberry Pi 5 Full Operating System', 'FULL OPERATING SYSTEM · STANDALONE — boots directly into full-screen PlatyPi OS.', '$20.00 + S&H'],
+            ['PLTY-T114-NP59', 'Heltec Mesh Node T114 v2 — Naughty Platypus', 'PRE-FLASHED · NAUGHTY PLATYPUS — nRF52840 + SX1262 LoRa + L76K GNSS (US915/EU868).', '$59.00 + S&H'],
+          ],
+        },
+      },
+      { type: 'heading', level: 2, text: '4. Easy Holder & Receiver USD Cash-Out (0% Platform Fee)' },
+      {
+        type: 'bullets',
+        items: [
+          { label: 'Eligible Redeemable Balance', text: 'Any holder or peer receiver of purchased/received Urban Poacher Tokens can redeem them for their current live AI Big Brain USD value at 0% platform fee (POST /api/ai-wallet/cashout). Free monthly compute tokens are non-redeemable ($0 cash surrender value).' },
+          { label: '4 Payout Rails', text: 'ACH Direct Deposit (1–2 business days), PayPal / Venmo (instant), Instant Debit Push (under 30 min), and USPS Certified Check (5–7 business days).' },
+          { label: 'PCI-DSS v4.0 Input Guard', text: 'Raw 13–19 digit payment card PANs and raw bank routing/account numbers are strictly blocked client-side and server-side (HTTP 400 PCI_DSS_RAW_CARD_BLOCKED). Enter only tokenized payout aliases, PayPal emails, or @venmo handles.' },
+        ],
+      },
+      { type: 'heading', level: 2, text: '5. Legal, Regulatory & Compliance Disclosures (6 Pillars)' },
+      {
+        type: 'bullets',
+        items: [
+          { label: '1. SEC / Howey Non-Security Utility Token', text: 'Urban Poacher Token (UPC) is a closed-loop software utility credit pegged 1:1 to AI Big Brain compute value. It is NOT a security, investment contract, equity share, or legal tender, and carries no expectation of speculative profit.' },
+          { label: '2. FinCEN BSA / AML / OFAC & IRS 1099', text: 'Holder USD cash-outs are capped at $500.00 per single transaction, screened for OFAC sanctions & BSA/AML compliance, and subject to IRS Form W-9 / 1099-K or 1099-MISC tax reporting at $600.00+ per calendar year.' },
+          { label: '3. UCC Stored-Value Redemption Rights', text: 'Purchased and peer-received UPC held in good standing are redeemable for USD at live parity with 0% platform fee; free monthly compute allowances equal monthly free Big Brain usage and hold $0 cash value.' },
+          { label: '4. FTC Act § 5, Zero Overdraft & 30-Day Hardware Warranty', text: 'Live USD/UPC parity and itemized S&H are disclosed before every confirmation. Auto-Pay strictly pauses with zero overdraft. Pre-flashed hardware carries a 30-day DOA replacement warranty.' },
+          { label: '5. PCI-DSS v4.0 & GLBA Privacy', text: 'PlatyPi OS never collects, logs, or stores raw credit/debit card numbers, CVVs, or raw bank routing numbers; only tokenized aliases and SHA-256 ledger receipt hashes are persisted.' },
+          { label: '6. CFAA (18 U.S.C. § 1030) & FCC Part 15 / ETSI ISM', text: 'Pre-flashed Windows, Kali, Parrot, and Pi 5 drives and Heltec T114 v2 Naughty Platypus hardware are provided solely for authorized defensive auditing, education, and regional unlicensed ISM radio compliance (US 915 MHz / EU 868 MHz).' },
+        ],
+      },
+    ],
+  },
+  {
     id: 'app-a',
     number: 'A',
     title: 'Appendix A — Ports, Endpoints & Quick Reference',
@@ -737,6 +808,10 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
             ['Pi 5 SSD Image Endpoint', 'POST /api/pi5-os/build-direct-image', 'Builds standalone NVMe / USB 3.0 SSD .img.gz with embedded snapshot.'],
             ['Android APK Endpoints', '/api/android-apk & /api/android-apk-kit', 'Add &wrap=zip for preview-safe archive downloads.'],
             ['Release Verification', 'GET /api/release/verify', 'Validates SHA-256 integrity of every artifact in ./releases/.'],
+            ['Live Token Parity Oracle', 'GET /api/ai-wallet/rate', 'Returns live AI Big Brain USD/token parity & 1:1 free monthly allowance.'],
+            ['Big Brain Auto-Pay Bills', 'GET/POST /api/ai-wallet/big-brain-bills', 'Seamless 1:1 UPC settlement with HTTP 402 strict zero-overdraft pausing.'],
+            ['Hardware Storefront Orders', 'POST /api/ai-wallet/hardware-order', 'Orders $20+ S&H Zero=Trace/Pi5 drives & $59 Heltec T114 v2 in USD or UPC.'],
+            ['Holder USD Cash-Out', 'POST /api/ai-wallet/cashout', '0% fee USD redemption ($500 FinCEN cap, PCI-DSS raw card block).'],
           ],
         },
       },
@@ -774,6 +849,8 @@ export const MANUAL_CHAPTERS: ManualChapter[] = [
           { title: 'Lost progress or switching to a new device', text: 'Open Cloud Sync and pull using your Operator Sync Code (PLATYPI-XXXX-...), or restore platypi_usb_snapshot.json via Load Snapshot in the footer.' },
           { title: 'How to stop a 2-Player drill immediately', text: 'Tap the persistent STOP SESSION button inside Akademia’s mutual-opt-in 2-Player sandbox to halt all active exercises instantly.' },
           { title: 'Why does Radar Skymap show zero targets indoors?', text: 'PlatyPi OS strictly enforces zero fake/emulated targets. Grant GPS/location permission, step near open sky or connect an RTL-SDR/Biscuit receiver, or poll live airplanes.live/OpenSky airspace data.' },
+          { title: 'Why did my AI Big Brain task pause instead of completing?', text: 'PlatyPi OS enforces strict Zero-Overdraft Protection. When a Big Brain task requires more tokens than your available balance, it pauses safely without going negative, shows the approximate tokens and USD needed to finish, and gives a 1-click Add Tokens button.' },
+          { title: 'Can I cash out Free Monthly Tokens or enter a raw card number for payout?', text: 'No. Free Monthly Tokens strictly equal your monthly free AI Big Brain usage allowed (compute-only, $0 cash value) — only purchased or peer-received UPC can be cashed out for USD. For PCI-DSS v4.0 safety, never enter raw card PANs or bank routing numbers; use a tokenized alias, PayPal email, or @venmo handle.' },
         ],
       },
       {

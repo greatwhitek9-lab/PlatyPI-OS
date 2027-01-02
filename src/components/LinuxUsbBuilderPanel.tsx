@@ -84,6 +84,9 @@ export function LinuxUsbBuilderPanel({
   const [statusMessage, setStatusMessage] = useState<{
     kind: 'info' | 'ok' | 'error';
     text: string;
+    downloadUrl?: string;
+    downloadFilename?: string;
+    downloadBytes?: number;
   } | null>(null);
 
   const validation = useMemo(() => validateLinuxUsbConfig(config), [config]);
@@ -195,14 +198,25 @@ export function LinuxUsbBuilderPanel({
       const result = await downloadFromPostEndpoint(
         '/api/linux-usb/build-image',
         imgFilename,
-        buildPayload()
+        buildPayload(),
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setStatusMessage({
+              kind: 'info',
+              text: `Downloading ${imgFilename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+            });
+          },
+        }
       );
       if (!result.ok) {
         throw new Error(result.error);
       }
       setStatusMessage({
         kind: 'ok',
-        text: `Downloaded ${result.filename} (${formatDownloadSize(result.bytes)} compressed · 69 MB raw writable MBR + FAT32 + ext4). Write to any USB drive with Rufus, balenaEtcher, Raspberry Pi Imager, or dd, then plug into your Kali or Parrot machine.`,
+        text: `Ready & verified: ${result.filename} (${formatDownloadSize(result.bytes)} compressed · 69 MB raw writable MBR + FAT32 + ext4). Write to any USB drive with Rufus, balenaEtcher, Raspberry Pi Imager, or dd, then plug into your Kali or Parrot machine.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
       if (config.includeWorkspaceSnapshot && onMarkUsbBackupDone) {
         onMarkUsbBackupDone();
@@ -231,14 +245,25 @@ export function LinuxUsbBuilderPanel({
       const result = await downloadFromPostEndpoint(
         '/api/linux-usb/build-kit',
         kitFilename,
-        buildPayload()
+        buildPayload(),
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setStatusMessage({
+              kind: 'info',
+              text: `Downloading ${kitFilename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)...`,
+            });
+          },
+        }
       );
       if (!result.ok) {
         throw new Error(result.error);
       }
       setStatusMessage({
         kind: 'ok',
-        text: `Downloaded ${result.filename} (${formatDownloadSize(result.bytes)}). Extract to any USB drive to run PlatyPi OS Live View or Install on top of Kali or Parrot.`,
+        text: `Ready & verified: ${result.filename} (${formatDownloadSize(result.bytes)}). Extract to any USB drive to run PlatyPi OS Live View or Install on top of Kali or Parrot.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -268,6 +293,9 @@ export function LinuxUsbBuilderPanel({
       setStatusMessage({
         kind: 'ok',
         text: `Saved ${result.filename} (${formatDownloadSize(result.bytes)}). Supports --live-persistent, --live, --install, and --check.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -297,6 +325,9 @@ export function LinuxUsbBuilderPanel({
       setStatusMessage({
         kind: 'ok',
         text: `Saved write-platypi-usb.sh (${formatDownloadSize(result.bytes)}). Safely writes ${imgFilename} to a USB stick with root-disk protection.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
+        downloadBytes: result.bytes,
       });
     } catch (err: unknown) {
       setStatusMessage({
@@ -421,6 +452,7 @@ export function LinuxUsbBuilderPanel({
                 type="button"
                 disabled={isBuildingRunner}
                 onClick={() => void handleDownloadRunner()}
+                data-testid="btn-download-linux-usb-runner"
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#17202B] hover:bg-[#1E293B] text-slate-100 border border-[#24303D] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <Terminal className="w-4 h-4 text-slate-300" />
@@ -499,7 +531,8 @@ export function LinuxUsbBuilderPanel({
       {statusMessage && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs flex items-start gap-2.5 ${
+          data-testid="linux-usb-download-status"
+          className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 ${
             statusMessage.kind === 'ok'
               ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
               : statusMessage.kind === 'error'
@@ -507,14 +540,29 @@ export function LinuxUsbBuilderPanel({
                 : 'bg-slate-900/70 border-[#24303D] text-slate-200'
           }`}
         >
-          {statusMessage.kind === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-          ) : statusMessage.kind === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          ) : (
-            <Download className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
-          )}
-          <span className="leading-relaxed">{statusMessage.text}</span>
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            {statusMessage.kind === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : statusMessage.kind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            ) : (
+              <Download className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
+            )}
+            <span className="leading-relaxed">{statusMessage.text}</span>
+          </div>
+          {statusMessage.kind === 'ok' &&
+            statusMessage.downloadUrl &&
+            statusMessage.downloadFilename && (
+              <a
+                href={statusMessage.downloadUrl}
+                download={statusMessage.downloadFilename}
+                data-testid="linux-usb-inline-save-link"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Save {statusMessage.downloadFilename}</span>
+              </a>
+            )}
         </div>
       )}
 

@@ -7,6 +7,7 @@ import {
   clearVerifiedDownloadsStoreForTests,
   dismissVerifiedDownload,
   downloadFromEndpoint,
+  downloadFromPostEndpoint,
   extractFilenameFromDisposition,
   formatDownloadSize,
   getVerifiedDownloads,
@@ -14,6 +15,7 @@ import {
   isOfflineFileRuntime,
   looksLikeHtmlPayload,
   sanitizeDownloadFilename,
+  selectSafeBlobMimeType,
   subscribeVerifiedDownloads,
   validateCompletedArchiveTrailer,
   validateDownloadedHeader,
@@ -410,4 +412,130 @@ test('validateDownloadedHeader and inferMimeTypeForFilename validate .img.gz OS 
   corruptGzip.set([0x50, 0x4b, 0x03, 0x04], 0);
   const bad = validateDownloadedHeader('PlatyPi-Pi5-Direct.img.gz', corruptGzip, 1024, 'application/gzip');
   assert.equal(bad.ok, false);
+});
+
+test('selectSafeBlobMimeType uses application/octet-stream for executables, scripts, APKs, and disk images while keeping zip', () => {
+  assert.equal(selectSafeBlobMimeType('PlatyPi.apk', 'application/vnd.android.package-archive'), 'application/octet-stream');
+  assert.equal(selectSafeBlobMimeType('PlatyPi-OS-Pi5.img.gz', 'application/gzip'), 'application/octet-stream');
+  assert.equal(selectSafeBlobMimeType('RUN-PLATYPI-LIVE.bat', 'application/x-msdos-program'), 'application/octet-stream');
+  assert.equal(selectSafeBlobMimeType('write-platypi-usb.sh', 'text/x-shellscript'), 'application/octet-stream');
+  assert.equal(selectSafeBlobMimeType('Write-PlatyPi-USB.ps1', 'text/plain'), 'application/octet-stream');
+  assert.equal(selectSafeBlobMimeType('PlatyPi-OS-Windows-USB-Kit.zip', 'application/zip'), 'application/zip');
+});
+
+test('downloadFromPostEndpoint stages large POST builds into 4 MiB chunks with live progress and returns verified objectUrl', async () => {
+  clearVerifiedDownloadsStoreForTests();
+  const payload = buildLargerTestZip(700 * 1024);
+
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  let createdBlob: Blob | null = null;
+  let postSawStagedFlag = false;
+  let chunkCalls = 0;
+
+  URL.createObjectURL = ((blob: Blob) => {
+    createdBlob = blob;
+    return 'blob:test-staged-post-zip';
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input.toString();
+    const u = new URL(urlStr, 'http://localhost');
+    if (init?.method === 'POST') {
+      postSawStagedFlag = u.searchParams.get('staged') === '1';
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          staged: true,
+          token: 'a1b2c3d4e5f6a1b2c3d4',
+          downloadUrl: '/api/downloads/prepared/a1b2c3d4e5f6a1b2c3d4',
+          filename: 'PlatyPi-OS-Windows-USB-Kit.zip',
+          bytes: payload.length,
+          contentType: 'application/zip',
+          chunkSupport: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }
+      );
+    }
+    if (u.pathname === '/api/downloads/prepared/a1b2c3d4e5f6a1b2c3d4') {
+      chunkCalls += 1;
+      const off = Number(u.searchParams.get('chunkOffset') ?? 0);
+      const len = Number(u.searchParams.get('chunkLength') ?? payload.length);
+      return new Response(payload.slice(off, off + len).buffer, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+    }
+    return new Response('Not found', { status: 404 });
+  }) as typeof fetch;
+
+  const progressPercents: number[] = [];
+  try {
+    const res = await downloadFromPostEndpoint(
+      '/api/windows-usb/build-kit',
+      'PlatyPi-OS-Windows-USB-Kit.zip',
+      { config: {} },
+      {
+        chunkSizeBytes: 256 * 1024,
+        concurrency: 2,
+        onProgress: ({ percent }) => progressPercents.push(percent),
+      }
+    );
+    assert.equal(postSawStagedFlag, true);
+    assert.equal(res.ok, true);
+    assert.ok(chunkCalls >= 3, `Expected multiple staged chunks, got ${chunkCalls}`);
+    if (res.ok) {
+      assert.equal(res.filename, 'PlatyPi-OS-Windows-USB-Kit.zip');
+      assert.equal(res.bytes, payload.length);
+      assert.equal(res.objectUrl, 'blob:test-staged-post-zip');
+    }
+    assert.ok(createdBlob);
+    const assembled = new Uint8Array(await (createdBlob as Blob).arrayBuffer());
+    assert.deepEqual(assembled, payload);
+    assert.ok(progressPercents.includes(100));
+  } finally {
+    clearVerifiedDownloadsStoreForTests();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
+});
+
+test('downloadFromPostEndpoint gracefully falls back to direct binary response for legacy POST endpoints', async () => {
+  clearVerifiedDownloadsStoreForTests();
+  const gzipBytes = new Uint8Array(128);
+  gzipBytes.set([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00], 0);
+
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+
+  URL.createObjectURL = (() => 'blob:test-direct-post-gz') as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+
+  globalThis.fetch = (async () =>
+    new Response(gzipBytes.buffer, {
+      status: 200,
+      headers: {
+        'content-type': 'application/gzip',
+        'content-disposition': 'attachment; filename="PlatyPi-OS-Pi5-Direct.img.gz"',
+      },
+    })) as typeof fetch;
+
+  try {
+    const res = await downloadFromPostEndpoint('/api/pi5-os/build-direct-image', 'fallback.img.gz', {});
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.filename, 'PlatyPi-OS-Pi5-Direct.img.gz');
+      assert.equal(res.bytes, gzipBytes.length);
+      assert.equal(res.objectUrl, 'blob:test-direct-post-gz');
+    }
+  } finally {
+    clearVerifiedDownloadsStoreForTests();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
 });

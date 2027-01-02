@@ -18,7 +18,10 @@ interface DefenseLabProps {
   activeCompanion?: CompanionId;
   aiWallet?: PublicAiWalletSnapshot | null;
   onWalletUpdated?: (wallet: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore?: () => void;
+  onOpenTokenStore?: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
   onDispatchToStudio?: (promptText: string) => void;
 }
 

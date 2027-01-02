@@ -1,6 +1,7 @@
 import type { HybridRouteDestination, HybridRoutingMode } from './hybridRouterLogic.ts';
 
-export const DEFAULT_MONTHLY_FREE_COINS = 500;
+export const DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE = 500;
+export const DEFAULT_MONTHLY_FREE_COINS = DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE;
 export const STANDARD_CLOUD_AI_COIN_COST = 15;
 export const HEAVY_CLOUD_AI_COIN_COST = 35;
 
@@ -63,8 +64,12 @@ export interface AiUsageEventSummary {
 export interface PublicAiWalletSnapshot {
   monthKey: string;
   monthlyFreeLimit: number;
+  monthlyFreeBigBrainAllowed?: number;
   freeCoinsUsedThisMonth: number;
+  freeBigBrainUsedThisMonth?: number;
   freeCoinsRemaining: number;
+  freeBigBrainRemaining?: number;
+  freeMonthlySyncLabel?: string;
   purchasedTokens: number;
   totalSpendableCoins: number;
   standardCloudCost: number;
@@ -144,8 +149,27 @@ export function rolloverWalletMonth<T extends AiWalletBalanceState>(
 
 export function clampMonthlyLimit(value: unknown): number {
   const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_MONTHLY_FREE_COINS;
+  if (!Number.isFinite(num)) return DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE;
   return Math.max(50, Math.min(25_000, Math.round(num)));
+}
+
+/**
+ * Guarantees that the free monthly Urban Poacher token allowance strictly equals
+ * the monthly free AI Big Brain usage allowed (1:1 parity).
+ */
+export function syncFreeMonthlyTokensWithBigBrainAllowance(
+  monthlyFreeBigBrainUsageAllowed: unknown
+): {
+  monthlyFreeLimit: number;
+  monthlyFreeBigBrainAllowed: number;
+  syncLabel: string;
+} {
+  const synced = clampMonthlyLimit(monthlyFreeBigBrainUsageAllowed);
+  return {
+    monthlyFreeLimit: synced,
+    monthlyFreeBigBrainAllowed: synced,
+    syncLabel: `${synced.toLocaleString()} Free Monthly Tokens = ${synced.toLocaleString()} Free Monthly AI Big Brain Usage Allowed (1:1)`,
+  };
 }
 
 export function calculateBigAiCoinCost(params: {

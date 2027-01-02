@@ -78,9 +78,20 @@ export const OsImageBootOptionsCard: React.FC<OsImageBootOptionsCardProps> = ({
             Boot Screen, Passphrase &amp; Persistent Memory
           </h3>
           <p className="text-slate-400 mt-1">
-            Bakes <span className="font-mono text-slate-300">platypi_os/gotchi-bootsplash.jpg</span> and{' '}
-            <span className="font-mono text-slate-300">desktop-boot.json</span> directly into your{' '}
-            {platformLabel} build.
+            {platformLabel.toLowerCase().includes('pi 5') ? (
+              <>
+                Bakes <span className="font-mono text-slate-300">platypi_os/platypi-boot-emblem.png</span>,{' '}
+                <span className="font-mono text-slate-300">gotchi-bootsplash.jpg</span>, and{' '}
+                <span className="font-mono text-slate-300">desktop-boot.json</span> directly into your{' '}
+                {platformLabel} build.
+              </>
+            ) : (
+              <>
+                Bakes <span className="font-mono text-slate-300">platypi_os/gotchi-bootsplash.jpg</span> and{' '}
+                <span className="font-mono text-slate-300">desktop-boot.json</span> directly into your{' '}
+                {platformLabel} build.
+              </>
+            )}
           </p>
         </div>
       </div>

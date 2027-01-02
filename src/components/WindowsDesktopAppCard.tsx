@@ -80,6 +80,8 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
   const [downloadStatus, setDownloadStatus] = useState<{
     kind: 'info' | 'success' | 'error';
     message: string;
+    downloadUrl?: string;
+    downloadFilename?: string;
   } | null>(null);
 
   const updateConfig = (patch: Partial<WindowsAppConfig>) => {
@@ -229,8 +231,10 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
       setDownloadStatus({
         kind: 'success',
         message: result.needsManualSave
-          ? `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Tap Save in the Downloads dock below to write it to your device.`
-          : `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. If the preview blocked auto-save, tap Save in the Downloads dock below.`,
+          ? `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}. Tap Save to write it to your device.`
+          : `Verified ${result.filename}${sizeLabel ? ` (${sizeLabel})` : ''}.`,
+        downloadUrl: result.objectUrl,
+        downloadFilename: result.filename,
       });
     } else {
       setDownloadPercent(0);
@@ -406,7 +410,7 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
         <div
           data-testid="windows-download-status"
           role="status"
-          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 ${
             downloadStatus.kind === 'error'
               ? 'border-red-500/40 bg-red-950/30 text-red-200'
               : downloadStatus.kind === 'success'
@@ -415,9 +419,24 @@ export const WindowsDesktopAppCard: React.FC<WindowsDesktopAppCardProps> = ({
           }`}
         >
           <span>{downloadStatus.message}</span>
-          {downloadingTarget !== null && (
-            <span className="font-mono text-[11px] shrink-0">{downloadPercent}%</span>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {downloadStatus.kind === 'success' &&
+              downloadStatus.downloadUrl &&
+              downloadStatus.downloadFilename && (
+                <a
+                  href={downloadStatus.downloadUrl}
+                  download={downloadStatus.downloadFilename}
+                  data-testid="windows-card-inline-save-link"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] font-bold text-xs whitespace-nowrap transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Save {downloadStatus.downloadFilename}</span>
+                </a>
+              )}
+            {downloadingTarget !== null && (
+              <span className="font-mono text-[11px] shrink-0">{downloadPercent}%</span>
+            )}
+          </div>
         </div>
       )}
 

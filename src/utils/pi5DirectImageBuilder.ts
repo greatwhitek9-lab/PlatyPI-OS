@@ -65,9 +65,29 @@ import {
   generateOsDesktopBootJson,
   generatePlymouthThemeManifest,
   generatePlymouthThemeScript,
+  PLATYPI_BOOT_EMBLEM_ASSET_RELATIVE_PATH,
+  PLATYPI_BOOT_EMBLEM_FALLBACK_ASSET_RELATIVE_PATH,
+  PLATYPI_BOOT_EMBLEM_FILENAME,
   PLATYPI_BOOTSPLASH_ASSET_RELATIVE_PATH,
   PLATYPI_PLYMOUTH_THEME_NAME,
 } from './osBootSplashAssets.ts';
+import {
+  collectAllHardwareDriverAssets,
+  collectAllPi5StandaloneToolPackages,
+  generatePi5AiAgentsInstallSh,
+  generatePi5AiRouterService,
+  generatePi5AllToolsInstallSh,
+  generatePi5FullscreenKioskService,
+  generatePi5HardwareBlacklistConf,
+  generatePi5HardwareModulesLoadConf,
+  generatePi5HardwareUdevRules,
+  generatePi5KioskAutologinConf,
+  generatePi5OsVerifySh,
+  generatePi5StandaloneDriversInstallSh,
+  generatePi5StandaloneOsManifestJson,
+  generatePi5ToolsManifestJson,
+  getPi5StandaloneReferenceScripts,
+} from './pi5FullStandaloneOsAssets.ts';
 
 export const PI5_SECTOR_SIZE = 512;
 export const PI5_BOOTFS_START_LBA = 2048; // 1 MiB aligned
@@ -165,6 +185,9 @@ export function generateStandalonePi5CmdlineTxt(
     ...(config.bootMedia === 'usb-ssd' || config.bootMedia === 'nvme' ? ['rootdelay=5'] : []),
     'quiet',
     'splash',
+    'logo.nologo',
+    'vt.global_cursor_default=0',
+    'plymouth.ignore-serial-consoles',
   ];
   if (config.enableUsbGadget) {
     tokens.push('modules-load=dwc2,g_ether');
@@ -189,44 +212,36 @@ export function generateZeroPiOsStandaloneBakerSh(
 ): string {
   const host = sanitizePi5Hostname(config.hostname);
   const sshCfg = normalizePi5SshRemoteConfig(rawSshConfig);
-  const kaliPkgs = Array.from(
-    new Set([
-      'ubertooth',
-      'libbtbb1',
-      'gpsd',
-      'gpsd-clients',
-      ...PLATYPI_TOOL_CATALOG.flatMap((t) => t.pi5AptPackages).filter((pkg) =>
-        /^[a-z0-9][a-z0-9.+-]+$/i.test(pkg)
-      ),
-    ])
-  ).slice(0, 56);
+  const toolsBundle = collectAllPi5StandaloneToolPackages();
+  const driversBundle = collectAllHardwareDriverAssets();
+  const isHeadless = config.displayMode === 'headless';
 
   return `#!/usr/bin/env bash
 set -euo pipefail
 
 # ==============================================================================
-# PlatyPi OS (${versionName}) — Zero-Pi-OS Standalone Bare-Metal ARM64 Image Baker
-# Target: Raspberry Pi 5 (BCM2712 arm64) -> microSD / USB 3 SSD / PCIe NVMe
+# PlatyPi OS (${versionName}) — Full Standalone Raspberry Pi 5 ARM64 OS Baker
+# Target: Raspberry Pi 5 (BCM2712 arm64) -> microSD / USB 3.0 SSD / PCIe NVMe
 #
-# Builds a complete, standalone bootable .img.xz straight from Debian 12 Bookworm
-# ARM64 + Pi 5 kernel (linux-image-rpi-2712) + Kali Linux PlatyPi-themed arsenal
-# + Hardened OpenSSH + Avahi mDNS + UFW/Port-80 Redirect + Auto-Resize Rootfs.
-# Completely bypasses installing Raspberry Pi OS!
-#
-# Optional environment overrides before running:
-#   PLATYPI_SSH_PUBKEY="ssh-ed25519 AAAA..."   # Pre-authorize your laptop/phone SSH key
-#   PLATYPI_USER_PASSWORD="your-strong-pass"   # Set login/SSH password for user '${sshCfg.sshUser}'
+# Builds a true, free-standing full-screen PlatyPi OS .img.xz directly from
+# Debian 12 Bookworm ARM64 + Pi 5 kernel (linux-image-rpi-2712):
+#   - Two-stage boot splash: PlatyPi Emblem (${PLATYPI_BOOT_EMBLEM_FILENAME}) -> Animated Gotchi splash
+#   - Full-screen standalone Wayland kiosk (cage / labwc + seatd + TTY1 autologin)
+#   - ALL ${toolsBundle.totalCatalogTools} catalog tools (${toolsBundle.allUniquePackages.length} Kali/Parrot/Pi5/Capture pkgs)
+#   - Nmap, Wireshark, tshark, tcpdump, libpcap0.8 + non-root dumpcap (Linux Npcap parity)
+#   - ALL ${driversBundle.totalAdapters} listed external hardware adapter drivers, blacklists & udev rules
+#   - Local AI agent stack (llama.cpp ARM64, Ollama, Python AI venv, Hybrid Router)
+#   - Hardened OpenSSH, Avahi mDNS, Wi-Fi Hotspot, USB-C Gadget & Auto-Expand Rootfs
 #
 # Usage on Linux / WSL2 Ubuntu / GitHub Actions:
 #   sudo bash ./build-platypi-standalone-os.sh
-# Flash resulting ./out/PlatyPi-OS-Pi5-${host.toUpperCase()}-Standalone.img.xz in
-# Raspberry Pi Imager -> Choose OS -> Use custom -> Write to microSD / NVMe!
+# Flash ./out/PlatyPi-OS-Pi5-${host.toUpperCase()}-Standalone.img.xz to microSD, USB SSD, or NVMe!
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK_DIR="\${WORK_DIR:-$SCRIPT_DIR/work-standalone}"
 OUT_DIR="\${OUT_DIR:-$SCRIPT_DIR/out}"
-IMG_SIZE_MB="\${IMG_SIZE_MB:-3584}"
+IMG_SIZE_MB="\${IMG_SIZE_MB:-6144}"
 BOOT_SIZE_MB="256"
 RAW_IMG="$OUT_DIR/PlatyPi-OS-Pi5-${host.toUpperCase()}-Standalone.img"
 OUT_XZ="$RAW_IMG.xz"
@@ -249,7 +264,7 @@ done
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
-echo "[1/7] Creating blank \${IMG_SIZE_MB} MiB Raspberry Pi 5 MBR disk image..."
+echo "[1/8] Creating blank \${IMG_SIZE_MB} MiB Raspberry Pi 5 MBR disk image..."
 truncate -s "\${IMG_SIZE_MB}M" "$RAW_IMG"
 parted -s "$RAW_IMG" mklabel msdos
 parted -s "$RAW_IMG" mkpart primary fat32 1MiB "\${BOOT_SIZE_MB}MiB"
@@ -273,7 +288,7 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 
-echo "[2/7] Formatting FAT32 bootfs and ext4 rootfs..."
+echo "[2/8] Formatting FAT32 bootfs and ext4 rootfs..."
 mkfs.vfat -F 32 -n BOOTFS "\${LOOP_DEV}p1"
 mkfs.ext4 -F -L PLATYPI_ROOT "\${LOOP_DEV}p2"
 
@@ -282,25 +297,12 @@ mount "\${LOOP_DEV}p2" "$WORK_DIR/root"
 mkdir -p "$WORK_DIR/root/boot/firmware"
 mount "\${LOOP_DEV}p1" "$WORK_DIR/root/boot/firmware"
 
-echo "[3/7] Bootstrapping standalone Debian 12 Bookworm ARM64 rootfs (Bypassing Raspberry Pi OS)..."
+echo "[3/8] Bootstrapping standalone Debian 12 Bookworm ARM64 rootfs (Bypassing Raspberry Pi OS)..."
 mmdebstrap --architectures=arm64 --variant=minbase \\
-  --include=systemd-sysv,udev,dbus,ca-certificates,curl,gnupg,openssh-server,sudo,network-manager,avahi-daemon,avahi-utils,dnsmasq,ufw,iptables,bluez,wireless-tools,iw,usbutils,iproute2,python3,nodejs,npm,git,parted,e2fsprogs \\
+  --include=systemd-sysv,udev,dbus,ca-certificates,curl,gnupg,openssh-server,sudo,network-manager,avahi-daemon,avahi-utils,dnsmasq,ufw,iptables,bluez,wireless-tools,iw,usbutils,iproute2,python3,python3-venv,python3-pip,nodejs,npm,git,parted,e2fsprogs,plymouth,plymouth-themes,seatd,libcap2-bin \\
   bookworm "$WORK_DIR/root" http://deb.debian.org/debian
 
-echo "[4/7] Installing Raspberry Pi 5 (BCM2712) kernel, firmware & PlatyPi Kali Linux Arsenal..."
-cat > "$WORK_DIR/root/etc/apt/sources.list.d/raspi-kernel.list" <<'REPO'
-deb [trusted=yes] http://archive.raspberrypi.com/debian/ bookworm main
-REPO
-
-chroot "$WORK_DIR/root" /bin/bash -c "
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq || true
-  apt-get install -y --no-install-recommends linux-image-rpi-2712 raspi-firmware firmware-brcm80211 || true
-  apt-get install -y --no-install-recommends ${kaliPkgs.join(' ')} || true
-  apt-get clean
-"
-
-echo "[5/7] Writing /etc/fstab, hardened SSH (:$SSH_PORT), Avahi mDNS, Hotspot (${config.hotspotSsid}), USB-C (${config.usbGadgetIp}), Firewall & PlatyPi runtime..."
+echo "[4/8] Staging PlatyPi OS runtime, two-stage boot emblem, drivers, AI & kiosk assets..."
 BOOT_PARTUUID="$(blkid -s PARTUUID -o value "\${LOOP_DEV}p1")"
 ROOT_PARTUUID="$(blkid -s PARTUUID -o value "\${LOOP_DEV}p2")"
 echo "${host}" > "$WORK_DIR/root/etc/hostname"
@@ -318,11 +320,15 @@ EOF
 
 mkdir -p \\
   "$WORK_DIR/root/opt/platypi" \\
+  "$WORK_DIR/root/boot/firmware/platypi_os" \\
   "$WORK_DIR/root/etc/udev/rules.d" \\
+  "$WORK_DIR/root/etc/modprobe.d" \\
+  "$WORK_DIR/root/etc/modules-load.d" \\
   "$WORK_DIR/root/etc/ssh/sshd_config.d" \\
   "$WORK_DIR/root/etc/avahi/services" \\
   "$WORK_DIR/root/etc/profile.d" \\
   "$WORK_DIR/root/etc/xdg/autostart" \\
+  "$WORK_DIR/root/etc/systemd/system/getty@tty1.service.d" \\
   "$WORK_DIR/root/usr/local/bin"
 
 if [ -d "$SCRIPT_DIR/platypi_system" ]; then
@@ -333,41 +339,58 @@ if [ -f "$SCRIPT_DIR/config.txt" ]; then
   cp -f "$SCRIPT_DIR/config.txt" "$WORK_DIR/root/boot/firmware/config.txt"
 fi
 cat > "$WORK_DIR/root/boot/firmware/cmdline.txt" <<EOF
-console=serial0,115200 console=tty1 root=PARTUUID=\${ROOT_PARTUUID} rootfstype=ext4 fsck.repair=yes rootwait${config.bootMedia === 'usb-ssd' || config.bootMedia === 'nvme' ? ' rootdelay=5' : ''} quiet${config.enableUsbGadget ? ' modules-load=dwc2,g_ether' : ''}
+console=serial0,115200 console=tty1 root=PARTUUID=\${ROOT_PARTUUID} rootfstype=ext4 fsck.repair=yes rootwait${config.bootMedia === 'usb-ssd' || config.bootMedia === 'nvme' ? ' rootdelay=5' : ''} quiet splash logo.nologo vt.global_cursor_default=0 plymouth.ignore-serial-consoles${config.enableUsbGadget ? ' modules-load=dwc2,g_ether' : ''}
 EOF
 
 if [ -d "$SCRIPT_DIR/platypi_os" ]; then
+  cp -Rf "$SCRIPT_DIR/platypi_os/." "$WORK_DIR/root/boot/firmware/platypi_os/"
+  [ -f "$SCRIPT_DIR/platypi_os/${PLATYPI_BOOT_EMBLEM_FILENAME}" ] && cp -f "$SCRIPT_DIR/platypi_os/${PLATYPI_BOOT_EMBLEM_FILENAME}" "$WORK_DIR/root/boot/firmware/splash.png" || true
   cp -f "$SCRIPT_DIR/platypi_os/99-platypi-t114.rules" "$WORK_DIR/root/etc/udev/rules.d/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/99-platypi-hardware.rules" "$WORK_DIR/root/etc/udev/rules.d/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-hardware-blacklist.conf" "$WORK_DIR/root/etc/modprobe.d/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-hardware.conf" "$WORK_DIR/root/etc/modules-load.d/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi.service" "$WORK_DIR/root/etc/systemd/system/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-kiosk.service" "$WORK_DIR/root/etc/systemd/system/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/platypi-ai-router.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-pi5-network.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-resize-rootfs.service" "$WORK_DIR/root/etc/systemd/system/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-t114-ble.service" "$WORK_DIR/root/etc/systemd/system/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-pi5-network.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-launch.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-resize-rootfs.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-firewall-port80.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-boot-setup.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-ctl" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-touch2-setup.sh" "$WORK_DIR/root/usr/local/bin/" || true
-  cp -f "$SCRIPT_DIR/platypi_os/platypi-kiosk.sh" "$WORK_DIR/root/usr/local/bin/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/tty1-autologin.conf" "$WORK_DIR/root/etc/systemd/system/getty@tty1.service.d/autologin.conf" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-kiosk.desktop" "$WORK_DIR/root/etc/xdg/autostart/" || true
   cp -f "$SCRIPT_DIR/platypi_os/50-platypi-os.conf" "$WORK_DIR/root/etc/ssh/sshd_config.d/" || true
   cp -f "$SCRIPT_DIR/platypi_os/avahi-platypi-ssh.service" "$WORK_DIR/root/etc/avahi/services/platypi-ssh.service" || true
   cp -f "$SCRIPT_DIR/platypi_os/avahi-platypi-web.service" "$WORK_DIR/root/etc/avahi/services/platypi-web.service" || true
   cp -f "$SCRIPT_DIR/platypi_os/99-platypi-motd.sh" "$WORK_DIR/root/etc/profile.d/" || true
   cp -f "$SCRIPT_DIR/platypi_os/touch2.conf" "$WORK_DIR/root/opt/platypi/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/standalone-os-manifest.json" "$WORK_DIR/root/opt/platypi/" || true
+  cp -f "$SCRIPT_DIR/platypi_os/tools-manifest.json" "$WORK_DIR/root/opt/platypi/" || true
   cp -f "$SCRIPT_DIR/platypi_os/platypi-firstrun.sh" "$WORK_DIR/root/boot/firmware/platypi-firstrun.sh" || true
-  chmod +x \\
-    "$WORK_DIR/root/usr/local/bin/platypi-pi5-network.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-launch.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-resize-rootfs.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-firewall-port80.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-boot-setup.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-ctl" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-touch2-setup.sh" \\
-    "$WORK_DIR/root/usr/local/bin/platypi-kiosk.sh" || true
+  for bin_name in platypi-pi5-network.sh platypi-launch.sh platypi-resize-rootfs.sh platypi-firewall-port80.sh platypi-boot-setup.sh platypi-ctl platypi-touch2-setup.sh platypi-kiosk.sh platypi-install-all-tools.sh platypi-install-drivers.sh platypi-install-ai-agents.sh platypi-install-models.sh platypi-os-verify.sh install_wireshark_pi5.sh; do
+    if [ -f "$SCRIPT_DIR/platypi_os/$bin_name" ]; then
+      cp -f "$SCRIPT_DIR/platypi_os/$bin_name" "$WORK_DIR/root/usr/local/bin/$bin_name"
+      chmod +x "$WORK_DIR/root/usr/local/bin/$bin_name"
+    fi
+  done
 fi
 
+echo "[5/8] Installing Raspberry Pi 5 kernel, ALL Kali/Parrot/Pi5 tools, Nmap/Wireshark/tshark/libpcap, ALL hardware drivers & AI agent stack..."
+cat > "$WORK_DIR/root/etc/apt/sources.list.d/raspi-kernel.list" <<'REPO'
+deb [trusted=yes] http://archive.raspberrypi.com/debian/ bookworm main
+REPO
+
+chroot "$WORK_DIR/root" /bin/bash -c "
+  export DEBIAN_FRONTEND=noninteractive
+  useradd -m -s /bin/bash -G sudo,dialout,bluetooth,plugdev,netdev,video,input '$SSH_USER' || true
+  apt-get update -qq || true
+  apt-get install -y --no-install-recommends linux-image-rpi-2712 raspi-firmware firmware-brcm80211 || true
+  [ -x /usr/local/bin/platypi-install-all-tools.sh ] && PLATYPI_USER='$SSH_USER' /usr/local/bin/platypi-install-all-tools.sh || true
+  [ -x /usr/local/bin/platypi-install-drivers.sh ] && /usr/local/bin/platypi-install-drivers.sh || true
+  [ -x /usr/local/bin/platypi-install-ai-agents.sh ] && /usr/local/bin/platypi-install-ai-agents.sh || true
+  [ -x /usr/local/bin/platypi-boot-setup.sh ] && /usr/local/bin/platypi-boot-setup.sh || true
+  apt-get clean
+"
+
+echo "[6/8] Configuring standalone systemd units, full-screen Wayland kiosk & hardened SSH..."
 cat > "$WORK_DIR/root/etc/systemd/system/platypi-firstboot.service" <<'UNIT'
 [Unit]
 Description=PlatyPi OS First-Boot Firewall, Boot Splash & Appliance Setup (Pi 5)
@@ -386,16 +409,16 @@ UNIT
 
 ACTIVE_PUBKEY="\${PLATYPI_SSH_PUBKEY:-$EMBEDDED_SSH_PUBKEY}"
 chroot "$WORK_DIR/root" /bin/bash -c "
-  useradd -m -s /bin/bash -G sudo,dialout,bluetooth,plugdev,netdev,video,input '$SSH_USER' || true
   if [ -n \"\${PLATYPI_USER_PASSWORD:-}\" ]; then
     echo '$SSH_USER':\"\${PLATYPI_USER_PASSWORD}\" | chpasswd
   else
     passwd -l '$SSH_USER' || true
   fi
-  echo '$SSH_USER ALL=(ALL) NOPASSWD: /usr/local/bin/platypi-ctl, /usr/local/bin/platypi-pi5-network.sh, /bin/systemctl restart platypi.service' > /etc/sudoers.d/010-platypi-os
+  echo '$SSH_USER ALL=(ALL) NOPASSWD: /usr/local/bin/platypi-ctl, /usr/local/bin/platypi-pi5-network.sh, /bin/systemctl restart platypi.service, /bin/systemctl restart platypi-kiosk.service' > /etc/sudoers.d/010-platypi-os
   chmod 0440 /etc/sudoers.d/010-platypi-os
   ssh-keygen -A || true
-  systemctl enable ssh NetworkManager avahi-daemon bluetooth platypi-resize-rootfs.service platypi-firstboot.service platypi-pi5-network.service platypi.service || true
+  systemctl enable ssh NetworkManager avahi-daemon bluetooth seatd.service platypi-resize-rootfs.service platypi-firstboot.service platypi-pi5-network.service platypi.service platypi-ai-router.service || true
+  ${isHeadless ? '# Headless mode selected; platypi-kiosk.service staged but not forced' : 'systemctl enable platypi-kiosk.service || true\n  systemctl set-default graphical.target || true'}
   [ -f /etc/systemd/system/platypi-t114-ble.service ] && systemctl enable platypi-t114-ble.service || true
 "
 
@@ -407,23 +430,23 @@ if [ -n "$ACTIVE_PUBKEY" ]; then
   chroot "$WORK_DIR/root" chown -R "$SSH_USER:$SSH_USER" "/home/$SSH_USER/.ssh" || true
 fi
 
-echo "[6/7] Unmounting standalone PlatyPi OS partitions..."
+echo "[7/8] Unmounting standalone PlatyPi OS partitions..."
 sync
 umount -R "$WORK_DIR/root"
 losetup -d "$LOOP_DEV"
 trap - EXIT
 
-echo "[7/7] Compressing directly flashable Raspberry Pi Imager .img.xz..."
+echo "[8/8] Compressing directly flashable Raspberry Pi Imager .img.xz..."
 xz -T0 -6 -f "$RAW_IMG"
 sha256sum "$OUT_XZ" > "$OUT_DIR/SHA256SUMS.txt"
 
 echo "=============================================================================="
-echo "  SUCCESS! Zero-Pi-OS Standalone Raspberry Pi 5 Image Ready:"
+echo "  SUCCESS! Full Standalone Raspberry Pi 5 PlatyPi OS Image Ready:"
 echo "  $OUT_XZ"
-echo "  SSH Access : ssh -p $SSH_PORT $SSH_USER@${host}.local (or ${config.hotspotIp} / ${config.usbGadgetIp})"
-echo "  Browser UI : http://${host}.local (Port 80 -> :${PI5_APP_PORT})"
-echo "  Open Raspberry Pi Imager -> Choose Device: Pi 5 -> Choose OS: Use custom"
-echo "  -> Select $OUT_XZ -> Write directly to microSD / USB SSD / NVMe!"
+echo "  Boot Splash : Stage 1 PlatyPi Emblem -> Stage 2 Animated Gotchi -> Full-Screen OS"
+echo "  SSH Access  : ssh -p $SSH_PORT $SSH_USER@${host}.local (or ${config.hotspotIp} / ${config.usbGadgetIp})"
+echo "  Browser UI  : http://${host}.local (Port 80 -> :${PI5_APP_PORT})"
+echo "  Flash to microSD, USB 3.0 SSD, or PCIe NVMe SSD and power on Pi 5!"
 echo "=============================================================================="
 `;
 }
@@ -1153,10 +1176,47 @@ export function buildPi5DirectFlashImageSync(options: {
       content: generatePlymouthThemeScript(bootCfg),
     },
     { path: 'platypi_os/platypi-boot-setup.sh', content: generateLinuxDesktopBootSetupSh(bootCfg) },
+    { path: 'platypi_os/platypi-install-all-tools.sh', content: generatePi5AllToolsInstallSh() },
+    { path: 'platypi_os/platypi-install-drivers.sh', content: generatePi5StandaloneDriversInstallSh() },
+    { path: 'platypi_os/platypi-hardware-blacklist.conf', content: generatePi5HardwareBlacklistConf() },
+    { path: 'platypi_os/platypi-hardware.conf', content: generatePi5HardwareModulesLoadConf() },
+    { path: 'platypi_os/99-platypi-hardware.rules', content: generatePi5HardwareUdevRules() },
+    { path: 'platypi_os/platypi-install-ai-agents.sh', content: generatePi5AiAgentsInstallSh() },
+    { path: 'platypi_os/platypi-install-models.sh', content: getPi5StandaloneReferenceScripts().installModelsPi5Sh },
+    { path: 'platypi_os/platypi-ai-router.service', content: generatePi5AiRouterService() },
+    { path: 'platypi_os/platypi-kiosk.service', content: generatePi5FullscreenKioskService(PI5_APP_PORT) },
+    { path: 'platypi_os/tty1-autologin.conf', content: generatePi5KioskAutologinConf(sshCfg.sshUser) },
+    { path: 'platypi_os/platypi-os-verify.sh', content: generatePi5OsVerifySh() },
+    { path: 'platypi_os/install_wireshark_pi5.sh', content: getPi5StandaloneReferenceScripts().installWiresharkPi5Sh },
+    { path: 'platypi_os/install_wireshark_npcap_win.bat', content: getPi5StandaloneReferenceScripts().installWiresharkNpcapWinBat },
+    { path: 'platypi_os/standalone-os-manifest.json', content: generatePi5StandaloneOsManifestJson(config, versionName) },
+    { path: 'platypi_os/tools-manifest.json', content: generatePi5ToolsManifestJson() },
   ];
 
   if (rootDir) {
     const resolvedRoot = path.resolve(rootDir);
+    const emblemCandidates = [
+      PLATYPI_BOOT_EMBLEM_ASSET_RELATIVE_PATH,
+      PLATYPI_BOOT_EMBLEM_FALLBACK_ASSET_RELATIVE_PATH,
+    ];
+    for (const relEmblem of emblemCandidates) {
+      const emblemFullPath = path.resolve(resolvedRoot, relEmblem);
+      if (
+        emblemFullPath.startsWith(resolvedRoot + path.sep) &&
+        fs.existsSync(emblemFullPath)
+      ) {
+        const emblemBytes = fs.readFileSync(emblemFullPath);
+        entries.push({
+          path: `platypi_os/${PLATYPI_BOOT_EMBLEM_FILENAME}`,
+          content: emblemBytes,
+        });
+        entries.push({
+          path: 'splash.png',
+          content: emblemBytes,
+        });
+        break;
+      }
+    }
     const splashFullPath = path.resolve(resolvedRoot, PLATYPI_BOOTSPLASH_ASSET_RELATIVE_PATH);
     if (
       splashFullPath.startsWith(resolvedRoot + path.sep) &&

@@ -82,7 +82,7 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
   config,
   versionName,
   reducedMotion = false,
-  enableCrashIntro = false,
+  enableCrashIntro = true,
   persistentMemoryActive,
   soundEnabled = true,
   onToggleSound,
@@ -99,6 +99,7 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
     enableCrashIntro && shouldPlayBootCrashIntro({ stage, reducedMotion })
   );
   const [splashImgError, setSplashImgError] = useState(false);
+  const [startupEmblemImgError, setStartupEmblemImgError] = useState(false);
   const [emblemImgError, setEmblemImgError] = useState(false);
 
   const [passphraseInput, setPassphraseInput] = useState('');
@@ -162,25 +163,52 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
       playSoundCue('os-boot-chime', { enabled: true }, { skipIfSuspended: true });
     }
 
-    // Fast, crisp cyberpunk boot sequence (1.1s nominal, 550ms reduced-motion)
-    const totalMs = reducedMotion ? 550 : Math.min(1300, Math.max(950, config.bootSplashDurationMs));
+    // Two-stage startup sequence: Stage 1 PlatyPi emblem -> Stage 2 animated cyber companion bootsplash
+    const totalMs = reducedMotion ? 650 : Math.min(2200, Math.max(1850, config.bootSplashDurationMs));
     const startMs = performance.now();
     let rafId = 0;
+    let finished = false;
+    let intervalId = 0;
+    let ceilingTimerId = 0;
+
+    const complete = () => {
+      if (finished) return;
+      finished = true;
+      window.cancelAnimationFrame(rafId);
+      if (intervalId) window.clearInterval(intervalId);
+      if (ceilingTimerId) window.clearTimeout(ceilingTimerId);
+      setProgress(1);
+      setSplashComplete(true);
+    };
 
     const tick = (now: number) => {
+      if (finished) return;
       const elapsed = now - startMs;
       const pct = Math.min(1, elapsed / totalMs);
       setProgress(pct);
       if (pct < 1) {
         rafId = window.requestAnimationFrame(tick);
       } else {
-        setSplashComplete(true);
+        complete();
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
+    intervalId = window.setInterval(() => {
+      if (finished) return;
+      const pct = Math.min(1, (performance.now() - startMs) / totalMs);
+      setProgress(pct);
+      if (pct >= 1) {
+        complete();
+      }
+    }, 60);
+    ceilingTimerId = window.setTimeout(complete, totalMs + 250);
+
     return () => {
+      finished = true;
       window.cancelAnimationFrame(rafId);
+      if (intervalId) window.clearInterval(intervalId);
+      if (ceilingTimerId) window.clearTimeout(ceilingTimerId);
     };
   }, [stage, crashIntroActive, config.bootSplashDurationMs, reducedMotion, soundEnabled]);
 
@@ -192,9 +220,11 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
     return () => window.clearTimeout(timer);
   }, [stage, splashComplete, autoEnterPaused]);
 
+  const isStartupEmblemStage = stage === 'splash' && !crashIntroActive && progress < 0.34;
+  const stage2Progress = Math.max(0, Math.min(1, (progress - 0.34) / 0.66));
   const activeStepIdx = Math.min(
     BOOT_SEQUENCE_STEPS.length - 1,
-    Math.floor(progress * BOOT_SEQUENCE_STEPS.length)
+    Math.floor(stage2Progress * BOOT_SEQUENCE_STEPS.length)
   );
 
   const handleReplayChime = () => {
@@ -230,6 +260,15 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
   return (
     <div
       data-testid={stage === 'splash' ? 'platypi-bootsplash-screen' : 'platypi-lock-screen'}
+      data-boot-stage={
+        stage === 'splash'
+          ? crashIntroActive
+            ? 'crash-static'
+            : isStartupEmblemStage
+              ? 'emblem'
+              : 'gotchi'
+          : 'locked'
+      }
       className="fixed inset-0 z-50 bg-[#06090D] text-[#EDF2F7] flex flex-col justify-between overflow-y-auto"
     >
       {stage === 'splash' && crashIntroActive && (
@@ -238,6 +277,51 @@ export const CyberBootSplashLock: React.FC<CyberBootSplashLockProps> = ({
           soundEnabled={soundEnabled}
           onComplete={() => setCrashIntroActive(false)}
         />
+      )}
+
+      {/* Stage 1: Full-Screen PlatyPi Hexagonal Emblem Startup Splash (cross-fades cleanly into Stage 2) */}
+      {stage === 'splash' && !crashIntroActive && (
+        <div
+          data-testid="platypi-startup-emblem-stage"
+          aria-hidden={!isStartupEmblemStage}
+          className={`fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#06090D] px-6 transition-opacity duration-500 ${
+            isStartupEmblemStage ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <div className="flex flex-col items-center gap-6 max-w-md text-center">
+            <div className="relative w-56 h-56 sm:w-72 sm:h-72 flex items-center justify-center">
+              {!startupEmblemImgError ? (
+                <img
+                  src="/pwa-512x512.png"
+                  alt="PlatyPi OS hexagonal startup emblem"
+                  onError={() => setStartupEmblemImgError(true)}
+                  className="w-full h-full object-contain drop-shadow-[0_18px_40px_rgba(20,184,166,0.22)]"
+                />
+              ) : (
+                <div className="w-48 h-48 rounded-2xl border border-[#14B8A6]/40 bg-[#0B1016] flex flex-col items-center justify-center gap-2">
+                  <Cpu className="w-12 h-12 text-[#5EEAD4]" aria-hidden="true" />
+                  <span className="font-display text-lg font-bold text-white">PLATYPI OS</span>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <div className="font-mono text-xs tracking-[0.2em] uppercase text-[#5EEAD4]">
+                PlatyPi OS {versionName}
+              </div>
+              <div className="text-sm font-medium text-slate-300">
+                Initializing standalone operating system…
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onFinishSplash}
+              className="mt-2 inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg border border-[#24303D] bg-[#0B1016] hover:bg-[#151E28] text-slate-200 transition-colors"
+            >
+              <span>Skip Boot Splash</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Full-bleed Anime Cyberpunk Platygotchi Backdrop */}

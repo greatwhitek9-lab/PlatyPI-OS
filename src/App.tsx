@@ -138,6 +138,9 @@ import {
 } from './utils/workspaceNavigation';
 import { CategoryHubSwitcher } from './components/CategoryHubSwitcher';
 import { GlobalSearchCommandBar } from './components/GlobalSearchCommandBar';
+import type { UrbanPoacherModalTab } from './components/UrbanPoacherTokenModal';
+import type { BigBrainPauseEstimate } from './utils/urbanPoacherStoreLogic';
+import type { DevicePlatformTarget } from './utils/plainEnglishSearchEngine';
 import {
   deriveDefenseEventFromCapture,
   routeCaptureToGotchiSquad,
@@ -549,6 +552,14 @@ export default function App() {
       return false;
     }
   });
+  const [requestedDevicePlatform, setRequestedDevicePlatform] = useState<{
+    platform: DevicePlatformTarget;
+    nonce: number;
+  } | null>(null);
+  const handleNavigateDevicePlatform = useCallback((platform: DevicePlatformTarget) => {
+    setRequestedDevicePlatform({ platform, nonce: Date.now() });
+    setActiveTab('flash-drive');
+  }, []);
   const [bootGateStage, setBootGateStage] = useState<BootGateStage>(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -1002,7 +1013,8 @@ export default function App() {
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [aiWallet, setAiWallet] = useState<PublicAiWalletSnapshot | null>(null);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
-  const [tokenModalTab, setTokenModalTab] = useState<'store' | 'owner'>('store');
+  const [tokenModalTab, setTokenModalTab] = useState<UrbanPoacherModalTab>('store');
+  const [tokenPauseNotice, setTokenPauseNotice] = useState<BigBrainPauseEstimate | null>(null);
 
   // Shared Multi-Source Sensor Fusion Bus (Phone/Host Wi-Fi & BLE + USB Wi-Fi/BLE + Heltec T114 v2 Platypus/Companion + Fused GPS)
   const [fusedDetections, setFusedDetections] = useState<FusedRfDetection[]>([]);
@@ -1033,10 +1045,16 @@ export default function App() {
     setDetectedOsAdapters(adapters);
   }, []);
 
-  const openTokenStore = useCallback((tab: 'store' | 'owner' = 'store') => {
-    setTokenModalTab(tab);
-    setTokenModalOpen(true);
-  }, []);
+  const openTokenStore = useCallback(
+    (tab: UrbanPoacherModalTab = 'store', pauseNotice?: BigBrainPauseEstimate | null) => {
+      if (pauseNotice !== undefined) {
+        setTokenPauseNotice(pauseNotice);
+      }
+      setTokenModalTab(tab);
+      setTokenModalOpen(true);
+    },
+    []
+  );
 
   useEffect(() => {
     fetch('/api/ai-wallet')
@@ -1073,22 +1091,14 @@ export default function App() {
   }, [activeTab]);
 
   useEffect(() => {
+    if (bootGateStage !== 'ready') return;
     const timer = window.setTimeout(() => {
       void import('./components/Gotchi3DStage').catch(() => {
         // Handled lazily with retry if user opens Cockpit
       });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import('./components/Gotchi3DStage').catch(() => {
-        // Handled lazily with retry if user opens Cockpit
-      });
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, []);
+  }, [bootGateStage]);
 
   // Gentle live Tamagotchi vital tick (every 25s subtle decay so care stays meaningful)
   useEffect(() => {
@@ -3953,6 +3963,7 @@ export default function App() {
         config={desktopSecurity}
         versionName={releaseManifest?.versionName || PLATYPI_OS_VERSION}
         reducedMotion={a11yPrefs.reducedMotion}
+        enableCrashIntro={true}
         persistentMemoryActive={persistentMemoryActive}
         soundEnabled={soundPrefs.enabled}
         onToggleSound={handleToggleSoundEffects}
@@ -4058,7 +4069,7 @@ export default function App() {
           {/* Zone 2: 6 Core Workspace links (single-line, zero overflow) */}
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden lg:flex items-center gap-4 xl:gap-6 text-xs font-medium min-w-0"
+            className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs font-medium shrink-0"
           >
             {CORE_WORKSPACES.map((ws) => {
               const isActive = getWorkspaceForTab(activeTab).id === ws.id;
@@ -4081,14 +4092,6 @@ export default function App() {
               );
             })}
           </nav>
-
-          {/* Global Search & Command Bar */}
-          <div className="hidden md:block">
-            <GlobalSearchCommandBar
-              onNavigate={(tab) => setActiveTab(tab)}
-              onOpenPacketViewer={() => openPacketViewerWindow({ initialView: 'packets' })}
-            />
-          </div>
 
           {/* Zone 3: Streamlined primary controls + Quick Utilities popover on desktop */}
           <div className="flex items-center gap-1.5 shrink-0">
@@ -4878,6 +4881,21 @@ export default function App() {
             </div>
           )}
 
+          {/* Persistent Plain-English Search Bar at the top of every page */}
+          <div className="mb-4 -mt-1">
+            <GlobalSearchCommandBar
+              activeTab={activeTab}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onNavigateDevicePlatform={handleNavigateDevicePlatform}
+              onOpenPacketViewer={() => openPacketViewerWindow({ initialView: 'packets' })}
+              onOpenPi5Link={() => handleOpenPi5SshLinkPopup(false)}
+              onOpenCaptureSettings={() => setCaptureSettingsModalOpen(true)}
+              onOpenWatchMode={() => setWatchModeActive(true)}
+              onOpenHubSwitcher={() => setHubSwitcherOpen(true)}
+              onOpenTokenStore={(tab) => openTokenStore(tab || 'store')}
+            />
+          </div>
+
           {/* Compact Workspace Sub-Tab Bar (Android touch-friendly, zero wrapping overflow) */}
           {(() => {
             const activeWorkspace = getWorkspaceForTab(activeTab);
@@ -5284,11 +5302,16 @@ export default function App() {
                 onOpenWatchMode={() => setWatchModeActive(true)}
                 syncStatus={evolutionSyncStatus}
                 onTriggerEvolutionSync={() => void pushGotchiEvolutionSync({ manual: true })}
+                onReplayBootSplash={handleReplayBootSplash}
+                requestedPlatform={requestedDevicePlatform}
               />
             )}
 
             {activeTab === 'tutorials' && (
-              <TutorialsLab onNavigateTab={(tab) => setActiveTab(tab as NavTab)} />
+              <TutorialsLab
+                onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
+                onOpenTokenStore={(tab) => openTokenStore(tab || 'store')}
+              />
             )}
 
             {activeTab === 'guide' && (
@@ -5483,6 +5506,8 @@ export default function App() {
               open={tokenModalOpen}
               initialTab={tokenModalTab}
               wallet={aiWallet}
+              pauseNotice={tokenPauseNotice}
+              onClearPauseNotice={() => setTokenPauseNotice(null)}
               onClose={() => setTokenModalOpen(false)}
               onWalletUpdated={setAiWallet}
             />

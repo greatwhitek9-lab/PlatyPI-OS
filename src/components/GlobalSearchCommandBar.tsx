@@ -23,36 +23,93 @@ import {
   Sliders,
   X,
   Compass,
+  Smartphone,
+  Watch,
+  Monitor,
+  HardDrive,
+  Sparkles,
+  Settings,
+  ArrowUpRight,
 } from 'lucide-react';
 import type { NavTabId } from '../utils/workspaceNavigation';
+import {
+  rankPlainEnglishSearch,
+  type DevicePlatformTarget,
+  type RankedSearchResult,
+  type SearchCategory,
+  type SearchIconKey,
+} from '../utils/plainEnglishSearchEngine';
 
-export type SearchCategory = 'all' | 'tools' | 'hardware' | 'tasks' | 'downloads' | 'protocols';
+export type { SearchCategory };
 
-export interface SearchItem {
-  id: string;
-  title: string;
-  category: SearchCategory;
-  categoryLabel: string;
-  description: string;
-  icon: React.ElementType;
-  targetTab?: NavTabId;
-  action?: () => void;
-  keywords: string[];
-}
+const ICON_BY_KEY: Record<SearchIconKey, React.ElementType> = {
+  search: Search,
+  wrench: Wrench,
+  cpu: Cpu,
+  'check-square': CheckSquare,
+  download: Download,
+  radio: Radio,
+  shield: Shield,
+  terminal: Terminal,
+  activity: Activity,
+  'book-open': BookOpen,
+  wifi: Wifi,
+  bluetooth: Bluetooth,
+  globe: Globe,
+  zap: Zap,
+  'file-text': FileText,
+  sliders: Sliders,
+  compass: Compass,
+  smartphone: Smartphone,
+  watch: Watch,
+  monitor: Monitor,
+  'hard-drive': HardDrive,
+  sparkles: Sparkles,
+  settings: Settings,
+};
 
-interface GlobalSearchCommandBarProps {
+const CATEGORY_CHIPS: ReadonlyArray<{ id: SearchCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'downloads', label: 'Downloads' },
+  { id: 'tabs', label: 'Tabs' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'hardware', label: 'Hardware' },
+  { id: 'tasks', label: 'Activities' },
+  { id: 'protocols', label: 'Protocols' },
+];
+
+const QUICK_EXAMPLE_QUERIES = [
+  'flash pi 5 sd card',
+  'download android apk',
+  'pay big brain token bill',
+  'buy pre-flashed usb drive',
+  'cash out urban poacher tokens',
+  'heltec t114 naughty platypus',
+];
+
+export interface GlobalSearchCommandBarProps {
+  activeTab?: NavTabId;
   onNavigate: (tab: NavTabId) => void;
+  onNavigateDevicePlatform?: (platform: DevicePlatformTarget) => void;
   onOpenPacketViewer?: () => void;
   onOpenPi5Link?: () => void;
   onOpenCaptureSettings?: () => void;
+  onOpenWatchMode?: () => void;
+  onOpenHubSwitcher?: () => void;
+  onOpenTokenStore?: (tab?: 'store' | 'hardware' | 'bills' | 'cashout' | 'ledger' | 'owner') => void;
   className?: string;
 }
 
 export const GlobalSearchCommandBar: React.FC<GlobalSearchCommandBarProps> = ({
+  activeTab,
   onNavigate,
+  onNavigateDevicePlatform,
   onOpenPacketViewer,
   onOpenPi5Link,
   onOpenCaptureSettings,
+  onOpenWatchMode,
+  onOpenHubSwitcher,
+  onOpenTokenStore,
   className = '',
 }) => {
   const [query, setQuery] = useState('');
@@ -62,296 +119,19 @@ export const GlobalSearchCommandBar: React.FC<GlobalSearchCommandBarProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const catalog: SearchItem[] = useMemo(
-    () => [
-      // Tools
-      {
-        id: 'tool-github',
-        title: 'GitHub Tools Arsenal',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Browse, clone and execute community security tools and scripts.',
-        icon: Wrench,
-        targetTab: 'tools',
-        keywords: ['github', 'arsenal', 'tools', 'scripts', 'git', 'security'],
-      },
-      {
-        id: 'tool-cli',
-        title: 'Kali Terminal CLI',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Interactive Kali Linux shell for advanced penetration testing commands.',
-        icon: Terminal,
-        targetTab: 'terminal',
-        keywords: ['cli', 'terminal', 'kali', 'shell', 'command', 'bash'],
-      },
-      {
-        id: 'tool-drivers',
-        title: 'Hardware Drivers Manager',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Manage USB Wi-Fi adapters, SDRs, and BLE dongle drivers.',
-        icon: Sliders,
-        targetTab: 'drivers',
-        keywords: ['drivers', 'usb', 'dongle', 'adapter', 'kernel', 'hardware'],
-      },
-      {
-        id: 'tool-bounty',
-        title: 'Bug Bounty Live Check',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Run automated target reconnaissance and vulnerability checks.',
-        icon: Shield,
-        targetTab: 'bounty',
-        keywords: ['bounty', 'bug', 'recon', 'vuln', 'scanner', 'target'],
-      },
-      {
-        id: 'tool-tor',
-        title: 'Tor Browser & Onion Lab',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Anonymous onion routing and dark web intelligence portal.',
-        icon: Globe,
-        targetTab: 'tor',
-        keywords: ['tor', 'onion', 'darkweb', 'anonymous', 'proxy', 'routing'],
-      },
-      {
-        id: 'tool-openwrt',
-        title: 'OpenWrt Travel Router AP',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Configurable rogue AP, captive portal, and packet forwarding router.',
-        icon: Wifi,
-        targetTab: 'openwrt',
-        keywords: ['openwrt', 'router', 'ap', 'wifi', 'captive', 'portal', 'deauth'],
-      },
-      {
-        id: 'tool-wifi-monitor',
-        title: 'Unified Wi-Fi Packet Monitor',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Live 802.11 packet capture, channel hopping, and handshakes analyzer.',
-        icon: Activity,
-        action: () => onOpenPacketViewer?.(),
-        keywords: ['wifi', 'packets', 'monitor', 'handshake', 'deauth', 'sniffer', 'pcap'],
-      },
-      {
-        id: 'tool-ble-audio',
-        title: 'BLE Audio & Sniffer Lab',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Bluetooth Low Energy packet capture, advertising logs & GATT reads.',
-        icon: Bluetooth,
-        targetTab: 'ble-audio',
-        keywords: ['ble', 'bluetooth', 'audio', 'gatt', 'packets', 'sniffer'],
-      },
-      {
-        id: 'tool-radar',
-        title: 'Radar Skymap Lab',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: '3D tactical RF radar visualization of nearby wireless nodes and targets.',
-        icon: Compass,
-        targetTab: 'radar',
-        keywords: ['radar', 'skymap', 'rf', 'nodes', 'signals', 'tactical'],
-      },
-      {
-        id: 'tool-assistant',
-        title: 'AI Script Assistant',
-        category: 'tools',
-        categoryLabel: 'Tools',
-        description: 'Automated exploit script generator and payload optimizer.',
-        icon: Zap,
-        targetTab: 'assistant',
-        keywords: ['script', 'assistant', 'ai', 'payload', 'exploit', 'generator'],
-      },
-
-      // Hardware
-      {
-        id: 'hw-pi5',
-        title: 'Raspberry Pi 5 Board & OS',
-        category: 'hardware',
-        categoryLabel: 'Hardware',
-        description: 'Dedicated Pi 5 GPIO, NVMe SSD, and hardware control center.',
-        icon: Cpu,
-        targetTab: 'flash-drive',
-        keywords: ['pi5', 'raspberrypi', 'hardware', 'gpio', 'nvme', 'ssd', 'board'],
-      },
-      {
-        id: 'hw-gear',
-        title: 'Hardware Gear & Inventory',
-        category: 'hardware',
-        categoryLabel: 'Hardware',
-        description: 'Equipped cyber companion gear, antennas, SDRs, and tactical modules.',
-        icon: Cpu,
-        targetTab: 'hardware',
-        keywords: ['gear', 'inventory', 'antennas', 'sdr', 'modules', 'equipment'],
-      },
-      {
-        id: 'hw-heltec',
-        title: 'Heltec T114 Mesh Radio',
-        category: 'hardware',
-        categoryLabel: 'Hardware',
-        description: 'Meshtastic LoRa node integration and sub-GHz mesh comms.',
-        icon: Radio,
-        targetTab: 'hardware',
-        keywords: ['heltec', 't114', 'meshtastic', 'lora', 'mesh', 'radio'],
-      },
-      {
-        id: 'hw-nrf',
-        title: 'nRF Sub-GHz Inspector',
-        category: 'hardware',
-        categoryLabel: 'Hardware',
-        description: 'Inspect 433MHz, 868MHz, and 915MHz signals and replays.',
-        icon: Radio,
-        targetTab: 'hardware',
-        keywords: ['nrf', 'subghz', '433', '868', '915', 'inspector', 'signals'],
-      },
-      {
-        id: 'hw-ubertooth',
-        title: 'Ubertooth One 2.4GHz Sniffer',
-        category: 'hardware',
-        categoryLabel: 'Hardware',
-        description: 'Open source 2.4GHz wireless development and BLE packet sniffer.',
-        icon: Bluetooth,
-        targetTab: 'hardware',
-        keywords: ['ubertooth', '2.4ghz', 'sniffer', 'bluetooth', 'hardware'],
-      },
-
-      // Tasks
-      {
-        id: 'task-akademia',
-        title: 'Training Akademia Drills',
-        category: 'tasks',
-        categoryLabel: 'Tasks',
-        description: 'Interactive cybersecurity lessons, quizzes, and skill mastery tracks.',
-        icon: BookOpen,
-        targetTab: 'akademia',
-        keywords: ['training', 'akademia', 'drills', 'lessons', 'courses', 'skills'],
-      },
-      {
-        id: 'task-arena',
-        title: 'Versus CTF Arena',
-        category: 'tasks',
-        categoryLabel: 'Tasks',
-        description: 'Monthly capture-the-flag competitions and tactical hacking challenges.',
-        icon: CheckSquare,
-        targetTab: 'arena',
-        keywords: ['arena', 'ctf', 'competition', 'challenges', 'versus', 'hacking'],
-      },
-      {
-        id: 'task-defense',
-        title: 'Defense Lab & Gatorgotchi',
-        category: 'tasks',
-        categoryLabel: 'Tasks',
-        description: 'Live intrusion detection, firewall checklists, and defensive posture.',
-        icon: Shield,
-        targetTab: 'defense',
-        keywords: ['defense', 'gatorgotchi', 'firewall', 'intrusion', 'security'],
-      },
-      {
-        id: 'task-tutorials',
-        title: 'Step-by-Step Tutorials',
-        category: 'tasks',
-        categoryLabel: 'Tasks',
-        description: 'Comprehensive guides on setting up PlatyPi OS, sniffers, and antennas.',
-        icon: BookOpen,
-        targetTab: 'tutorials',
-        keywords: ['tutorials', 'guides', 'walkthrough', 'setup', 'learning'],
-      },
-
-      // Downloads
-      {
-        id: 'dl-os-apk',
-        title: 'Pi 5 OS Image & Android APK',
-        category: 'downloads',
-        categoryLabel: 'Downloads',
-        description: 'Download flashable Raspberry Pi OS image and Android APK installer.',
-        icon: Download,
-        targetTab: 'flash-drive',
-        keywords: ['download', 'os', 'apk', 'image', 'flash', 'sd', 'installer'],
-      },
-      {
-        id: 'dl-captures',
-        title: 'Captures & Pcap Export',
-        category: 'downloads',
-        categoryLabel: 'Downloads',
-        description: 'Export captured handshakes, packets, and logs into multi-pentest formats.',
-        icon: Download,
-        targetTab: 'captures',
-        keywords: ['download', 'captures', 'pcap', 'export', 'logs', 'wireshark'],
-      },
-      {
-        id: 'dl-keys',
-        title: 'API Keys & Vault Settings',
-        category: 'downloads',
-        categoryLabel: 'Downloads',
-        description: 'Configure API keys, AI model vault credentials, and secure sync.',
-        icon: FileText,
-        targetTab: 'api-keys',
-        keywords: ['api', 'keys', 'vault', 'credentials', 'settings', 'sync'],
-      },
-
-      // Protocols & Categories
-      {
-        id: 'proto-wifi',
-        title: 'Wi-Fi 802.11 / Deauth / WPA2',
-        category: 'protocols',
-        categoryLabel: 'Protocols',
-        description: 'Wireless frames, beacon frames, deauthentication packets, and handshakes.',
-        icon: Wifi,
-        action: () => onOpenPacketViewer?.(),
-        keywords: ['wifi', '802.11', 'deauth', 'wpa2', 'wpa3', 'handshake', 'beacon'],
-      },
-      {
-        id: 'proto-ble',
-        title: 'Bluetooth Low Energy (BLE)',
-        category: 'protocols',
-        categoryLabel: 'Protocols',
-        description: 'BLE advertisements, GATT characteristics, scan responses, and services.',
-        icon: Bluetooth,
-        targetTab: 'ble-audio',
-        keywords: ['ble', 'bluetooth', 'gatt', 'advertising', 'beacon', 'lowenergy'],
-      },
-      {
-        id: 'proto-subghz',
-        title: 'Sub-GHz RF & LoRa',
-        category: 'protocols',
-        categoryLabel: 'Protocols',
-        description: '433MHz, 868MHz, 915MHzISM band transmissions and Meshtastic packets.',
-        icon: Radio,
-        targetTab: 'hardware',
-        keywords: ['subghz', 'lora', '433mhz', '868mhz', '915mhz', 'ism', 'rf'],
-      },
-      {
-        id: 'proto-tcp',
-        title: 'TCP/IP, DNS & Tor Routing',
-        category: 'protocols',
-        categoryLabel: 'Protocols',
-        description: 'Network transport layers, onion circuits, and packet filtering.',
-        icon: Globe,
-        targetTab: 'tor',
-        keywords: ['tcp', 'ip', 'dns', 'tor', 'routing', 'network', 'packets'],
-      },
-    ],
-    [onOpenPacketViewer]
-  );
-
-  const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return catalog.filter((item) => {
-      const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
-      if (!matchesCategory) return false;
-      if (!q) return true;
-
-      const titleMatch = item.title.toLowerCase().includes(q);
-      const descMatch = item.description.toLowerCase().includes(q);
-      const keywordMatch = item.keywords.some((kw) => kw.includes(q) || q.includes(kw));
-      return titleMatch || descMatch || keywordMatch;
+  const rankedResults = useMemo<RankedSearchResult[]>(() => {
+    return rankPlainEnglishSearch(query, {
+      category: selectedCategory,
+      limit: 12,
     });
-  }, [query, selectedCategory, catalog]);
+  }, [query, selectedCategory]);
 
-  // Handle outside click to close dropdown
+  // Reset active highlight when query or filter changes
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query, selectedCategory]);
+
+  // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -362,194 +142,348 @@ export const GlobalSearchCommandBar: React.FC<GlobalSearchCommandBarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Keyboard shortcut Ctrl+K or /
+  // Global keyboard shortcuts: Ctrl+K / Cmd+K or "/" when not inside an input
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         inputRef.current?.focus();
         setIsOpen(true);
-      } else if (e.key === 'Escape') {
+        return;
+      }
+
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        const isEditable =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          inputRef.current?.focus();
+          setIsOpen(true);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && isOpen) {
         setIsOpen(false);
         inputRef.current?.blur();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isOpen]);
 
-  const handleSelect = (item: SearchItem) => {
+  const handleSelectResult = (result: RankedSearchResult) => {
+    const { entry } = result;
     setIsOpen(false);
     setQuery('');
-    if (item.action) {
-      item.action();
-    } else if (item.targetTab) {
-      onNavigate(item.targetTab);
+
+    if (entry.actionId) {
+      switch (entry.actionId) {
+        case 'open-packet-viewer':
+          onOpenPacketViewer?.();
+          return;
+        case 'open-pi5-link':
+          onOpenPi5Link?.();
+          return;
+        case 'open-capture-settings':
+          onOpenCaptureSettings?.();
+          return;
+        case 'open-watch-mode':
+          onOpenWatchMode?.();
+          return;
+        case 'open-hub-switcher':
+          onOpenHubSwitcher?.();
+          return;
+        case 'open-token-store':
+          onOpenTokenStore?.('store');
+          return;
+        case 'open-hardware-store':
+          onOpenTokenStore?.('hardware');
+          return;
+        case 'open-cashout-desk':
+          onOpenTokenStore?.('cashout');
+          return;
+        case 'open-big-brain-bills':
+          onOpenTokenStore?.('bills');
+          return;
+      }
+    }
+
+    if (entry.devicePlatform) {
+      if (onNavigateDevicePlatform) {
+        onNavigateDevicePlatform(entry.devicePlatform);
+      } else {
+        onNavigate('flash-drive');
+      }
+      return;
+    }
+
+    if (entry.targetTab) {
+      onNavigate(entry.targetTab);
     }
   };
 
-  const handleKeyDownInput = (e: React.KeyboardEvent) => {
+  const handleKeyDownInput = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredItems.length));
+      setIsOpen(true);
+      setSelectedIndex((prev) => (prev + 1) % Math.max(1, rankedResults.length));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + filteredItems.length) % Math.max(1, filteredItems.length));
-    } else if (e.key === 'Enter' && filteredItems.length > 0) {
+      setIsOpen(true);
+      setSelectedIndex(
+        (prev) => (prev - 1 + Math.max(1, rankedResults.length)) % Math.max(1, rankedResults.length)
+      );
+    } else if (e.key === 'Enter' && rankedResults.length > 0) {
       e.preventDefault();
-      const item = filteredItems[selectedIndex] || filteredItems[0];
-      if (item) handleSelect(item);
+      const target = rankedResults[selectedIndex] || rankedResults[0];
+      if (target) handleSelectResult(target);
+    } else if (e.key === 'Escape') {
+      setIsOpen(false);
+      inputRef.current?.blur();
     }
   };
 
+  const hasQuery = query.trim().length > 0;
+  const activeOptionId =
+    isOpen && rankedResults[selectedIndex]
+      ? `platypi-search-opt-${rankedResults[selectedIndex].entry.id}`
+      : undefined;
+
   return (
-    <div ref={containerRef} className={`relative ${className}`}>
-      {/* Search Input Bar */}
+    <div
+      ref={containerRef}
+      data-testid="page-top-search-bar"
+      className={`relative w-full ${className}`}
+    >
+      {/* Top-of-page plain-English search input */}
       <div className="relative flex items-center">
         <Search
-          className="absolute left-3 w-4 h-4 text-[var(--cp-muted)] pointer-events-none"
+          className="pointer-events-none absolute left-3.5 h-4 w-4 text-cyan-400/80"
           aria-hidden="true"
         />
         <input
           ref={inputRef}
-          type="text"
+          type="search"
+          role="combobox"
+          aria-expanded={isOpen}
+          aria-controls="platypi-search-listbox"
+          aria-autocomplete="list"
+          aria-activedescendant={activeOptionId}
+          aria-label="Search PlatyPi OS in plain English for tabs, tools, hardware, downloads, or activities"
+          data-testid="global-plain-english-search"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             setIsOpen(true);
-            setSelectedIndex(0);
           }}
           onFocus={() => setIsOpen(true)}
           onKeyDown={handleKeyDownInput}
-          placeholder="Search tools, hardware, tasks, downloads, protocols... (Ctrl+K)"
-          aria-label="Global search for tools, hardware, tasks, downloads and protocols"
-          className="w-full sm:w-64 md:w-80 lg:w-96 pl-9 pr-8 py-1.5 bg-[#11161D] border border-[var(--cp-border)] rounded-lg text-xs text-[#F8FAFC] placeholder-[var(--cp-muted)] focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all shadow-inner"
+          placeholder='Search in plain English — e.g. "flash pi 5 sd card", "download android apk", "capture wifi packets", "kali terminal"...'
+          className="w-full rounded-xl border border-[#233142] bg-[#0D131B]/95 py-2.5 pl-10 pr-20 text-sm text-[#F8FAFC] placeholder-[#7C8DA3] shadow-sm transition-all focus:border-cyan-400/80 focus:bg-[#0F1722] focus:outline-none focus:ring-2 focus:ring-cyan-400/25"
         />
-        {query ? (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              inputRef.current?.focus();
-            }}
-            className="absolute right-2.5 text-[var(--cp-muted)] hover:text-white"
-            title="Clear search"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <span className="absolute right-2.5 hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--cp-surface)] border border-[var(--cp-border)] font-mono text-[9px] text-[var(--cp-muted)]">
-            ⌘K
-          </span>
-        )}
+        <div className="absolute right-2.5 flex items-center gap-1.5">
+          {hasQuery ? (
+            <button
+              type="button"
+              data-testid="global-search-clear-btn"
+              onClick={() => {
+                setQuery('');
+                setSelectedCategory('all');
+                inputRef.current?.focus();
+              }}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#94A3B8] hover:bg-white/10 hover:text-white transition-colors"
+              aria-label="Clear search query"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : (
+            <kbd className="hidden sm:inline-flex items-center rounded-md border border-[#273548] bg-[#141D29] px-2 py-0.5 font-mono text-[10px] text-[#94A3B8]">
+              Ctrl K
+            </kbd>
+          )}
+        </div>
       </div>
 
-      {/* Dropdown Results */}
+      {/* Dropdown clickable search results */}
       {isOpen && (
         <div
+          id="platypi-search-listbox"
           role="listbox"
-          aria-label="Search outcomes"
-          className="absolute left-0 right-0 sm:left-auto sm:right-0 sm:w-[440px] mt-2 bg-[#0E131A] border border-[var(--cp-border)] rounded-xl shadow-2xl z-50 overflow-hidden backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-150"
+          aria-label="Most likely matching tabs, tools, downloads, and activities"
+          data-testid="global-search-results"
+          className="absolute left-0 right-0 z-50 mt-2 overflow-hidden rounded-xl border border-[#263549] bg-[#0B1118]/98 shadow-2xl backdrop-blur-xl"
         >
-          {/* Protocol & Category Filter Chips */}
-          <div className="flex items-center gap-1.5 p-2 bg-[#141B24] border-b border-[var(--cp-border)] overflow-x-auto scrollbar-none">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'tools', label: 'Tools' },
-                { id: 'hardware', label: 'Hardware' },
-                { id: 'tasks', label: 'Tasks' },
-                { id: 'downloads', label: 'Downloads' },
-                { id: 'protocols', label: 'Protocols' },
-              ] as const
-            ).map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => {
-                  setSelectedCategory(cat.id);
-                  setSelectedIndex(0);
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  selectedCategory === cat.id
-                    ? 'bg-cyan-500/20 border border-cyan-500/50 text-cyan-300'
-                    : 'bg-[#1A222D] text-[var(--cp-muted)] hover:text-white border border-transparent'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Results List */}
-          <div className="max-h-80 overflow-y-auto p-1.5 space-y-1">
-            {filteredItems.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[var(--cp-muted)]">
-                No matching tools, hardware, or protocols found for &ldquo;{query}&rdquo;
-              </div>
-            ) : (
-              filteredItems.map((item, idx) => {
-                const IconComponent = item.icon;
-                const isSelected = idx === selectedIndex;
+          {/* Category filter row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E2A3A] bg-[#101823] px-3 py-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+              {CATEGORY_CHIPS.map((cat) => {
+                const isSelectedCat = selectedCategory === cat.id;
                 return (
                   <button
-                    key={item.id}
+                    key={cat.id}
+                    type="button"
+                    data-testid={`search-filter-${cat.id}`}
+                    onClick={() => {
+                      setSelectedCategory(cat.id);
+                      inputRef.current?.focus();
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                      isSelectedCat
+                        ? 'border border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
+                        : 'border border-transparent bg-[#172130] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden sm:inline text-[11px] font-mono text-[#7C8DA3]">
+              {hasQuery
+                ? `${rankedResults.length} likely match${rankedResults.length === 1 ? '' : 'es'}`
+                : 'Jump to any tab, tool, or download'}
+            </span>
+          </div>
+
+          {/* Quick plain-English prompt suggestions when input is empty */}
+          {!hasQuery && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1A2433] bg-[#0D141D] px-3 py-2">
+              <span className="text-[11px] font-medium text-[#7C8DA3] mr-1">Try asking:</span>
+              {QUICK_EXAMPLE_QUERIES.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => {
+                    setQuery(example);
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded-md border border-[#223044] bg-[#131C28] px-2 py-0.5 text-[11px] text-[#CBD5E1] hover:border-cyan-500/45 hover:text-cyan-200 transition-colors"
+                >
+                  &ldquo;{example}&rdquo;
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Ranked clickable result links */}
+          <div className="max-h-[420px] overflow-y-auto p-1.5 space-y-1">
+            {rankedResults.length === 0 ? (
+              <div className="px-4 py-8 text-center">
+                <p className="text-sm font-medium text-[#CBD5E1]">
+                  No direct match found for &ldquo;{query}&rdquo;
+                </p>
+                <p className="mt-1 text-xs text-[#7C8DA3]">
+                  Try plain-English terms like &ldquo;flash pi 5&rdquo;, &ldquo;android apk&rdquo;, &ldquo;windows usb&rdquo;, &ldquo;kali terminal&rdquo;, or &ldquo;wifi packets&rdquo;.
+                </p>
+              </div>
+            ) : (
+              rankedResults.map((result, idx) => {
+                const { entry, confidence } = result;
+                const IconComponent = ICON_BY_KEY[entry.icon] ?? Search;
+                const isSelected = idx === selectedIndex;
+                const isCurrentTab =
+                  Boolean(activeTab) &&
+                  entry.targetTab === activeTab &&
+                  !entry.devicePlatform &&
+                  !entry.actionId;
+
+                return (
+                  <button
+                    key={entry.id}
+                    id={`platypi-search-opt-${entry.id}`}
+                    data-testid={`search-result-${entry.id}`}
                     role="option"
                     aria-selected={isSelected}
                     type="button"
                     onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => handleSelect(item)}
-                    className={`w-full text-left flex items-start gap-3 p-2.5 rounded-lg transition-all ${
+                    onClick={() => handleSelectResult(result)}
+                    className={`group flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-all ${
                       isSelected
-                        ? 'bg-cyan-950/40 border border-cyan-500/40 text-white shadow-sm'
-                        : 'hover:bg-[#161F2B] border border-transparent text-[#CBD5E1]'
+                        ? 'border-cyan-500/45 bg-cyan-950/35 text-white shadow-sm'
+                        : 'border-transparent hover:bg-[#141E2B] text-[#CBD5E1]'
                     }`}
                   >
                     <div
-                      className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                      className={`mt-0.5 shrink-0 rounded-lg p-2 ${
                         isSelected
                           ? 'bg-cyan-500/20 text-cyan-300'
-                          : 'bg-[#1A222D] text-[var(--cp-muted)]'
+                          : 'bg-[#17212F] text-[#94A3B8] group-hover:text-cyan-300'
                       }`}
                     >
-                      <IconComponent className="w-4 h-4" />
+                      <IconComponent className="h-4 w-4" aria-hidden="true" />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#F8FAFC] truncate">
-                          {item.title}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-[#F8FAFC]">
+                          {entry.title}
                         </span>
+                        {hasQuery && confidence === 'Best Match' && (
+                          <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                            Best Match
+                          </span>
+                        )}
+                        {isCurrentTab && (
+                          <span className="rounded bg-slate-700/60 border border-slate-500/40 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+                            Current Tab
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-0.5 line-clamp-1 text-xs text-[#94A3B8]">
+                        {entry.description}
+                      </p>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-mono text-cyan-300/90">
+                          {entry.destinationLabel}
+                        </span>
+                        <span className="text-[#475569]">•</span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono tracking-wide uppercase shrink-0 ${
-                            item.category === 'tools'
-                              ? 'bg-blue-950 text-blue-300 border border-blue-800/50'
-                              : item.category === 'hardware'
-                                ? 'bg-amber-950 text-amber-300 border border-amber-800/50'
-                                : item.category === 'tasks'
-                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/50'
-                                  : item.category === 'downloads'
-                                    ? 'bg-purple-950 text-purple-300 border border-purple-800/50'
-                                    : 'bg-cyan-950 text-cyan-300 border border-cyan-800/50'
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide ${
+                            entry.category === 'downloads'
+                              ? 'bg-purple-950/80 text-purple-300 border border-purple-800/50'
+                              : entry.category === 'tools'
+                                ? 'bg-blue-950/80 text-blue-300 border border-blue-800/50'
+                                : entry.category === 'hardware'
+                                  ? 'bg-amber-950/80 text-amber-300 border border-amber-800/50'
+                                  : entry.category === 'tasks'
+                                    ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/50'
+                                    : entry.category === 'tabs'
+                                      ? 'bg-slate-800/80 text-slate-200 border border-slate-700/60'
+                                      : 'bg-cyan-950/80 text-cyan-300 border border-cyan-800/50'
                           }`}
                         >
-                          {item.categoryLabel}
+                          {entry.categoryLabel}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[var(--cp-muted)] mt-0.5 line-clamp-1">
-                        {item.description}
-                      </p>
                     </div>
+
+                    <ArrowUpRight
+                      className={`mt-1 h-4 w-4 shrink-0 transition-transform ${
+                        isSelected
+                          ? 'translate-x-0.5 -translate-y-0.5 text-cyan-300'
+                          : 'text-[#64748B] group-hover:text-cyan-300'
+                      }`}
+                      aria-hidden="true"
+                    />
                   </button>
                 );
               })
             )}
           </div>
 
-          {/* Footer shortcut guide */}
-          <div className="flex items-center justify-between px-3 py-2 bg-[#121821] border-t border-[var(--cp-border)] text-[10px] text-[var(--cp-muted)]">
-            <span>Use ↑↓ to navigate</span>
-            <span>Press Enter to select</span>
-            <span>Esc to close</span>
+          {/* Compact keyboard hint footer */}
+          <div className="flex items-center justify-between border-t border-[#1E2A3A] bg-[#0F1722] px-3 py-1.5 text-[11px] text-[#7C8DA3]">
+            <span>↑↓ Navigate</span>
+            <span>Enter or Click to Open</span>
+            <span>Esc to Close</span>
           </div>
         </div>
       )}

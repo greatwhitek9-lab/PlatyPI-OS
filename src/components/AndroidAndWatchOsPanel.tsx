@@ -72,8 +72,20 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
 }) => {
   const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
   const [phoneStatus, setPhoneStatus] = useState<string>('');
+  const [phoneReady, setPhoneReady] = useState<{
+    filename: string;
+    objectUrl: string;
+    zipFallbackObjectUrl?: string | null;
+    zipFallbackFilename?: string | null;
+  } | null>(null);
   const [watchBusy, setWatchBusy] = useState<string | null>(null);
   const [watchStatus, setWatchStatus] = useState<string>('');
+  const [watchReady, setWatchReady] = useState<{
+    filename: string;
+    objectUrl: string;
+    zipFallbackObjectUrl?: string | null;
+    zipFallbackFilename?: string | null;
+  } | null>(null);
 
   const handlePhoneDownload = async (
     key: string,
@@ -81,6 +93,7 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
     filename: string
   ) => {
     setPhoneBusy(key);
+    setPhoneReady(null);
     setPhoneStatus(`Packaging ${filename}...`);
     const res = await downloadFromEndpoint(endpoint, filename, {
       onProgress: ({ loadedBytes, totalBytes, percent }) => {
@@ -94,6 +107,12 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
       const sz = formatDownloadSize(res.bytes);
       const msg = `Verified signed Android package ${res.filename}${sz ? ` (${sz})` : ''}.`;
       setPhoneStatus(msg);
+      setPhoneReady({
+        filename: res.filename,
+        objectUrl: res.objectUrl,
+        zipFallbackObjectUrl: res.zipFallbackObjectUrl,
+        zipFallbackFilename: res.zipFallbackFilename,
+      });
       onMarkBackupDone?.(msg);
     } else {
       setPhoneStatus(res.error);
@@ -106,6 +125,7 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
     filename: string
   ) => {
     setWatchBusy(key);
+    setWatchReady(null);
     setWatchStatus(`Packaging ${filename}...`);
     const res = await downloadFromEndpoint(endpoint, filename, {
       onProgress: ({ loadedBytes, totalBytes, percent }) => {
@@ -119,6 +139,12 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
       const sz = formatDownloadSize(res.bytes);
       const msg = `Verified signed Galaxy Watch package ${res.filename}${sz ? ` (${sz})` : ''}.`;
       setWatchStatus(msg);
+      setWatchReady({
+        filename: res.filename,
+        objectUrl: res.objectUrl,
+        zipFallbackObjectUrl: res.zipFallbackObjectUrl,
+        zipFallbackFilename: res.zipFallbackFilename,
+      });
       onMarkBackupDone?.(msg);
     } else {
       setWatchStatus(res.error);
@@ -235,9 +261,37 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
           </div>
 
           {phoneStatus && (
-            <p className="rounded-lg border border-white/10 bg-[#080B10] px-3 py-2 font-mono text-xs text-emerald-300">
-              {phoneStatus}
-            </p>
+            <div
+              role="status"
+              data-testid="android-phone-download-status"
+              className="rounded-lg border border-white/10 bg-[#080B10] px-3 py-2.5 space-y-2"
+            >
+              <p className="font-mono text-xs text-emerald-300">{phoneStatus}</p>
+              {phoneReady && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={phoneReady.objectUrl}
+                    download={phoneReady.filename}
+                    data-testid="android-phone-inline-save-link"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Save {phoneReady.filename}</span>
+                  </a>
+                  {phoneReady.zipFallbackObjectUrl && phoneReady.zipFallbackFilename && (
+                    <a
+                      href={phoneReady.zipFallbackObjectUrl}
+                      download={phoneReady.zipFallbackFilename}
+                      data-testid="android-phone-inline-save-zip"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-950/70 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors whitespace-nowrap"
+                    >
+                      <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Save as .zip</span>
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </section>
 
@@ -380,9 +434,37 @@ export const AndroidAndWatchOsPanel: React.FC<AndroidAndWatchOsPanelProps> = ({
           </div>
 
           {watchStatus && (
-            <p className="rounded-lg border border-white/10 bg-[#080B10] px-3 py-2 font-mono text-xs text-[#5EEAD4]">
-              {watchStatus}
-            </p>
+            <div
+              role="status"
+              data-testid="watch-apk-download-status"
+              className="rounded-lg border border-white/10 bg-[#080B10] px-3 py-2.5 space-y-2"
+            >
+              <p className="font-mono text-xs text-[#5EEAD4]">{watchStatus}</p>
+              {watchReady && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={watchReady.objectUrl}
+                    download={watchReady.filename}
+                    data-testid="watch-apk-inline-save-link"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#14B8A6] hover:bg-[#0D9488] px-3 py-1.5 text-xs font-bold text-[#042F2E] transition-colors whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Save {watchReady.filename}</span>
+                  </a>
+                  {watchReady.zipFallbackObjectUrl && watchReady.zipFallbackFilename && (
+                    <a
+                      href={watchReady.zipFallbackObjectUrl}
+                      download={watchReady.zipFallbackFilename}
+                      data-testid="watch-apk-inline-save-zip"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#14B8A6]/40 bg-[#092324] hover:bg-[#0E3436] px-3 py-1.5 text-xs font-semibold text-[#5EEAD4] transition-colors whitespace-nowrap"
+                    >
+                      <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Save as .zip</span>
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </section>
       </div>

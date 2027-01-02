@@ -88,7 +88,7 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react-is'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
         react: path.resolve(import.meta.dirname, 'node_modules/react'),
@@ -96,17 +96,21 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
+      entries: ['index.html', 'src/**/*.{ts,tsx}'],
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
+        'react-is',
         'lucide-react',
-        'motion',
         'pako',
         'recharts',
         'three',
+        'three/addons/controls/OrbitControls.js',
+        'three/addons/environments/RoomEnvironment.js',
       ],
     },
     build: {

@@ -437,8 +437,28 @@ case "$CMD" in
     curl -sf "http://127.0.0.1:${PI5_APP_PORT}/api/pi5-os/health" && echo "" || echo "[!] Local PlatyPi API not responding on :${PI5_APP_PORT}"
     ss -tlnp 2>/dev/null | grep -E ":(22|${cfg.sshPort}|80|${PI5_APP_PORT})\\b" || true
     ;;
+  verify)
+    if [ -x /usr/local/bin/platypi-os-verify.sh ]; then
+      /usr/local/bin/platypi-os-verify.sh
+    else
+      echo "[PlatyPi] platypi-os-verify.sh not installed."
+    fi
+    ;;
+  install-all-tools)
+    sudo /usr/local/bin/platypi-install-all-tools.sh
+    ;;
+  install-drivers)
+    sudo /usr/local/bin/platypi-install-drivers.sh
+    ;;
+  install-ai)
+    sudo /usr/local/bin/platypi-install-ai-agents.sh
+    ;;
+  kiosk-restart)
+    sudo systemctl restart platypi-kiosk.service
+    echo "[PlatyPi] Restarted standalone full-screen Wayland kiosk."
+    ;;
   *)
-    echo "Usage: platypi-ctl {status|ips|restart|logs|hotspot-up|wifi-join|ssh-key-add|doctor}"
+    echo "Usage: platypi-ctl {status|ips|restart|logs|hotspot-up|wifi-join|ssh-key-add|doctor|verify|install-all-tools|install-drivers|install-ai|kiosk-restart}"
     exit 1
     ;;
 esac
@@ -504,7 +524,17 @@ fi
 
 BROWSER="$(command -v chromium || command -v chromium-browser || true)"
 if [ -n "$BROWSER" ]; then
-  exec "$BROWSER" --kiosk --noerrdialogs --disable-infobars --check-for-update-interval=31536000 $SCALE_FLAG "$TARGET_URL"
+  exec "$BROWSER" \\
+    --ozone-platform-hint=auto \\
+    --start-fullscreen \\
+    --kiosk \\
+    --no-first-run \\
+    --noerrdialogs \\
+    --disable-infobars \\
+    --disable-session-crashed-bubble \\
+    --disable-features=TranslateUI \\
+    --check-for-update-interval=31536000 \\
+    $SCALE_FLAG "$TARGET_URL"
 fi
 `;
 }
@@ -730,8 +760,32 @@ export function buildStandalonePi5ReadinessChecklist(
     },
     {
       id: 'cli-motd-kiosk',
-      label: 'SSH CLI (platypi-ctl) + Login Banner + Kiosk',
-      detail: 'Instant IP/temp/service dashboard on SSH login + HDMI / Touch Display 2 kiosk.',
+      label: 'Full-Screen Standalone Wayland Kiosk & CLI',
+      detail: 'Boots straight into cage/labwc full-screen PlatyPi OS on HDMI / Touch Display 2 + platypi-ctl.',
+      ready: true,
+    },
+    {
+      id: 'two-stage-bootsplash',
+      label: 'Two-Stage Startup Emblem + Animated Bootsplash',
+      detail: 'Displays PlatyPi hexagonal emblem on power-on, then cross-fades into animated cyber companion splash.',
+      ready: true,
+    },
+    {
+      id: 'full-arsenal-capture',
+      label: 'All Kali / Parrot / Pi 5 Tools + Nmap / Wireshark / tshark / libpcap',
+      detail: 'Full zero-truncation tool catalog with non-root dumpcap capture (Linux ARM64 Npcap parity).',
+      ready: true,
+    },
+    {
+      id: 'hardware-drivers-udev',
+      label: 'All Listed Hardware Drivers, Blacklists & udev Rules',
+      detail: 'Pre-loads RTL-SDR, HackRF, Ubertooth, Heltec T114, ESP32, UART, Proxmark3/NFC & GNSS rules.',
+      ready: true,
+    },
+    {
+      id: 'local-ai-agents',
+      label: 'Local AI Agents & Hybrid Router Stack',
+      detail: 'Installs Python AI venv, llama.cpp ARM64 NEON, Ollama, GGUF vault script & platypi-ai-router.service.',
       ready: true,
     },
   ];

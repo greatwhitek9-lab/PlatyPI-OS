@@ -17,7 +17,10 @@ export type PoacherCoinAgentId =
 
 export type PoacherLedgerTxType =
   | 'usd-to-coins'
+  | 'coins-to-usd-cashout'
   | 'coins-for-ai'
+  | 'big-brain-bill-payment'
+  | 'hardware-order'
   | 'coin-transfer-send'
   | 'coin-transfer-receive'
   | 'goods-settlement'
@@ -63,8 +66,8 @@ export const POACHER_COIN_AGENTS: PoacherCoinAgentProfile[] = [
       'Registers escrow-locked USD orders with verifiable receipts before releasing coins.',
       'Releases Poacher Coins once USD settlement or UPT voucher proof is verified.',
     ],
-    handlesTxTypes: ['usd-to-coins', 'voucher-mint', 'voucher-redeem'],
-    guarantees: 'Never credits unverified USD orders; every cent and coin is sealed before minting.',
+    handlesTxTypes: ['usd-to-coins', 'coins-to-usd-cashout', 'voucher-mint', 'voucher-redeem'],
+    guarantees: 'Never credits unverified USD orders; live 1:1 AI Big Brain Token parity for both buy and holder USD cash-out.',
   },
   {
     id: 'upc-ai-compute-agent',
@@ -74,11 +77,11 @@ export const POACHER_COIN_AGENTS: PoacherCoinAgentProfile[] = [
     accent: 'amber',
     responsibilities: [
       'Meters every Big Brain AI request, Deep Research job, and custom agent dispatch in Poacher Coins.',
-      'Handles sending and receiving Poacher Coins between operators, AI agents, and service desks.',
-      'Enforces real-time balance protection so no AI call or transfer can double-spend.',
+      'Settles AI Big Brain token bills seamlessly 1:1 and pauses safely with strict zero-overdraft protection.',
+      'Enforces real-time balance protection so no AI call or transfer can ever run negative.',
     ],
-    handlesTxTypes: ['coins-for-ai', 'coin-transfer-send', 'coin-transfer-receive'],
-    guarantees: 'Zero hidden fees; stock local PlatyPiOS AI stays 0 coins while paid jobs issue itemized receipts.',
+    handlesTxTypes: ['coins-for-ai', 'big-brain-bill-payment', 'coin-transfer-send', 'coin-transfer-receive'],
+    guarantees: 'Zero overdrafts and zero hidden fees; stock local PlatyPiOS AI stays 0 coins while paid jobs issue itemized receipts.',
   },
   {
     id: 'upc-escrow-auditor-agent',
@@ -87,11 +90,11 @@ export const POACHER_COIN_AGENTS: PoacherCoinAgentProfile[] = [
     roleTitle: '3rd-Party Protection for Money, Coins & Goods',
     accent: 'sky',
     responsibilities: [
-      'Seals every USD, Poacher Coin, AI session, and hardware/digital good into an append-only SHA-256 chain.',
+      'Seals every USD, Poacher Coin, AI session, and pre-flashed hardware order into an append-only SHA-256 chain.',
       'Signs each receipt with a 3rd-party proof code (HMAC-SHA256) so independent auditors can verify authenticity.',
       'Tracks escrow status transitions (Pending → Settled, Disputed, or Refunded) without altering history.',
     ],
-    handlesTxTypes: ['goods-settlement', 'escrow-status-update'],
+    handlesTxTypes: ['hardware-order', 'goods-settlement', 'escrow-status-update'],
     guarantees: 'Tamper-evident chain: altering a single cent, coin, or goods description breaks verification immediately.',
   },
 ];

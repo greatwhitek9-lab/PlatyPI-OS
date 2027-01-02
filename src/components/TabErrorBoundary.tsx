@@ -35,7 +35,7 @@ export class TabErrorBoundary extends React.Component<
   }
 
   private isChunkOrImportFailure(): boolean {
-    return /dynamically imported module|loading chunk|importing a module script failed/i.test(
+    return /dynamically imported module|loading chunk|importing a module script failed|invalid hook call|cannot read properties of null \(reading 'use/i.test(
       this.state.errorMessage
     );
   }

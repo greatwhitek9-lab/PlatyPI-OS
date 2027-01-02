@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyAiCoinCharge,
   calculateBigAiCoinCost,
+  DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE,
   DEFAULT_MONTHLY_FREE_COINS,
   evaluateAiQuota,
   getCurrentMonthKey,
@@ -12,6 +13,7 @@ import {
   sanitizeCheckoutUrl,
   sanitizeEmailAddress,
   STANDARD_CLOUD_AI_COIN_COST,
+  syncFreeMonthlyTokensWithBigBrainAllowance,
   URBAN_POACHER_TOKEN_PACKS,
   type VoucherRecord,
 } from './aiCoinWalletLogic';
@@ -128,4 +130,15 @@ test('sanitizeCheckoutUrl enforces public HTTPS links and blocks SSRF/XSS scheme
   assert.equal(sanitizeCheckoutUrl('https://192.168.1.10/pay').valid, false);
   assert.equal(sanitizeEmailAddress('owner@urbanpoacher.tech'), 'owner@urbanpoacher.tech');
   assert.equal(sanitizeEmailAddress('not an email'), '');
+});
+
+test('free monthly tokens strictly equal monthly free AI Big Brain usage allowed', () => {
+  assert.equal(DEFAULT_MONTHLY_FREE_COINS, DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE);
+  const synced = syncFreeMonthlyTokensWithBigBrainAllowance(750);
+  assert.equal(synced.monthlyFreeLimit, 750);
+  assert.equal(synced.monthlyFreeBigBrainAllowed, 750);
+  assert.ok(synced.syncLabel.includes('750'));
+  const fallback = syncFreeMonthlyTokensWithBigBrainAllowance('invalid');
+  assert.equal(fallback.monthlyFreeLimit, DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE);
+  assert.equal(fallback.monthlyFreeBigBrainAllowed, DEFAULT_MONTHLY_FREE_BIG_BRAIN_USAGE);
 });

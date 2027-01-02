@@ -106,6 +106,6 @@ test('client SSH config, platypi-ctl CLI, MOTD, and multi-device connect profile
   }
 
   const checklist = buildStandalonePi5ReadinessChecklist(buildCfg, sshCfg);
-  assert.equal(checklist.length, 8);
+  assert.equal(checklist.length, 12);
   assert.ok(checklist.every((item) => item.ready));
 });

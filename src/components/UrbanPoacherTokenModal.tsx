@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Banknote,
   Bot,
+  Brain,
   Check,
   CheckCircle2,
   Coins,
@@ -11,9 +13,11 @@ import {
   Download,
   ExternalLink,
   FileCheck2,
+  HardDrive,
   KeyRound,
   Lock,
   Package,
+  PauseCircle,
   RefreshCw,
   Scale,
   Send,
@@ -31,7 +35,6 @@ import type {
 } from '../utils/aiCoinWalletLogic';
 import {
   POACHER_COIN_AGENTS,
-  POACHER_COINS_PER_USD,
   type LedgerChainVerificationResult,
   type LedgerTotalsSummary,
   type PoacherCoinAgentProfile,
@@ -43,9 +46,32 @@ import {
   quoteUsdToPoacherCoins,
   verifyLedgerChain,
 } from '../utils/poacherCoinLedgerLogic';
+import {
+  EASY_PURCHASE_METHODS,
+  buildLiveAiBigBrainRate,
+  formatUsdFromCents,
+  upcToUsdCentsAtRate,
+  usdCentsToUpcAtRate,
+  type BigBrainBillRecord,
+  type BigBrainPauseEstimate,
+  type EasyPurchaseMethodId,
+  type LiveAiBigBrainRate,
+} from '../utils/urbanPoacherStoreLogic';
 import { downloadFromEndpoint } from '../utils/browserDownload';
+import {
+  UrbanPoacherHardwareStoreTab,
+  type StoredHardwareOrderSummary,
+} from './UrbanPoacherHardwareStoreTab';
+import { UrbanPoacherCashOutTab } from './UrbanPoacherCashOutTab';
+import { UrbanPoacherBigBrainBillsDesk } from './UrbanPoacherBigBrainBillsDesk';
 
-export type UrbanPoacherModalTab = 'store' | 'agents' | 'ledger' | 'owner';
+export type UrbanPoacherModalTab =
+  | 'store'
+  | 'hardware'
+  | 'bills'
+  | 'cashout'
+  | 'ledger'
+  | 'owner';
 
 interface PublicLedgerEntryView extends PoacherLedgerEntry {
   effectiveEscrowStatus: PoacherEscrowStatus;
@@ -67,6 +93,8 @@ interface UrbanPoacherTokenModalProps {
   open: boolean;
   initialTab?: UrbanPoacherModalTab;
   wallet: PublicAiWalletSnapshot | null;
+  pauseNotice?: BigBrainPauseEstimate | null;
+  onClearPauseNotice?: () => void;
   onClose: () => void;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
 }
@@ -100,7 +128,13 @@ function statusLabel(status: PoacherEscrowStatus): string {
 function txTypeLabel(txType: PoacherLedgerEntry['txType']): string {
   switch (txType) {
     case 'usd-to-coins':
-      return 'USD → Coins';
+      return 'USD → UPC';
+    case 'coins-to-usd-cashout':
+      return 'UPC → USD Cash-Out';
+    case 'big-brain-bill-payment':
+      return 'Big Brain Bill';
+    case 'hardware-order':
+      return 'Hardware Order';
     case 'coins-for-ai':
       return 'Coins → AI';
     case 'coin-transfer-send':
@@ -122,6 +156,8 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
   open,
   initialTab = 'store',
   wallet,
+  pauseNotice = null,
+  onClearPauseNotice,
   onClose,
   onWalletUpdated,
 }) => {
@@ -135,8 +171,20 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
   const [latestReceipt, setLatestReceipt] = useState<PoacherLedgerEntry | null>(null);
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'usd' | 'ai' | 'goods' | 'pending'>('all');
 
+  // Live AI Big Brain Token Parity, Big Brain Bills, Hardware Orders & Cash-Out Tracker
+  const [liveRate, setLiveRate] = useState<LiveAiBigBrainRate>(() => buildLiveAiBigBrainRate());
+  const [rateSyncBusy, setRateSyncBusy] = useState(false);
+  const [bigBrainAutoPayEnabled, setBigBrainAutoPayEnabled] = useState(true);
+  const [bigBrainBills, setBigBrainBills] = useState<BigBrainBillRecord[]>([]);
+  const [hardwareOrders, setHardwareOrders] = useState<StoredHardwareOrderSummary[]>([]);
+  const [ytdCashOutUsdCents, setYtdCashOutUsdCents] = useState(0);
+  const [activePauseNotice, setActivePauseNotice] = useState<BigBrainPauseEstimate | null>(
+    pauseNotice
+  );
+
   // USD -> Poacher Coins Exchange state
   const [usdAmountInput, setUsdAmountInput] = useState('10');
+  const [usdPaymentMethod, setUsdPaymentMethod] = useState<EasyPurchaseMethodId>('card-checkout');
   const [usdBuyerName, setUsdBuyerName] = useState('');
   const [usdGoodsCategory, setUsdGoodsCategory] = useState<PoacherGoodsCategory>('poacher-coins');
   const [usdGoodsMemo, setUsdGoodsMemo] = useState('');
@@ -183,9 +231,54 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
   const [settleNote, setSettleNote] = useState('');
 
   const [cfgFreeLimit, setCfgFreeLimit] = useState('500');
+  const [cfgUsdPerToken, setCfgUsdPerToken] = useState('0.01');
   const [cfgCheckoutUrl, setCfgCheckoutUrl] = useState('');
   const [cfgContactEmail, setCfgContactEmail] = useState('');
   const [cfgBusy, setCfgBusy] = useState(false);
+
+  const fetchWalletExtended = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/ai-wallet', { cache: 'no-store' });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        if (data.wallet) onWalletUpdated(data.wallet);
+        if (data.liveRate) {
+          setLiveRate(data.liveRate);
+          setCfgUsdPerToken(String(data.liveRate.usdPerToken));
+        }
+        if (typeof data.bigBrainAutoPayEnabled === 'boolean') {
+          setBigBrainAutoPayEnabled(data.bigBrainAutoPayEnabled);
+        }
+        if (Array.isArray(data.bigBrainBills)) setBigBrainBills(data.bigBrainBills);
+        if (Array.isArray(data.hardwareOrders)) setHardwareOrders(data.hardwareOrders);
+        if (typeof data.ytdCashOutUsdCents === 'number') {
+          setYtdCashOutUsdCents(data.ytdCashOutUsdCents);
+        }
+      }
+    } catch {
+      // Keep UI responsive
+    }
+  }, [onWalletUpdated]);
+
+  const handleSyncLiveRate = useCallback(async () => {
+    setRateSyncBusy(true);
+    try {
+      const resp = await fetch('/api/ai-wallet/rate', { cache: 'no-store' });
+      const data = await resp.json();
+      if (resp.ok && data.ok && data.liveRate) {
+        setLiveRate(data.liveRate);
+        setCfgUsdPerToken(String(data.liveRate.usdPerToken));
+        setFeedback({
+          kind: 'ok',
+          text: `Live parity synced: ${data.liveRate.parityLabel}.`,
+        });
+      }
+    } catch {
+      setFeedback({ kind: 'err', text: 'Could not reach live AI Big Brain rate oracle.' });
+    } finally {
+      setRateSyncBusy(false);
+    }
+  }, []);
 
   const fetchLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -214,8 +307,17 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
       setActiveTab(initialTab);
       setFeedback(null);
       void fetchLedger();
+      void fetchWalletExtended();
     }
-  }, [open, initialTab, fetchLedger]);
+  }, [open, initialTab, fetchLedger, fetchWalletExtended]);
+
+  useEffect(() => {
+    if (pauseNotice) {
+      setActivePauseNotice(pauseNotice);
+      const recommendedDollars = (Math.max(100, pauseNotice.recommendedTopUpUsdCents) / 100).toFixed(2);
+      setUsdAmountInput(recommendedDollars);
+    }
+  }, [pauseNotice]);
 
   useEffect(() => {
     if (open && wallet) {
@@ -234,7 +336,14 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
     return verifyLedgerChain(ascending);
   }, [ledgerData]);
 
-  const usdQuote = useMemo(() => quoteUsdToPoacherCoins(usdAmountInput), [usdAmountInput]);
+  const usdQuote = useMemo(() => {
+    const base = quoteUsdToPoacherCoins(usdAmountInput);
+    if (!base.valid) return base;
+    return {
+      ...base,
+      poacherCoins: usdCentsToUpcAtRate(base.usdCents, liveRate),
+    };
+  }, [usdAmountInput, liveRate]);
   const transferUsdQuote = useMemo(
     () => quotePoacherCoinsToUsd(Number(transferCoinsInput) || 0),
     [transferCoinsInput]
@@ -334,6 +443,8 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           usdAmount: Number(usdAmountInput),
+          paymentMethod: usdPaymentMethod,
+          instantSettle: true,
           buyerName: usdBuyerName,
           goodsCategory: usdGoodsCategory,
           goodsDescription: usdGoodsMemo,
@@ -342,19 +453,22 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setFeedback({ kind: 'err', text: data.error || 'USD exchange order failed.' });
+        setFeedback({ kind: 'err', text: data.error || 'USD token purchase failed.' });
       } else {
         if (data.wallet) onWalletUpdated(data.wallet);
         if (data.ledger) setLedgerData(data.ledger);
         if (data.receipt) setLatestReceipt(data.receipt);
+        if (data.liveRate) setLiveRate(data.liveRate);
         setUsdGoodsMemo('');
         setUsdPaymentRef('');
+        setActivePauseNotice(null);
+        onClearPauseNotice?.();
         setFeedback({ kind: 'ok', text: data.message });
       }
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Network error registering USD exchange.',
+        text: err instanceof Error ? err.message : 'Network error registering USD purchase.',
       });
     } finally {
       setUsdExchangeBusy(false);
@@ -644,6 +758,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
         },
         body: JSON.stringify({
           monthlyFreeLimit: Number(cfgFreeLimit),
+          aiBigBrainUsdPerToken: Number(cfgUsdPerToken),
           checkoutUrl: cfgCheckoutUrl.trim(),
           contactEmail: cfgContactEmail.trim(),
         }),
@@ -653,6 +768,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
         setFeedback({ kind: 'err', text: data.error || 'Failed to save config.' });
       } else {
         if (data.wallet) onWalletUpdated(data.wallet);
+        if (data.liveRate) setLiveRate(data.liveRate);
         setFeedback({ kind: 'ok', text: data.message });
       }
     } catch (err) {
@@ -686,14 +802,26 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
-                  Urban Poacher Coin · AI Agents &amp; 3rd-Party Ledger
+                  Urban Poacher Token Store · Big Brain Billing &amp; Hardware
                 </h2>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono font-bold text-emerald-300">
-                  {POACHER_COINS_PER_USD} UPC = $1.00 USD
+                <span
+                  data-testid="live-parity-badge"
+                  className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono font-bold text-emerald-300"
+                >
+                  {liveRate.parityLabel}
                 </span>
+                <button
+                  type="button"
+                  disabled={rateSyncBusy}
+                  onClick={() => void handleSyncLiveRate()}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-semibold text-slate-200 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${rateSyncBusy ? 'animate-spin' : ''}`} />
+                  Sync Rate
+                </button>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Attached AI Agents manage USD ↔ Poacher Coins, AI-for-Coins dispatch, and tamper-evident 3rd-party receipts for money, coins &amp; goods.
+                Live AI Big Brain parity · 1:1 Free Monthly Big Brain Allowance · Pre-Flashed $20+ Hardware Storefront · Zero-Overdraft Auto-Pay · 0% Fee Holder USD Cash-Out.
               </p>
             </div>
           </div>
@@ -707,17 +835,17 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
           </button>
         </div>
 
-        {/* Balance Strip + Full-Width Navigation Tabs */}
+        {/* Balance Strip + Full-Width 6-Tab Navigation */}
         <div className="px-5 py-3 border-b border-slate-800 bg-slate-950/60 flex flex-col gap-3">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3" data-testid="free-monthly-big-brain-balance">
               <div className="flex-1">
-                <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="text-slate-400 font-medium">
-                    Monthly Free AI Allowance ({wallet?.monthKey ?? 'current'})
+                <div className="flex items-center justify-between text-[11px] mb-1 gap-2">
+                  <span className="text-slate-300 font-semibold truncate">
+                    Free Monthly Tokens = Free Big Brain Usage ({wallet?.monthKey ?? 'current'})
                   </span>
-                  <span className="font-mono font-bold text-emerald-300">
-                    {freeRemaining} / {freeLimit} Free
+                  <span className="font-mono font-bold text-emerald-300 shrink-0">
+                    {freeRemaining} / {wallet?.monthlyFreeBigBrainAllowed ?? freeLimit} Free
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
@@ -738,12 +866,12 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
             <div className="flex items-center justify-between gap-4 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25">
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-amber-300/80 font-bold">
-                  Poacher Coins (Permanent)
+                  Urban Poacher Tokens (Redeemable)
                 </div>
                 <div className="font-mono text-sm font-black text-amber-300">
                   {purchasedTokens.toLocaleString()} UPC{' '}
-                  <span className="text-[11px] font-semibold text-amber-200/75">
-                    ({quotePoacherCoinsToUsd(purchasedTokens).usdFormatted})
+                  <span className="text-[11px] font-semibold text-amber-200/80">
+                    ({formatUsdFromCents(upcToUsdCentsAtRate(purchasedTokens, liveRate))} USD)
                   </span>
                 </div>
               </div>
@@ -767,36 +895,65 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
             </div>
           </div>
 
-          {/* 4-Tab Full-Width Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+          {/* 6-Tab Full-Width Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
             <button
               type="button"
+              data-testid="token-tab-store"
               onClick={() => setActiveTab('store')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 activeTab === 'store'
                   ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <DollarSign className="w-3.5 h-3.5 shrink-0" />
-              <span>USD &amp; Coins</span>
+              <span>Buy Tokens</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('agents')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                activeTab === 'agents'
+              data-testid="token-tab-hardware"
+              onClick={() => setActiveTab('hardware')}
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                activeTab === 'hardware'
+                  ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <HardDrive className="w-3.5 h-3.5 shrink-0" />
+              <span>Hardware ($20+)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="token-tab-bills"
+              onClick={() => setActiveTab('bills')}
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                activeTab === 'bills'
                   ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Bot className="w-3.5 h-3.5 shrink-0" />
-              <span>AI Agents &amp; Send</span>
+              <Brain className="w-3.5 h-3.5 shrink-0" />
+              <span>Big Brain Bills</span>
             </button>
             <button
               type="button"
+              data-testid="token-tab-cashout"
+              onClick={() => setActiveTab('cashout')}
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                activeTab === 'cashout'
+                  ? 'bg-teal-500/20 text-teal-200 border border-teal-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Banknote className="w-3.5 h-3.5 shrink-0" />
+              <span>Cash Out &amp; Legal</span>
+            </button>
+            <button
+              type="button"
+              data-testid="token-tab-ledger"
               onClick={() => setActiveTab('ledger')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 activeTab === 'ledger'
                   ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
                   : 'text-slate-400 hover:text-slate-200'
@@ -807,8 +964,9 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
             </button>
             <button
               type="button"
+              data-testid="token-tab-owner"
               onClick={() => setActiveTab('owner')}
-              className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 activeTab === 'owner'
                   ? 'bg-violet-500/20 text-violet-200 border border-violet-500/40'
                   : 'text-slate-400 hover:text-slate-200'
@@ -972,7 +1130,45 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                 ))}
               </div>
 
-              {/* US Dollars ($ USD) -> Poacher Coins Direct Exchange */}
+              {/* Zero-Overdraft Top-Up Handoff Banner when redirected from a paused AI Big Brain task */}
+              {activePauseNotice && (
+                <div
+                  data-testid="modal-zero-overdraft-banner"
+                  role="alert"
+                  className="rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-950/60 via-rose-950/40 to-slate-950 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <PauseCircle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                        Paused Task Top-Up Pre-Filled (Zero Overdraft)
+                      </div>
+                      <p className="text-xs text-slate-100 leading-relaxed">
+                        <strong>{activePauseNotice.taskLabel}</strong> needs{' '}
+                        {activePauseNotice.requiredUpc.toLocaleString()} UPC (shortfall{' '}
+                        {activePauseNotice.shortfallUpc.toLocaleString()} UPC). We pre-filled{' '}
+                        <strong className="text-amber-300">
+                          {activePauseNotice.recommendedTopUpUsdFormatted} (~
+                          {activePauseNotice.recommendedTopUpUpc.toLocaleString()} UPC)
+                        </strong>{' '}
+                        below so you can add tokens instantly and resume cleanly.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePauseNotice(null);
+                      onClearPauseNotice?.();
+                    }}
+                    className="text-xs text-slate-400 hover:text-white shrink-0 self-start sm:self-center"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {/* US Dollars ($ USD) -> Urban Poacher Tokens Instant Easy Checkout */}
               <form
                 onSubmit={handleUsdExchange}
                 className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-4 space-y-3"
@@ -981,10 +1177,12 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   <div>
                     <h3 className="text-sm font-extrabold text-emerald-200 flex items-center gap-1.5">
                       <ArrowRightLeft className="w-4 h-4 text-emerald-400" />
-                      US Dollars ($ USD) → Urban Poacher Coins Exchange
+                      Easy Payment: Buy Urban Poacher Tokens ({liveRate.rateFormatted} / Token)
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Handled by <strong className="text-emerald-300">MintGate USD Exchange Agent</strong>. Registers an escrow-locked USD order with a cryptographically signed 3rd-party receipt; coins release upon verified settlement.
+                      1 Urban Poacher Token always tracks the live dollar value of 1 AI Big Brain
+                      Token ({liveRate.parityLabel}). 0% platform fee · instant balance credit &amp;
+                      redeemable for USD anytime.
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
@@ -1005,6 +1203,30 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   </div>
                 </div>
 
+                {/* 4 Easy Payment Rail Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {EASY_PURCHASE_METHODS.map((method) => (
+                    <button
+                      key={method.id}
+                      type="button"
+                      onClick={() => setUsdPaymentMethod(method.id)}
+                      className={`rounded-lg border p-2.5 text-left transition-colors ${
+                        usdPaymentMethod === method.id
+                          ? 'border-emerald-400/70 bg-emerald-500/15 text-white'
+                          : 'border-slate-800 bg-slate-950/75 text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                        <span>{method.label}</span>
+                        <span className="text-[10px] font-mono text-emerald-300">
+                          {method.speedLabel}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{method.feeLabel}</div>
+                    </button>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
@@ -1015,6 +1237,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                       min={1}
                       max={500}
                       step="0.50"
+                      data-testid="usd-exchange-amount-input"
                       value={usdAmountInput}
                       onChange={(e) => setUsdAmountInput(e.target.value)}
                       className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-emerald-400"
@@ -1022,7 +1245,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   </div>
                   <div className="rounded-lg bg-slate-950/90 border border-emerald-500/30 px-3 py-2 flex flex-col justify-center">
                     <div className="text-[10px] uppercase tracking-wider text-emerald-300/80 font-bold">
-                      Live MintGate Conversion Quote
+                      Live AI Big Brain Parity Quote
                     </div>
                     {usdQuote.valid ? (
                       <div className="font-mono text-sm font-black text-amber-300 mt-0.5">
@@ -1041,9 +1264,9 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                       onChange={(e) => setUsdGoodsCategory(e.target.value as PoacherGoodsCategory)}
                       className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
                     >
-                      <option value="poacher-coins">Poacher Coins Treasury Credit</option>
-                      <option value="ai-compute">AI Compute Credits Bundle</option>
-                      <option value="hardware-good">Hardware / PlatyPi USB Kit</option>
+                      <option value="poacher-coins">Urban Poacher Token Balance</option>
+                      <option value="ai-compute">AI Big Brain Compute Credits</option>
+                      <option value="hardware-good">Pre-Flashed USB / SSD / Heltec Kit</option>
                       <option value="digital-good">Digital Software / Firmware Kit</option>
                     </select>
                   </div>
@@ -1062,7 +1285,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                     type="text"
                     value={usdGoodsMemo}
                     onChange={(e) => setUsdGoodsMemo(e.target.value)}
-                    placeholder="Goods or AI Bundle Memo (optional)"
+                    placeholder="Memo / Big Brain Task Ref (optional)"
                     maxLength={180}
                     className="rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
                   />
@@ -1070,7 +1293,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                     type="text"
                     value={usdPaymentRef}
                     onChange={(e) => setUsdPaymentRef(e.target.value)}
-                    placeholder="External USD Payment Ref / Invoice #"
+                    placeholder="External Invoice / Ref (optional)"
                     maxLength={80}
                     className="rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
                   />
@@ -1078,17 +1301,21 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <p className="text-[11px] text-slate-400">
-                    Escrow safety: USD orders stay <span className="text-amber-300 font-semibold">Pending Escrow</span> until verified by the Treasury Owner or redeemed via UPT voucher.
+                    PCI-DSS tokenized checkout · credited immediately to your Urban Poacher Token
+                    balance with a SHA-256 3rd-party receipt.
                   </p>
                   <button
                     type="submit"
+                    data-testid="usd-exchange-submit-btn"
                     disabled={usdExchangeBusy || !usdQuote.valid}
                     className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-4 h-4" />
                     {usdExchangeBusy
-                      ? 'Sealing USD Order...'
-                      : `Seal ${usdQuote.valid ? usdQuote.usdFormatted : 'USD'} Escrow Receipt`}
+                      ? 'Crediting Tokens...'
+                      : `Add ${
+                          usdQuote.valid ? usdQuote.poacherCoins.toLocaleString() : ''
+                        } UPC (${usdQuote.valid ? usdQuote.usdFormatted : 'USD'})`}
                   </button>
                 </div>
               </form>
@@ -1226,75 +1453,78 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
             </>
           )}
 
-          {/* TAB 2: SEND / RECEIVE AI-FOR-COINS, GOODS ESCROW & ATTACHED COIN AGENTS */}
-          {activeTab === 'agents' && (
-            <>
-              {/* 3 Attached AI Agent Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {agentsList.map((agent) => (
-                  <div
-                    key={agent.id}
-                    className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
-                            agent.accent === 'emerald'
-                              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                              : agent.accent === 'amber'
-                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                              : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
-                          }`}
-                        >
-                          {agent.codename}
-                        </span>
-                        <span className="text-[10px] text-emerald-300 font-semibold flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                          Attached &amp; Active
-                        </span>
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-extrabold text-white">{agent.name}</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{agent.roleTitle}</p>
-                      </div>
-                      <ul className="space-y-1 text-[11px] text-slate-300">
-                        {agent.responsibilities.map((item) => (
-                          <li key={item} className="flex items-start gap-1.5">
-                            <Sparkles className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-2 text-[11px] text-slate-300">
-                      <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">
-                        Protection Guarantee
-                      </span>
-                      {agent.guarantees}
-                    </div>
-                  </div>
-                ))}
-              </div>
+          {/* TAB 2: PRE-FLASHED HARDWARE STOREFRONT ($20+ OS DRIVES & HELTEC T114 V2) */}
+          {activeTab === 'hardware' && (
+            <UrbanPoacherHardwareStoreTab
+              wallet={wallet}
+              liveRate={liveRate}
+              recentOrders={hardwareOrders}
+              onOrderCompleted={(payload) => {
+                if (payload.wallet) onWalletUpdated(payload.wallet);
+                if (payload.receipt) setLatestReceipt(payload.receipt);
+                if (payload.hardwareOrders) setHardwareOrders(payload.hardwareOrders);
+                setFeedback({ kind: 'ok', text: payload.message });
+                void fetchLedger();
+              }}
+              onJumpToBuyTokens={(recommendedUsd) => {
+                if (recommendedUsd) setUsdAmountInput(recommendedUsd);
+                setActiveTab('store');
+              }}
+              onFeedback={setFeedback}
+            />
+          )}
 
-              {/* Interactive Send / Receive AI-for-Coins & Goods Settlement Desk */}
+          {/* TAB 3: SEAMLESS AI BIG BRAIN BILLING & ZERO-OVERDRAFT DESK + COIN TRANSFERS */}
+          {activeTab === 'bills' && (
+            <>
+              <UrbanPoacherBigBrainBillsDesk
+                wallet={wallet}
+                liveRate={liveRate}
+                autoPayEnabled={bigBrainAutoPayEnabled}
+                bills={bigBrainBills}
+                activePauseNotice={activePauseNotice}
+                onBillsStateUpdated={(payload) => {
+                  if (typeof payload.autoPayEnabled === 'boolean') {
+                    setBigBrainAutoPayEnabled(payload.autoPayEnabled);
+                  }
+                  if (payload.bills) setBigBrainBills(payload.bills);
+                  if (payload.wallet) onWalletUpdated(payload.wallet);
+                  if (payload.receipt) setLatestReceipt(payload.receipt);
+                  if (payload.pauseEstimate !== undefined) {
+                    setActivePauseNotice(payload.pauseEstimate);
+                  }
+                  if (payload.message) setFeedback({ kind: 'ok', text: payload.message });
+                  void fetchLedger();
+                }}
+                onRequestAddTokens={(estimate) => {
+                  setActivePauseNotice(estimate);
+                  const recommendedDollars = (
+                    Math.max(100, estimate.recommendedTopUpUsdCents) / 100
+                  ).toFixed(2);
+                  setUsdAmountInput(recommendedDollars);
+                  setActiveTab('store');
+                }}
+                onFeedback={setFeedback}
+              />
+
+              {/* Peer Coin Send & Goods Escrow Desk */}
               <form
                 onSubmit={handleCoinTransferSubmit}
-                className="rounded-xl border border-amber-500/35 bg-slate-950/75 p-4 space-y-4"
+                className="rounded-xl border border-amber-500/30 bg-slate-950/75 p-4 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
                       <Send className="w-4 h-4 text-amber-400" />
-                      Send &amp; Receive AI-for-Coins / Goods Escrow Desk
+                      Direct Peer Token Transfer &amp; 3rd-Party Goods Escrow
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Dispatch upgraded AI tasks for Poacher Coins, lock Poacher Coins in 3rd-party escrow for hardware/digital goods, or transfer coins with an itemized proof receipt.
+                      Send Urban Poacher Tokens to peers/receivers (who can cash them out for USD at
+                      live parity) or lock tokens in 3rd-party escrow for custom goods.
                     </p>
                   </div>
                 </div>
 
-                {/* Action Mode Selector */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
@@ -1307,10 +1537,10 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   >
                     <div className="flex items-center gap-1.5 text-xs font-extrabold">
                       <Bot className="w-3.5 h-3.5 text-amber-400" />
-                      Send Coins for AI
+                      Send Tokens for AI
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1">
-                      Uses Free Allowance or Poacher Coins via BrainMeter Agent.
+                      Uses Free Allowance or Urban Poacher Tokens.
                     </div>
                   </button>
 
@@ -1325,10 +1555,10 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   >
                     <div className="flex items-center gap-1.5 text-xs font-extrabold">
                       <Package className="w-3.5 h-3.5 text-sky-400" />
-                      Escrow Coins for Goods
+                      Escrow for Goods
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1">
-                      Locks Purchased Coins in 3rd-party escrow until goods arrive.
+                      Locks Purchased UPC in 3rd-party escrow until delivery.
                     </div>
                   </button>
 
@@ -1343,10 +1573,10 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                   >
                     <div className="flex items-center gap-1.5 text-xs font-extrabold">
                       <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />
-                      Send Poacher Coins
+                      Send to Peer / Receiver
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1">
-                      Direct peer/desk transfer from Purchased Coins with receipt.
+                      Direct holder transfer redeemable for live USD value.
                     </div>
                   </button>
                 </div>
@@ -1354,7 +1584,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Poacher Coins (UPC)
+                      Urban Poacher Tokens (UPC)
                     </label>
                     <input
                       type="number"
@@ -1369,74 +1599,39 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                       USD Value: <strong className="text-emerald-300">{transferUsdQuote.usdFormatted}</strong>
                     </div>
                   </div>
-
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Recipient Agent / Party / Desk
+                      Recipient Party / Desk
                     </label>
                     <input
                       type="text"
                       value={transferToParty}
                       onChange={(e) => setTransferToParty(e.target.value)}
                       maxLength={80}
-                      placeholder="e.g. Big Brain Cloud Agent or Hardware Desk"
-                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                     />
                   </div>
-
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Goods / Service Category
-                    </label>
-                    <select
-                      value={transferCategory}
-                      onChange={(e) => setTransferCategory(e.target.value as PoacherGoodsCategory)}
-                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-                    >
-                      <option value="ai-compute">AI Compute / Upgraded Agent</option>
-                      <option value="hardware-good">Hardware Good (USB / SDR / Pi)</option>
-                      <option value="digital-good">Digital Good / License</option>
-                      <option value="poacher-coins">Poacher Coin Transfer</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Itemized Goods or AI Deliverable Description (Sealed onto Receipt)
+                      Deliverable Memo
                     </label>
                     <input
                       type="text"
                       value={transferGoodsDesc}
                       onChange={(e) => setTransferGoodsDesc(e.target.value)}
                       maxLength={180}
-                      placeholder="Describe the exact AI service or physical/digital good..."
-                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      External Order / Job Ref (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={transferRef}
-                      onChange={(e) => setTransferRef(e.target.value)}
-                      maxLength={80}
-                      placeholder="JOB-2026-01"
-                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span className="text-[11px] text-slate-400">
-                    Spendable right now:{' '}
+                    Spendable:{' '}
                     <strong className="text-emerald-300">
                       {transferAction === 'coins-for-ai'
                         ? `${(freeRemaining + purchasedTokens).toLocaleString()} UPC (Free + Purchased)`
-                        : `${purchasedTokens.toLocaleString()} UPC (Purchased Poacher Coins)`}
+                        : `${purchasedTokens.toLocaleString()} UPC (Purchased UPC)`}
                     </strong>
                   </span>
                   <button
@@ -1445,17 +1640,30 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                     className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors flex items-center gap-1.5"
                   >
                     <FileCheck2 className="w-4 h-4" />
-                    {transferBusy
-                      ? 'Settling & Sealing...'
-                      : transferAction === 'goods-settlement'
-                      ? 'Lock in 3rd-Party Goods Escrow'
-                      : transferAction === 'coins-for-ai'
-                      ? 'Settle Coins for AI & Issue Receipt'
-                      : 'Send Poacher Coins & Seal Receipt'}
+                    {transferBusy ? 'Settling...' : 'Seal Transfer Receipt'}
                   </button>
                 </div>
               </form>
             </>
+          )}
+
+          {/* TAB 4: HOLDER USD CASH-OUT & 6-PILLAR LEGAL COMPLIANCE */}
+          {activeTab === 'cashout' && (
+            <UrbanPoacherCashOutTab
+              wallet={wallet}
+              liveRate={liveRate}
+              ytdCashOutUsdCents={ytdCashOutUsdCents}
+              onCashOutCompleted={(payload) => {
+                if (payload.wallet) onWalletUpdated(payload.wallet);
+                if (payload.receipt) setLatestReceipt(payload.receipt);
+                if (typeof payload.ytdCashOutUsdCents === 'number') {
+                  setYtdCashOutUsdCents(payload.ytdCashOutUsdCents);
+                }
+                setFeedback({ kind: 'ok', text: payload.message });
+                void fetchLedger();
+              }}
+              onFeedback={setFeedback}
+            />
           )}
 
           {/* TAB 3: 3RD-PARTY TAMPER-EVIDENT LEDGER & RECEIPT VERIFIER */}
@@ -2105,18 +2313,18 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                     </div>
                   )}
 
-                  {/* Storefront & Monthly Free Cap Config */}
+                  {/* Storefront, Live AI Big Brain Parity & Monthly Free Usage Config */}
                   <form
                     onSubmit={handleSaveConfig}
                     className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3"
                   >
                     <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                      Storefront &amp; Monthly Free Cap Settings
+                      Storefront, Live Big Brain Token Parity &amp; Monthly Free Usage Settings
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <div>
                         <label className="block text-[10px] text-slate-400 mb-1">
-                          Monthly Free AI Coins
+                          Monthly Free Big Brain Usage Allowed (1:1 Free Tokens)
                         </label>
                         <input
                           type="number"
@@ -2125,6 +2333,20 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                           value={cfgFreeLimit}
                           onChange={(e) => setCfgFreeLimit(e.target.value)}
                           className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">
+                          Live AI Big Brain USD / Token
+                        </label>
+                        <input
+                          type="number"
+                          min={0.001}
+                          max={1}
+                          step="0.0005"
+                          value={cfgUsdPerToken}
+                          onChange={(e) => setCfgUsdPerToken(e.target.value)}
+                          className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-emerald-300"
                         />
                       </div>
                       <div>
@@ -2157,7 +2379,7 @@ export const UrbanPoacherTokenModal: React.FC<UrbanPoacherTokenModalProps> = ({
                       disabled={cfgBusy}
                       className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-white transition-colors"
                     >
-                      {cfgBusy ? 'Saving...' : 'Save Treasury Settings'}
+                      {cfgBusy ? 'Saving...' : 'Save Treasury & Parity Settings'}
                     </button>
                   </form>
                 </div>

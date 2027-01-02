@@ -80,7 +80,10 @@ interface ScriptAssistantLabProps {
   ) => number;
   aiWallet: PublicAiWalletSnapshot | null;
   onWalletUpdated: (next: PublicAiWalletSnapshot) => void;
-  onOpenTokenStore: (tab?: 'store' | 'owner') => void;
+  onOpenTokenStore: (
+    tab?: import('./UrbanPoacherTokenModal').UrbanPoacherModalTab,
+    pauseNotice?: import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate | null
+  ) => void;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -530,11 +533,18 @@ export const ScriptAssistantLab: React.FC<ScriptAssistantLabProps> = ({
           setLastRouteSummary(`Blocked/Offline: ${data.routeInfo.engineLabel}`);
         }
         if (data?.code === 'MONTHLY_COIN_LIMIT_REACHED') {
+          const est = data?.pauseEstimate as
+            | import('../utils/urbanPoacherStoreLogic').BigBrainPauseEstimate
+            | undefined;
           setLastActorLine(
-            `${actorInfo.name}: Free monthly Big AI coins reached — top up via Urban Poacher Tech or run local llama.cpp for free.`
+            est
+              ? `${actorInfo.name}: Task paused safely (zero overdraft) — add ~${est.recommendedTopUpUpc} UPC (${est.recommendedTopUpUsdFormatted}) to finish.`
+              : `${actorInfo.name}: Task paused safely (zero overdraft) — add Urban Poacher Tokens or run local llama.cpp for free.`
           );
-          setErrorMessage(data.error || 'Monthly free Big Model AI coin limit reached.');
-          onOpenTokenStore('store');
+          setErrorMessage(
+            est?.message || data.error || 'Task paused safely: insufficient Urban Poacher Tokens.'
+          );
+          onOpenTokenStore('store', est ?? null);
           return;
         }
         if (data?.code === 'GEMINI_PREPAYMENT_DEPLETED') {

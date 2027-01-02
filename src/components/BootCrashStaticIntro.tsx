@@ -103,6 +103,8 @@ export const BootCrashStaticIntro: React.FC<BootCrashStaticIntroProps> = ({
     ctx.fillRect(0, bandY - 18, STATIC_CANVAS_W, 36);
   };
 
+  const cleanupTimerRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     if (soundEnabled) {
       playSoundCue('os-crash-static', { enabled: true }, { skipIfSuspended: true });
@@ -110,30 +112,56 @@ export const BootCrashStaticIntro: React.FC<BootCrashStaticIntroProps> = ({
 
     let elapsedMs = 0;
     let lastNow = performance.now();
+    let intervalId = 0;
+    let ceilingTimerId = 0;
+
+    const clearAllTimers = () => {
+      window.cancelAnimationFrame(rafIdRef.current);
+      if (intervalId) window.clearInterval(intervalId);
+      if (ceilingTimerId) window.clearTimeout(ceilingTimerId);
+    };
+    cleanupTimerRef.current = clearAllTimers;
 
     const finishOnce = () => {
       if (completedRef.current) return;
       completedRef.current = true;
-      window.cancelAnimationFrame(rafIdRef.current);
+      clearAllTimers();
       onCompleteRef.current();
     };
 
-    const tick = (now: number) => {
+    const stepClock = (now: number, useUnclampedWallClock: boolean) => {
+      if (completedRef.current) return;
       const deltaMs = now - lastNow;
       lastNow = now;
-      elapsedMs = advanceBootCrashElapsedMs(elapsedMs, deltaMs, BOOT_CRASH_DURATION_MS);
+      if (useUnclampedWallClock) {
+        elapsedMs = Math.min(BOOT_CRASH_DURATION_MS, elapsedMs + Math.max(0, deltaMs));
+      } else {
+        elapsedMs = advanceBootCrashElapsedMs(elapsedMs, deltaMs, BOOT_CRASH_DURATION_MS);
+      }
       const next = Math.min(1, elapsedMs / BOOT_CRASH_DURATION_MS);
       const nextFrame = getBootCrashFrameState(next);
       setProgress(next);
       paintStaticFrame(nextFrame.staticOpacity, nextFrame.phase, nextFrame.humBarTopPct);
-      if (next < 1) {
-        rafIdRef.current = window.requestAnimationFrame(tick);
-      } else {
+      if (next >= 1) {
         finishOnce();
       }
     };
 
+    const tick = (now: number) => {
+      stepClock(now, false);
+      if (!completedRef.current) {
+        rafIdRef.current = window.requestAnimationFrame(tick);
+      }
+    };
+
     rafIdRef.current = window.requestAnimationFrame(tick);
+    intervalId = window.setInterval(() => {
+      const now = performance.now();
+      if (now - lastNow >= 45) {
+        stepClock(now, true);
+      }
+    }, 50);
+    ceilingTimerId = window.setTimeout(finishOnce, BOOT_CRASH_DURATION_MS + 400);
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
@@ -144,7 +172,7 @@ export const BootCrashStaticIntro: React.FC<BootCrashStaticIntroProps> = ({
     window.addEventListener('keydown', handleKey);
 
     return () => {
-      window.cancelAnimationFrame(rafIdRef.current);
+      clearAllTimers();
       window.removeEventListener('keydown', handleKey);
     };
   }, [soundEnabled]);
@@ -154,7 +182,7 @@ export const BootCrashStaticIntro: React.FC<BootCrashStaticIntroProps> = ({
   const handleSkip = () => {
     if (completedRef.current) return;
     completedRef.current = true;
-    window.cancelAnimationFrame(rafIdRef.current);
+    cleanupTimerRef.current?.();
     onCompleteRef.current();
   };
 

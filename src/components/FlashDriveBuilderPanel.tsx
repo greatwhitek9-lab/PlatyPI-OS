@@ -295,6 +295,13 @@ export function FlashDriveBuilderPanel({
           config: oneShotConfig,
           workspaceSnapshotJson: snapshotJson,
           captureExports,
+        },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setBundledFlashStatus(
+              `Downloading ${PI5_BUNDLED_FLASH_FILENAME}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
         }
       );
       if (!result.ok) {
@@ -327,6 +334,13 @@ export function FlashDriveBuilderPanel({
           config: oneShotConfig,
           workspaceSnapshotJson: snapshotJson,
           captureExports,
+        },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setBundledFlashStatus(
+              `Downloading ${PI5_BOOTFS_BUNDLE_FILENAME}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
         }
       );
       if (!result.ok) {
@@ -359,6 +373,13 @@ export function FlashDriveBuilderPanel({
           config: oneShotConfig,
           workspaceSnapshotJson: snapshotJson,
           captureExports,
+        },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setOneShotStatus(
+              `Downloading ${PI5_ONE_SHOT_FILENAME}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
         }
       );
       if (!result.ok) {
@@ -447,12 +468,23 @@ export function FlashDriveBuilderPanel({
     setKitDownloadStatus(`Packaging Unified Bare-Metal & Quick-Flash Kit (${filename})...`);
     try {
       const { snapshotJson, captureExports } = buildPayloadSnapshotAndCaptures();
-      const result = await downloadFromPostEndpoint('/api/pi5-os/build-kit', filename, {
-        config,
-        sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig),
-        workspaceSnapshotJson: snapshotJson,
-        captureExports,
-      });
+      const result = await downloadFromPostEndpoint(
+        '/api/pi5-os/build-kit',
+        filename,
+        {
+          config,
+          sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig),
+          workspaceSnapshotJson: snapshotJson,
+          captureExports,
+        },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setKitDownloadStatus(
+              `Downloading ${filename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
+        }
+      );
       if (!result.ok) {
         throw new Error(result.error);
       }
@@ -481,12 +513,23 @@ export function FlashDriveBuilderPanel({
     setDirectImageStatus(`Building Free-Standing PlatyPiOS direct-flash image (${filename})...`);
     try {
       const { snapshotJson, captureExports } = buildPayloadSnapshotAndCaptures();
-      const result = await downloadFromPostEndpoint('/api/pi5-os/build-direct-image', filename, {
-        config,
-        sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig),
-        workspaceSnapshotJson: snapshotJson,
-        captureExports,
-      });
+      const result = await downloadFromPostEndpoint(
+        '/api/pi5-os/build-direct-image',
+        filename,
+        {
+          config,
+          sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig),
+          workspaceSnapshotJson: snapshotJson,
+          captureExports,
+        },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setDirectImageStatus(
+              `Downloading ${filename}: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
+        }
+      );
       if (!result.ok) {
         throw new Error(result.error);
       }
@@ -514,7 +557,14 @@ export function FlashDriveBuilderPanel({
     const res = await downloadFromPostEndpoint(
       '/api/pi5-os/standalone-baker',
       'build-platypi-standalone-os.sh',
-      { config, sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig) }
+      { config, sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig) },
+      {
+        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+          setDirectImageStatus(
+            `Downloading build-platypi-standalone-os.sh: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+          );
+        },
+      }
     );
     if (res.ok) {
       setDirectImageStatus(
@@ -532,7 +582,14 @@ export function FlashDriveBuilderPanel({
       const res = await downloadFromPostEndpoint(
         '/api/pi5-os/client-ssh-pack',
         'PlatyPi-Remote-SSH-Pack.zip',
-        { config, sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig) }
+        { config, sshConfig: normalizePi5SshRemoteConfig(sshRemoteConfig) },
+        {
+          onProgress: ({ loadedBytes, totalBytes, percent }) => {
+            setSshPackStatus(
+              `Downloading PlatyPi-Remote-SSH-Pack.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+            );
+          },
+        }
       );
       if (res.ok) {
         setSshPackStatus(
@@ -550,7 +607,14 @@ export function FlashDriveBuilderPanel({
     setBundledFlashStatus('Generating Raspberry Pi Imager repository manifest (platypi-pi5-imager.json)...');
     const res = await downloadFromEndpoint(
       '/api/pi5-os/imager-manifest?download=1',
-      'platypi-pi5-imager.json'
+      'platypi-pi5-imager.json',
+      {
+        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+          setBundledFlashStatus(
+            `Downloading platypi-pi5-imager.json: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+          );
+        },
+      }
     );
     if (res.ok) {
       const msg = `Saved platypi-pi5-imager.json (${formatDownloadSize(res.bytes)}) with live SHA-256 checksums for Raspberry Pi Imager (--repo).`;
@@ -597,7 +661,14 @@ export function FlashDriveBuilderPanel({
     setApkDownloadStatus('Packaging unified Android Studio APK Project Kit (.zip)...');
     const res = await downloadFromEndpoint(
       '/api/android-apk-kit?mode=offline-static',
-      'PlatyPi-Android-APK-Kit.zip'
+      'PlatyPi-Android-APK-Kit.zip',
+      {
+        onProgress: ({ loadedBytes, totalBytes, percent }) => {
+          setApkDownloadStatus(
+            `Downloading PlatyPi-Android-APK-Kit.zip: ${formatDownloadSize(loadedBytes)} / ${formatDownloadSize(totalBytes)} (${percent}%)`
+          );
+        },
+      }
     );
     if (res.ok) {
       setApkDownloadStatus(
